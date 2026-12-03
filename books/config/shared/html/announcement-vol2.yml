@@ -1,0 +1,28 @@
+# =============================================================================
+# ANNOUNCEMENT BAR — Volume II (Scaling)
+# =============================================================================
+# Audience: practitioners and advanced students reading the scale volume.
+# Color:    inherits ETH Blue via $accent (set in theme-eth.scss and consumed
+#           by .announcement / .alert-primary in _base-styles.scss). The bar
+#           therefore renders as a soft ETH-blue tint with an ETH-blue accent
+#           border — visually distinct from Vol I's crimson bar.
+#           Do NOT hard-code colors here — keep the theme as the single source.
+#
+# Unifying template (shared across all Quarto sites, 2026-10):
+#   Line 1  — identity (what is THIS site)
+#   Line 2  — "The books:" the released volumes
+#   Line 3  — "Companion resources:" the full sibling row, newsletter last
+#
+# Sibling: books/config/shared/html/announcement-vol1.yml
+# =============================================================================
+
+website:
+  announcement:
+    icon: megaphone
+    dismissable: true
+    type: primary
+    position: below-navbar
+    content: |
+      <span class="mls-ann-line">**Scaling Machine Learning Systems (Volume II)**: the preview edition, on distributed training, fleet operations, and responsible deployment.</span>
+      <span class="mls-ann-line">**The books:** [Introduction to Machine Learning Systems](https://mlsysbook.ai/vol1/) · [Scaling Machine Learning Systems](https://mlsysbook.ai/vol2/) (preview)<span class="mls-unreleased"> · [Agentic Machine Learning Systems](https://mlsysbook.ai/vol3/) (in preparation) · [Physical AI](https://mlsysbook.ai/vol4/) (in preparation)</span>. All are open access.</span>
+      <span class="mls-ann-line mls-ann-siblings">**Companion resources:** [TinyTorch](https://mlsysbook.ai/tinytorch/) (build) · [Hardware Kits](https://mlsysbook.ai/kits/) (deploy) · [MLSys·im](https://mlsysbook.ai/mlsysim/) (model) · [Study Sheets](https://mlsysbook.ai/studysheets/#vol2) (review) · [Lecture Slides](https://mlsysbook.ai/slides/) (teach) · [Instructor Hub](https://mlsysbook.ai/instructors/) (teach) · [StaffML](https://mlsysbook.ai/staffml/) (practice) · [Newsletter](https://mlsysbook.ai/newsletter/)</span>

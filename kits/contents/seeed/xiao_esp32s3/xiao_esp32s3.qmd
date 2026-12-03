@@ -1,6 +1,6 @@
 # Overview {.unnumbered}
 
-These labs provide a unique opportunity to gain practical experience with machine learning (ML) systems. Unlike working with large models that require data center-scale resources, these exercises enable you to directly interact with hardware and software using TinyML. This hands-on approach provides a tangible understanding of the challenges and opportunities in deploying AI, albeit on a small scale. However, the principles are largely the same as what you would encounter when working with larger systems.
+These labs give practical experience with machine learning (ML) systems. Unlike large models that require data center-scale resources, these exercises let you work directly with hardware and software using TinyML. This gives a tangible understanding of the challenges of deploying AI, albeit on a small scale. The principles are largely the same as those you would meet in larger systems.
 
 ![](./images/png/xiaoml_kit.png)
 
@@ -26,6 +26,10 @@ Individual components are also available separately from Seeed Studio.
 ## Setup {#sec-overview-setup-2491}
 
 - [Setup the XIAOML Kit](setup/setup.qmd)
+
+## Course Materials {#sec-overview-course-materials-6c90}
+
+Each lab has a companion slide deck and a narrated video walkthrough, collected in the [TinyML with the XIAOML Kit](https://www.youtube.com/playlist?list=PLZfRmYJnsFmo) lecture series. The links appear at the top of each lab.
 
 ## Exercises {#sec-overview-exercises-f0f7}
 

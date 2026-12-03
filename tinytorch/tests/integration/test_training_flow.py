@@ -17,6 +17,7 @@ Modules tested: 01-08 (Tensor → Training)
 
 import pytest
 import numpy as np
+rng = np.random.default_rng(7)
 import sys
 from pathlib import Path
 
@@ -28,12 +29,9 @@ from tinytorch.core.layers import Linear
 from tinytorch.core.activations import ReLU, Sigmoid
 from tinytorch.core.losses import MSELoss, CrossEntropyLoss
 from tinytorch.core.optimizers import SGD, Adam
-from tinytorch.core.autograd import enable_autograd
+import tinytorch.core.autograd  # completes every operation with its backward half
 
 # Enable autograd for all tests
-enable_autograd()
-
-
 class TestOptimzerActuallyUpdatesWeights:
     """
     Critical Test: Verify optimizer.step() actually changes weights.
@@ -189,20 +187,13 @@ class TestGradientChainNotBroken:
         """Gradients must flow through 5 layers"""
         # Use fixed seed for reproducibility - prevents flaky test due to
         # random initialization that might kill all ReLUs
-        np.random.seed(42)
+        rng = np.random.default_rng(7)
 
         layers = [Linear(4, 4) for _ in range(5)]
-
-        # Enable gradient tracking on all layer parameters
-        for layer in layers:
-            layer.weight.requires_grad = True
-            if layer.bias is not None:
-                layer.bias.requires_grad = True
-
         relu = ReLU()
 
-        x = Tensor(np.random.randn(1, 4), requires_grad=True)
-        target = Tensor(np.random.randn(1, 4))
+        x = Tensor(rng.standard_normal((1, 4)), requires_grad=True)
+        target = Tensor(rng.standard_normal((1, 4)))
 
         # Forward through all layers
         h = x
@@ -230,9 +221,6 @@ class TestGradientChainNotBroken:
     def test_input_receives_gradients(self):
         """Input tensor must receive gradients for visualization/debugging"""
         layer = Linear(3, 2)
-        layer.weight.requires_grad = True
-        if layer.bias is not None:
-            layer.bias.requires_grad = True
 
         x = Tensor([[1., 2., 3.]], requires_grad=True)
         target = Tensor([[1., 0.]])
@@ -260,9 +248,6 @@ class TestZeroGradWorks:
     def test_gradients_dont_accumulate_after_zero_grad(self):
         """Gradients must not accumulate when zero_grad is called"""
         layer = Linear(2, 1)
-        layer.weight.requires_grad = True
-        if layer.bias is not None:
-            layer.bias.requires_grad = True
         optimizer = SGD([layer.weight, layer.bias], lr=0.1)
 
         x = Tensor([[1., 2.]], requires_grad=True)
@@ -313,9 +298,6 @@ class TestBatchTraining:
     def test_batch_gradients_are_averaged(self):
         """Gradients should be averaged over batch (not summed)"""
         layer = Linear(2, 1)
-        layer.weight.requires_grad = True
-        if layer.bias is not None:
-            layer.bias.requires_grad = True
 
         # Single sample
         x1 = Tensor([[1., 2.]], requires_grad=True)
@@ -359,20 +341,19 @@ class TestQuickTrainingSmoke:
     def test_simple_training_step(self):
         """One training step should not crash"""
         layer = Linear(2, 1)
-        layer.weight.requires_grad = True
-        if layer.bias is not None:
-            layer.bias.requires_grad = True
         opt = SGD([layer.weight, layer.bias], lr=0.1)
 
         x = Tensor([[1., 2.]], requires_grad=True)
         y = Tensor([[1.]])
 
+        w_before = layer.weight.data.copy()
         out = layer.forward(x)
         loss = MSELoss().forward(out, y)
         loss.backward()
         opt.step()
 
-        assert True  # If we got here, it works
+        assert layer.weight.grad is not None, "Gradient should be computed"
+        assert not np.allclose(layer.weight.data, w_before), "Optimizer should update weights"
 
 
 if __name__ == "__main__":

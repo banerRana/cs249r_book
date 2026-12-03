@@ -7,6 +7,7 @@ This is the FOUNDATION MILESTONE - everything should work together for neural ne
 """
 
 import numpy as np
+rng = np.random.default_rng(7)
 import sys
 from pathlib import Path
 
@@ -40,11 +41,11 @@ class TestEntireFoundationStack:
             assert t.shape == (3,), "Foundation broken: Tensor creation"
 
             # Multi-dimensional tensors
-            t2 = Tensor(np.random.randn(4, 5))
+            t2 = Tensor(rng.standard_normal((4, 5)))
             assert t2.shape == (4, 5), "Foundation broken: Multi-dim tensors"
 
         except ImportError:
-            assert True, "Tensor foundation not implemented yet"
+            raise
 
     def test_activation_foundation_intact(self):
         """Verify Module 03 (Activations) foundation is solid."""
@@ -65,7 +66,7 @@ class TestEntireFoundationStack:
             assert y.shape == x.shape, "Foundation broken: Sigmoid"
 
         except ImportError:
-            assert True, "Activation foundation not implemented yet"
+            raise
 
     def test_layer_foundation_intact(self):
         """Verify Module 04 (Layers) foundation is solid."""
@@ -78,7 +79,7 @@ class TestEntireFoundationStack:
             assert callable(layer), "Foundation broken: Layer callable"
 
         except ImportError:
-            assert True, "Layer foundation not implemented yet"
+            raise
 
 
 class TestDenseNetworkCapability:
@@ -98,13 +99,13 @@ class TestDenseNetworkCapability:
             assert layer.weight.shape == (10, 5), "Dense broken: Wrong weight shape"
 
             # Should work with tensor input
-            x = Tensor(np.random.randn(32, 10))
+            x = Tensor(rng.standard_normal((32, 10)))
             output = layer(x)
 
             assert output.shape == (32, 5), "Dense broken: Wrong output shape"
 
         except ImportError:
-            assert True, "Dense layer not implemented yet"
+            raise
 
     def test_multi_layer_network(self):
         """Test building multi-layer networks."""
@@ -133,7 +134,7 @@ class TestDenseNetworkCapability:
             assert np.all(predictions.data <= 1), "Network output invalid"
 
         except ImportError:
-            assert True, "Multi-layer networks not ready yet"
+            raise
 
 
 class TestXORProblemSolution:
@@ -174,7 +175,7 @@ class TestXORProblemSolution:
             assert total_params >= 9, "XOR network has insufficient capacity"
 
         except ImportError:
-            assert True, "XOR network not ready yet"
+            raise
 
     def test_nonlinear_problem_solvability(self):
         """Test that non-linear problems are now solvable."""
@@ -205,7 +206,7 @@ class TestXORProblemSolution:
                 assert output.shape[0] == 4, "Pattern processing broken"
 
         except ImportError:
-            assert True, "Non-linear problem solving not ready yet"
+            raise
 
 
 class TestFoundationMilestoneReadiness:
@@ -226,7 +227,7 @@ class TestFoundationMilestoneReadiness:
             softmax = Softmax()
 
             # Simulated MNIST batch
-            x = Tensor(np.random.randn(32, 784))  # 32 images, flattened
+            x = Tensor(rng.standard_normal((32, 784)))  # 32 images, flattened
 
             # Forward pass through MLP
             h1 = relu(layer1(x))     # 32 x 128
@@ -241,7 +242,7 @@ class TestFoundationMilestoneReadiness:
             assert np.allclose(prob_sums, 1.0), "Softmax probabilities broken"
 
         except ImportError:
-            assert True, "MNIST MLP not ready yet"
+            raise
 
     def test_classification_capability(self):
         """Test basic classification capability."""
@@ -257,7 +258,7 @@ class TestFoundationMilestoneReadiness:
             softmax = Softmax()
 
             # Batch of features
-            features = Tensor(np.random.randn(16, 20))
+            features = Tensor(rng.standard_normal((16, 20)))
 
             # Classification pipeline
             h = relu(feature_layer(features))
@@ -270,7 +271,7 @@ class TestFoundationMilestoneReadiness:
             assert np.allclose(np.sum(class_probs.data, axis=1), 1.0), "Probabilities don't sum to 1"
 
         except ImportError:
-            assert True, "Classification capability not ready yet"
+            raise
 
 
 class TestCompleteStackValidation:
@@ -286,8 +287,8 @@ class TestCompleteStackValidation:
             # End-to-end test: Build and run a complete neural network
 
             # 1. Data (from setup/tensor foundation)
-            np.random.seed(42)  # Reproducible
-            X = Tensor(np.random.randn(10, 5))
+            rng = np.random.default_rng(7)  # Reproducible
+            X = Tensor(rng.standard_normal((10, 5)))
 
             # 2. Network architecture (from layers foundation)
             layer1 = Linear(5, 8)
@@ -314,7 +315,7 @@ class TestCompleteStackValidation:
             assert hasattr(layer3, 'weight'), "Layer 3 not trainable"
 
         except ImportError:
-            assert True, "End-to-end neural network not ready yet"
+            raise
 
     def test_foundation_stability_under_load(self):
         """Test foundation remains stable under computational load."""
@@ -330,7 +331,7 @@ class TestCompleteStackValidation:
             relu = ReLU()
 
             # Large batch
-            X = Tensor(np.random.randn(256, 100))
+            X = Tensor(rng.standard_normal((256, 100)))
 
             # Multiple forward passes
             for i in range(5):
@@ -341,4 +342,4 @@ class TestCompleteStackValidation:
                 assert output.shape == (256, 10), f"Foundation unstable at iteration {i}"
 
         except ImportError:
-            assert True, "Foundation stress testing not ready yet"
+            raise

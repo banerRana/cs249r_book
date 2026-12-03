@@ -1,0 +1,819 @@
+% =============================================================================
+% Lecture 14: ML Operations
+% Introduction to Machine Learning Systems (Volume I)
+% =============================================================================
+% A deployed model can be fully available and completely wrong, so every change
+% to it must be rebuilt exactly, checked for parity, and released with staged
+% exposure and a tested way back, each priced in memory and engineering time.
+% Part 2 (Lecture 14b, folder 14b_ml_ops) covers monitoring, retraining, and
+% incident response.
+%
+% Build: make -C slides build-14_ml_ops   (figures: images/make_figs.py)
+% Plan:  lecture_map.yml and storyboard.md in this folder.
+% =============================================================================
+
+\documentclass[aspectratio=169, 12pt]{beamer}
+\usepackage{../../assets/beamerthememlsys}
+\mlsyssetup{
+  volume={Volume I},
+  chapter={Chapter 14},
+  chaptertitle={ML Operations, Part 1},
+  logo={../../assets/img/logo-mlsysbook.png},
+  instlogo={../../assets/img/logo-harvard.png},
+  layer=operations,
+  dividerstack,
+}
+\usepackage[T1]{fontenc}
+\usepackage[scaled=0.9]{helvet}
+\usepackage{courier}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage{booktabs,amsmath}
+\usetikzlibrary{arrows.meta,positioning}
+\graphicspath{{images/}}
+\setcounter{mlsystotalsections}{4}
+
+\title{ML Operations, Part 1}
+\author{Vijay Janapa Reddi}
+\institute{Harvard University}
+\date{}
+
+% A large answer choice for predict and concept-question slides
+\newcommand{\choice}[2]{\textbf{\textcolor{mlsysaccent}{#1}}\enspace #2}
+% A choice that is highlighted from overlay 2 on (the answer)
+\newcommand{\answer}[2]{\alt<2->{\colorbox{mlsysaccent!15}{\choice{#1}{#2}}}{\choice{#1}{#2}}}
+% A goal or takeaway line with its thumbnail
+\newcommand{\thumbline}[2]{%
+  \begin{minipage}[c]{2.6cm}\centering\includegraphics[width=2.5cm,height=0.85cm,keepaspectratio]{#1}\end{minipage}%
+  \hspace{0.3cm}\begin{minipage}[c]{0.74\textwidth}\raggedright\small #2\end{minipage}}
+% One line of a worked example: shown from overlay #1 on
+\newcommand{\wstep}[2]{\uncover<#1->{#2}\\[0.06cm]}
+% A health gauge on the recall slide: name, value
+\newcommand{\gauge}[2]{%
+  \begin{tikzpicture}
+    \node[draw=GreenLine, fill=GreenL, line width=1.2pt, rounded corners=3pt,
+          minimum width=2.9cm, minimum height=1.25cm, align=center, font=\footnotesize]
+      {\textbf{#1}\\\textcolor{GreenLine}{#2}};
+  \end{tikzpicture}}
+% A candidate-cause card on the diagnose slide: overlay to highlight, text
+\newcommand{\causecard}[2]{%
+  \begin{tikzpicture}
+    \node[draw=#1, fill=#1!12, line width=1.2pt, rounded corners=3pt,
+          minimum width=2.75cm, minimum height=1.05cm, align=center, font=\footnotesize\bfseries,
+          text width=2.5cm] {#2};
+  \end{tikzpicture}}
+
+
+\begin{document}
+
+% =============================================================================
+% TITLE AND HOOK
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Lectures 13 and 13b built serving infrastructure that answers requests on time. This lecture opens the machine learning (ML) operations layer by asking whether those answers stay correct and how to change a live model safely without disrupting users. Throughout Part 1, an illustrative Deep Learning Recommendation Model (DLRM) ranking service appears beside two real cases, Zillow Offers and Knight Capital. Part 2 (Lecture 14b) covers monitoring, retraining cadence, and incident response.
+
+  \notecue{Teach}{Read the thesis aloud once to open the layer. The full lecture totals 71 minutes, and skipping slides marked Optional leaves a 53.5-minute Core lecture.}
+
+  \notecue{Next}{Begin with Zillow Offers, which bought three times more homes than it sold while every server stayed healthy.}
+}
+\mlsystitle{ML Operations, Part~1}{A deployed model can be fully available and completely wrong, so every change must be rebuilt exactly, checked for parity, and released with a tested way back.}{cover_ml_ops_blueprint.png}
+
+\begin{frame}{Zillow bought three times more homes than it sold}
+  \mlsysactivity{Predict}{2 min}
+  \centering
+  \mlsyssteps[width=0.8\textwidth,height=4.2cm,keepaspectratio]{zillow_step}{2}\\[0.15cm]
+  \only<1-2|handout:0>{\normalsize Q2 letter: purchases reflect ``strengthening our pricing models and automation.''}%
+  \only<3-|handout:1>{\normalsize The pricing service answered every request on time. Which dashboard flags Q3?\\[0.1cm]
+    {\choice{A}{uptime}\qquad\choice{B}{p99 latency}\qquad\choice{C}{HTTP errors}\qquad\choice{D}{none of them}}}
+  \mlsyscredit{Zillow Group shareholder letters, Q2 and Q3 2021 (SEC Form 8-K, exhibit 99.3, August and November 2021).}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    To see why availability does not guarantee correctness, consider Zillow, a real-estate marketplace whose Zillow Offers business bought homes directly at prices set by internal resale forecasts. Its Q2 and Q3 2021 Form 8-K shareholder letters to the U.S. Securities and Exchange Commission (SEC), the federal securities regulator, record what happened. In Q2 2021, Zillow bought 3,805 homes and sold 2,086, holding 3,142 in inventory and crediting ``strengthening our pricing models and automation.'' The chart then adds Q3 2021, when purchases reached 9,680 homes against 3,032 sold, lifting inventory to 9,790 homes plus 8,172 under contract. Every pricing request returned on time, so choose which serving dashboard (A through D) fired in Q3 before reading on.
+
+    \notecue{Check}{The answer is D, none of them. A tempting answer is C, assuming bad forecasts trigger Hypertext Transfer Protocol (HTTP) errors. Wrong predictions still return valid responses, so every serving dashboard stays green.}
+
+    \notecue{Teach}{Have the class vote A through D and hold the reveal for the next slide.}
+
+    \notecue{Next}{Turn to Zillow's Q3 2021 filing to see what those green dashboards hid.}
+  }
+\end{frame}
+
+\begin{frame}{The forecasts were wrong while every server stayed up}
+  \vspace{-0.24cm}
+  \centering
+  {\fontsize{28}{30}\selectfont\bfseries\textcolor{mlsysaccent}{\$304 million}}\enspace{\small inventory write-down, Q3 2021}\\[0.08cm]
+  \begin{columns}[c]
+    \begin{column}{0.43\textwidth}
+      \centering\fbox{\includegraphics[width=0.95\textwidth,height=2.45cm,keepaspectratio]{zillow_q3_letter.png}}
+    \end{column}
+    \begin{column}{0.54\textwidth}
+      \raggedright
+      \begin{mlsyscard}{midgray}\footnotesize
+        \textbf{Q3 2021 letter (p.~8):} ``...a \textbf{\$304 million write-down} on inventory... as a result of \textbf{unintentionally purchasing homes at higher prices than our current estimates of future selling prices}.''
+      \end{mlsyscard}
+      \vspace{0.05cm}
+      {\footnotesize \$240--\$265M more expected in Q4; Offers wound down, about 25\% of staff cut.}
+    \end{column}
+  \end{columns}
+  \vspace{0.10cm}
+  \uncover<2->{%
+    \begin{mlsyscard}{mlsysaccent}\centering\footnotesize
+      \textbf{D: none of the serving dashboards fired} (uptime, p99 latency, and HTTP errors stayed green).\\
+      ``The unpredictability in forecasting home prices far exceeds what we anticipated.''
+    \end{mlsyscard}}
+  \mlsyscredit{Excerpt: Zillow Group Q3 2021 shareholder letter, p.~8 (SEC Form 8-K, exhibit 99.3, 2 November 2021, sec.gov/Archives/edgar/data/1617640/000161764021000085); quote from the press release, exhibit 99.1.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Zillow took a \$304 million inventory write-down on page 8 of its Q3 2021 SEC letter, expected \$240 to \$265 million more in Q4, wound down Zillow Offers, and cut roughly 25 percent of its staff. Higher seller conversion rates (more homeowners accepting offers) drove 9,680 purchases ``at higher prices than our current estimates of future selling prices,'' while physical renovation and resale capacity constraints slowed sales below expectations. The highlighted card confirms answer D. Throughout the quarter, uptime, tail latency (p99), and HTTP error gauges stayed green while forecasts missed ``in both directions by much more than we modeled as possible.''
+
+    \notecue{Watch for}{Accuracy alone could not contain this loss when predictions triggered irreversible purchases without an exposure cap (a ceiling on commitments), an uncertainty circuit breaker, or a manual purchase override. Part 2 (Lecture 14b) develops label delay, the wait between a prediction and its true outcome, which stretched 3 to 6 months for Zillow's home sales.}
+
+    \notecue{Next}{Check whether the four serving gauges from Lectures 13 and 13b catch wrong predictions.}
+  }
+\end{frame}
+
+\begin{frame}{The dashboard from Lectures 13 and 13b checks speed, not answers}
+  \begin{columns}[c]
+    \begin{column}{0.28\textwidth}
+      \centering\mlsyskitfig[width=\textwidth,height=4.6cm,keepaspectratio]{stack_operations}
+    \end{column}
+    \begin{column}{0.68\textwidth}
+      \centering
+      \gauge{p99 latency}{inside budget}\hspace{0.15cm}\gauge{Utilization}{below the knee}\\[0.2cm]
+      \gauge{Cold start}{replicas ready}\hspace{0.15cm}\gauge{KV memory}{headroom left}\\[0.35cm]
+      {\normalsize Which of these moves when the answers become wrong?}\\[0.25cm]
+      \uncover<2->{{\large\textbf{\textcolor{mlsysaccent}{None of them.}}}}
+    \end{column}
+  \end{columns}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    Zillow's green dashboards expose the boundary of what serving monitors. Lectures 13 and 13b focused on making a model service fast and available. Before looking at the answer, consider the four green serving gauges, namely p99 latency, utilization below the queueing knee, and replica cold-start readiness from Lecture 13, alongside key-value (KV) cache memory headroom from Lecture 13b. None of them moves when predictions turn wrong, because serving telemetry checks speed and availability rather than correctness. On the course stack at left, the operations layer sits above serving and takes on four responsibilities beyond it. Part 1 covers the model registry, feature parity, and staged release with rollback, while Part 2 covers monitoring and drift.
+
+    \notecue{Teach}{Ask the class to name the serving metrics from Lectures 13 and 13b from memory before revealing that none of them detects wrong answers.}
+
+    \notecue{Next}{Review today's driving question and four learning outcomes.}
+  }
+\end{frame}
+
+\begin{frame}{How do we change a deployed model safely?}
+  \thumblinesm{thumb_wildtime_step1.pdf}{Explain why a model loses 4 to 18.5 points while nothing in it changes, and what the operations loop does about it.}\\[0.2cm]
+  \thumblinesm{thumb_outages.pdf}{Find where an ML system breaks (61 of 96 outages had no ML cause), and when automation pays.}\\[0.2cm]
+  \thumblinesm{thumb_repro_step2.pdf}{Rebuild the serving model exactly from four pinned inputs, and prove training and serving agree.}\\[0.2cm]
+  \thumblinesm{thumb_nodeday_step3.pdf}{Release a new model with staged exposure and a tested way back, and price it in memory: 2 more H100s.}\par\vspace{0.25cm}
+  \threadstrip{1}{0}{1}{0}{0}
+  \note{%
+    \mlsysnotemeta{1 min}{Core}%
+    Because serving gauges cannot spot wrong predictions, today's driving question asks how to change a deployed model safely. The four learning outcomes pair each part of that answer with its anchor figure, moving from silent decay and hidden debt to exact rebuilds and safe release. Recall from Lecture 4b that drift is a shift in either the live data distribution or the true target relationship after training, and Part 2 prices how long detecting that shift takes. At the bottom, the course strip highlights the trustworthy-results half of the dual mandate and the data axis, because a deployed model stays accurate only while live data still matches its training data.
+
+    \notecue{Next}{Enter Section 1 to measure how much deployed models decay when only time passes.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: SILENT FAILURE
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Section 1 asks how a deployed model can fail while every health check stays green. It measures how much accuracy disappears when weights, code, and servers remain untouched, then introduces the operations loop and the hardware cost of each step.
+
+  \notecue{Next}{Examine Wild-Time's measured temporal accuracy drops across six real-world datasets.}
+}
+\mlsysdivider{How can a model fail while every health check is green?}{ML Operations, \S14.1}
+\section{Silent Failure}
+
+\begin{frame}{The same model scores 4 to 18.5 points lower on later data}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=5.5cm,keepaspectratio]{wildtime_step}{2}
+  \mlsyscredit{Data: Yao et al., ``Wild-Time,'' 2022, as plotted in ML Operations, figure 1. MIMIC mortality is scored by AUC; the others by accuracy. Recall: Lecture 1, Google Flu Trends.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Zillow was one company, so the first question is whether frozen models lose accuracy broadly when only time passes. In 2022, Yao et al. built the Wild-Time benchmark to test that question across six real datasets spanning portraits, hospital records, news, academic abstracts, and satellite imagery. Each model trains on one time period and is tested on held-out data from that same period (blue) against later years (red). MIMIC hospital mortality is scored by area under the curve (AUC), recalled from Lecture 3 and scaled here so 100 is perfect, while the other benchmarks use accuracy. Every benchmark degrades, from FMoW satellite imagery falling 4 points to Yearbook portraits falling 18.5 points over decades. Nothing changed in the weights, code, or serving hardware. Accuracy fell solely because the world moved, echoing Google Flu Trends and the degradation equation from Lecture 1.
+
+    \notecue{Watch for}{A common misconception is that drift is rare bad luck. Wild-Time demonstrates temporal decay across every tested domain.}
+
+    \notecue{Next}{Trace the five-step operations loop and see what each step costs the hardware.}
+  }
+\end{frame}
+
+\begin{frame}{Every step of the operations loop costs the machine something}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=5.7cm,keepaspectratio]{oploop_step}{4}
+  \mlsyscredit{ML Operations, \S14.1 and table 1. Ranking service: the chapter's illustrative DLRM recommender, 100 GB of embedding tables on two H100s.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Because live data keeps moving away from training data, keeping a deployed model accurate requires a continuous five-step operations loop, comprising Detect, Diagnose, Decide, Release, and Recover. To price what each step costs real hardware, this chapter follows an illustrative DLRM ranking service, recalling our capacity-bound recommendation workload whose 100 GB of embedding tables span two 80 GB H100 GPUs. Detection pays telemetry logging bandwidth, and diagnosis replays logged requests. Retraining during the Decide step spends accelerator-hours that compete with live serving. Safe release carries the largest memory bill, demanding a full second 100 GB copy of the tables, while recovery keeps a prior version warm. The final view divides the loop across two lectures. Part 1 builds Release and Recover alongside exact rebuilds and feature parity, while Part 2 covers Detect, Diagnose, and Decide.
+
+    \notecue{Next}{Test which monitor catches a gradual 6-point slide in click prediction.}
+  }
+\end{frame}
+
+\begin{frame}{Check: which monitor sees 94 percent fall to 88?}
+  \mlsysactivity{Vote}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.42\textwidth}
+      \centering
+      \begin{tikzpicture}[font=\footnotesize]
+        \draw[line width=1.5pt, color=vlightgray] (0,0) -- (5.0,0);
+        \foreach \x/\w/\v in {0.3/Week 1/94\%, 2.2/Week 4/88\%, 4.4/Week 8/{noticed}} {
+          \fill[mlsysaccent] (\x,0) circle (0.1);
+          \node[above=0.12cm, font=\footnotesize\bfseries] at (\x,0) {\w};
+          \node[below=0.12cm, text=midgray] at (\x,0) {\v};
+        }
+      \end{tikzpicture}\\[0.3cm]
+      {\footnotesize\textcolor{midgray}{Ranking service, click prediction (illustrative). A product manager noticed in week 8.}}
+    \end{column}
+    \begin{column}{0.55\textwidth}
+      \normalsize
+      \choice{A}{Uptime}\\[0.2cm]
+      \choice{B}{p99 latency}\\[0.2cm]
+      \choice{C}{HTTP 5xx error rate}\\[0.2cm]
+      \answer{D}{Click-through by cohort vs.\ last month}\\[0.25cm]
+      \uncover<2->{\small Gradual drift is caught by trend analysis on a quality signal.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{ML Operations, \S14.1 and table 4.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Put the operations loop to the test on the chapter's illustrative ranking service. Click-prediction accuracy starts at 94 percent in week 1, then drops to 88 percent by week 4 after a competitor launches a promotion, yet no one notices until a product manager flags the slide in week 8. Before reading on, decide which monitor (A through D) detects this decline.
+
+    \notecue{Check}{The answer is D, click-through rate (fraction of shown items clicked) by user cohort (a defined user segment) against last month. Gradual drift needs trend analysis on a quality signal. Choices A, B, and C check infrastructure availability and latency (like Lecture 13's serving dashboard) and stayed green. A tempting answer is C, assuming bad predictions raise HTTP 5xx server errors. This opening section thus shows models decay silently behind green gauges.}
+
+    \notecue{Watch for}{Choice D needs outcome labels that A through C do not. Clicks arrive in hours, whereas fraud chargebacks take weeks and loan defaults take months.}
+
+    \notecue{Teach}{Run a vote, allow one minute for peer discussion, and revote before revealing D.}
+
+    \notecue{Next}{Move to Section 2 to look beyond model weights.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: HIDDEN DEBT
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{1 min}{Core}%
+  Recall the hidden technical debt diagram from Lecture 0, where ML model code is a small box surrounded by configuration, data verification, feature extraction, serving infrastructure, and monitoring. Lectures 13 and 13b built that serving layer, so Section 2 asks where production ML systems actually break if not in the model itself. It measures how outages cluster in the surrounding glue, traces downstream coupling, and prices when pipeline automation pays back.
+
+  \notecue{Next}{Inspect a decade of production outage postmortems from a large Google ML pipeline.}
+}
+\mlsysdivider{Where does an ML system break, if not in the model?}{ML Operations, \S14.3 and \S14.4}
+\section{Hidden Debt}
+
+\begin{frame}{Most outages of a large ML pipeline had causes that were not ML}
+  \begin{columns}[c]
+    \begin{column}{0.51\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=4.6cm,keepaspectratio]{outages_step}{2}
+    \end{column}
+    \begin{column}{0.47\textwidth}
+      \begin{mlsyscard}{BlueLine}\footnotesize
+        \textbf{61 of 96 outages: not ML-specific}\\[0.05cm]
+        About 60\% involved distributed-systems coordination: joins, permissions, and scheduling.
+      \end{mlsyscard}
+      \vspace{0.10cm}
+      \uncover<2->{\begin{mlsyscard}{mlsysaccent}\footnotesize
+        \textbf{One real postmortem (Google):}\\[0.05cm]
+        A data source was copied to save resources; the pipeline lacked read permission on the copy and silently stopped learning. No model code changed.
+      \end{mlsyscard}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Papasian and Underwood, ``How ML Breaks: A Decade of Outages for One Large ML Pipeline,'' USENIX OpML 2020, slide 21 (values read from bar chart; no table published).}
+  \note{%
+    \mlsysnotemeta{3.5 min}{Core}%
+    Lecture 0's technical-debt diagram was only a schematic sketch; to measure where production failures actually occur, Papasian and Underwood (USENIX OpML 2020) audited 96 written outage postmortems, or incident reports, across ten years of a large Google ML pipeline. Each outage was rated from 0 (not ML-specific) to 4 (entirely ML). Of the 96 outages, 61 rated 0 with no ML cause at all, and about 60 percent involved distributed-systems coordination such as joins, permissions, and scheduling. About 24 outages rated 4 as pure ML failures, with few cases in between. A real Google postmortem illustrates how the glue breaks. Copying a data source to save resources broke read permissions on the copy, so data collection silently stopped feeding new training examples while model code stayed unchanged. Reliability therefore requires shared ownership between platform engineers for the 61 and modelers for the 24.
+
+    \notecue{Watch for}{These outage counts were read from the talk's published bar chart, because no numeric table was published.}
+
+    \notecue{Next}{Trace software correction cascades and see how Zillow's feedback cascade ran through physical inventory.}
+  }
+\end{frame}
+
+\begin{frame}{A corrected forecast cannot undo a purchase}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=5.7cm,keepaspectratio]{cascade_step}{2}
+  \mlsyscredit{After ML Operations, figure 4 and War Story 14.1. Zillow Group Q3 2021 shareholder letter (9,680 bought; 9,790 in inventory; 8,172 under contract; \$304 million).}
+  \note{%
+    \mlsysnotemeta{2 min}{Optional}%
+    Beyond broken infrastructure glue, hidden debt compounds through downstream coupling when one system's output becomes another's input. In a software correction cascade (Figure 4), Model B learns to patch Model A's errors and Model C patches Model B's, so updating Model A invalidates Models B, C, and D simultaneously and forces every downstream model to be revalidated. In Zillow Offers (War Story 14.1), that cascade crossed into physical assets. Forecasts generated purchase offers that became 9,790 owned homes and 8,172 contracts dependent on 3-to-6-month price horizons, so revising the model could not erase balance-sheet losses. Safeguards therefore belong between prediction and action, including exposure caps, manual purchase overrides, and uncertainty circuit breakers that halt purchasing when forecast uncertainty exceeds the risk budget.
+
+    \notecue{Teach}{In a 50-minute class, skip this slide and tell students that the closing Zillow synthesis covers missing exposure controls.}
+
+    \notecue{Next}{Calculate when investing engineering hours in an automated retraining pipeline pays back.}
+  }
+\end{frame}
+
+\begin{frame}{Automating retraining pays back in about 20 weeks}
+  \centering
+  \mlsyssteps[width=0.85\textwidth,height=4.4cm,keepaspectratio]{automation_step}{2}\\[0.2cm]
+  \only<3|handout:0>{\mlsysactivity{Estimate}{2 min}\normalsize Your turn: 6 hours a week by hand; a 120-hour pipeline. Break-even? With 2 hours a week of upkeep?}%
+  \only<4-|handout:1>{\mlsysactivity{Estimate}{2 min}\normalsize 120 / 6 = \textbf{20 weeks}. With upkeep, 120 / (6 $-$ 2) = \textbf{30 weeks}.}
+  \mlsyscredit{ML Operations, Napkin Math 14.1 and its self-check. Upkeep lines derived: break-even = build hours / (manual hours $-$ upkeep hours).}
+  \note{%
+    \mlsysnotemeta{3 min}{Optional}%
+    Manual retraining creates another recurring form of hidden debt because weekly operational labor eventually leaves teams no capacity to ship improvements. Napkin Math 14.1 prices when pipeline automation pays back. Spending 4 manual engineering hours per week crosses an 80-hour pipeline build at $80/4 = 20$ weeks, while adding 1 hour per week of upkeep cuts net savings to 3 hours and shifts break-even to $80/3 \approx 27$ weeks. Before reading on, solve the self-check for 6 manual hours per week, a 120-hour build, and 2 hours per week of upkeep.
+
+    \notecue{Check}{Without upkeep, break-even is 20 weeks. With 2 hours per week of upkeep, net weekly savings give $120/(6 - 2) = 30$ weeks. A tempting answer is ``never'' once upkeep appears, yet automation still wins whenever upkeep stays strictly below manual effort. Together, these cases show that most production outages and recurring debt sit outside the model itself.}
+
+    \notecue{Teach}{Give pairs one minute on both numbers before showing the solution. In a 50-minute class, skip this slide and jump to Section 3 on reproducibility.}
+
+    \notecue{Next}{Move to Section 3 to establish reproducibility and parity across the serving stack.}
+  }
+\end{frame}
+
+
+
+% =============================================================================
+% SECTION: REBUILD AND TRACE
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Because most production failures sit in the data and infrastructure around a model, engineers cannot diagnose or safely change a live service unless every artifact is traceable. Section 3 asks whether we can rebuild the serving model exactly, govern promotion through a registry, and prove that training, serving, and the final compiled engine compute the same results.
+
+  \notecue{Next}{Examine the four versioned inputs that determine a trained model, along with GPU floating-point nondeterminism.}
+}
+\mlsysdivider{Can we rebuild the serving model and prove what it computes?}{ML Operations, \S14.2.1 and \S14.4}
+\section{Rebuild and Trace}
+
+\begin{frame}{A model is a function of four versioned inputs and the rounding}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=5.3cm,keepaspectratio]{repro_step}{2}
+  \mlsyscredit{ML Operations, equation 1 and footnote 4 (DVC), \S14.2.1.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Versioning source code alone cannot rebuild a trained model, because weights depend on everything that ran during training. The chapter's reproducibility equation (Equation 1, drawn here as training pipeline $f$) treats the trained model as a function of four pinned inputs. Those inputs are code (a Git commit), data (a content hash tracked with Data Version Control, or DVC, recalled from Lecture 4, the input teams most often omit and cannot later recover), configuration including hyperparameters (the training settings chosen before fitting), and the environment (a container image, a packaged snapshot of the runtime and pinned libraries). Dropping any single pin prevents exact reconstruction. Even with all four inputs pinned, parallel GPU floating-point additions are non-associative, meaning different reduction orders round differently and compound over thousands of steps. Deterministic kernels enforce exact order at a speed penalty, and the full reproducibility envelope (the recorded code, data, seed, software, and hardware conditions needed to repeat a run) is left to reading in Benchmarking \S12.8.2.
+
+    \notecue{Next}{Audit a real DVC lock file and devcontainer configuration to find which of the four inputs can still drift.}
+  }
+\end{frame}
+
+\begin{frame}[fragile,t]{Check: what does this real lock file leave unpinned?}
+  \begin{columns}[T]
+    \begin{column}{0.58\textwidth}
+      \mlsysactivity{Vote}{2 min}{\footnotesize\textbf{dvc.lock}, stage \texttt{train} (DVC example project)}
+\vspace{-0.15cm}
+\begin{semiverbatim}\fontsize{8.8}{10.2}\selectfont
+  deps:
+\textcolor{BlueLine}{  - path: data/features}
+\textcolor{BlueLine}{    md5: f35d4cc2c552ac959ae602162b8543f3.dir}
+\textcolor{OrangeLine}{  - path: src/train.py}
+\textcolor{OrangeLine}{    md5: 324001573ed724e5ae092226fcf9ca30}
+  params:
+\textcolor{GreenLine}{    params.yaml:}
+\textcolor{GreenLine}{      train.min_split: 0.01}
+\textcolor{GreenLine}{      train.n_est: 50}
+\textcolor{GreenLine}{      train.seed: 20170428}
+  outs:
+  - path: model.pkl
+    md5: d1f6e055f7f5e2827fcfae68d9b64d4c
+\end{semiverbatim}
+    \end{column}
+    \begin{column}{0.40\textwidth}
+      {\footnotesize\textbf{.devcontainer.json}}
+\vspace{-0.15cm}
+\begin{semiverbatim}\fontsize{8.8}{10.2}\selectfont
+\textcolor{RedLine}{"image": "mcr.microsoft.com/}
+\textcolor{RedLine}{  devcontainers/python:3.10",}
+\end{semiverbatim}
+      \small Which input of equation 1 is named only by a label that can move?\\[0.15cm]
+      \normalsize
+      \choice{A}{\textcolor{OrangeLine}{Code}}\qquad\choice{B}{\textcolor{BlueLine}{Data}}\\[0.12cm]
+      \choice{C}{\textcolor{GreenLine}{Config}}\quad\answer{D}{\textcolor{RedLine}{Environment}}\\[0.15cm]
+      \uncover<2->{\footnotesize On 19 Oct 2026 the tag resolved to \texttt{sha256:4600a0cd}\ldots; pin the digest.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{github.com/iterative/example-get-started @ 06ea489: dvc.lock (hash, size, cmd, and nfiles lines omitted) and .devcontainer.json (long line wrapped), quoted exactly. Digest: registry query, 19 Oct 2026.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    To test Equation 1 on real tooling, inspect \texttt{dvc.lock} (a lock file recording exact pipeline hashes) alongside \texttt{.devcontainer.json} (the development-container configuration) from DVC's example project. The lock file pins data features with a blue MD5 content hash, the training script with an orange MD5 hash (backed by Git commit \texttt{06ea489}), hyperparameters in green \texttt{params.yaml}, and output \texttt{model.pkl}. Before reading on, choose which input (A through D) uses a mutable label.
+
+    \notecue{Check}{The answer is D, Environment. Publishers rebuild the \texttt{python:3.10} tag with library patches. On 19 Oct 2026, the Microsoft Container Registry (MCR) resolved that tag to \texttt{sha256:4600a0cd...}, a SHA-256 content digest of the image manifest. Pinning the digest in \texttt{.devcontainer.json} (\texttt{.../python@sha256:4600a0cd...}) locks the environment like MD5 locks data. A tempting answer is A, overlooking that \texttt{src/train.py}'s MD5 and the repository commit already pin code.}
+
+    \notecue{Watch for}{In the chapter self-check, live database queries and command-line interface (CLI) flags leave data and configuration unpinned.}
+
+    \notecue{Teach}{Run a vote, discuss one minute, and revote before revealing D.}
+
+    \notecue{Next}{Move from versioned inputs to an immutable model registry that governs promotion and rollback.}
+  }
+\end{frame}
+
+\begin{frame}{The registry promotes and reverts the exact artifact evaluated}
+  \centering
+  \safeimg[width=0.80\textwidth,height=2.0cm,keepaspectratio]{registry.pdf}\\[0.15cm]
+  \uncover<2->{%
+  \begin{columns}[c]
+    \begin{column}{0.66\textwidth}
+      \centering\fbox{\includegraphics[width=0.97\textwidth]{mlflow_registry.png}}\\[0.05cm]
+      {\footnotesize MLflow registry, model \texttt{mnist\_model\_prod}}
+    \end{column}
+    \begin{column}{0.32\textwidth}
+      \small\textbf{Promote:} move \texttt{@champion} from version 7 to 8.\\[0.1cm]
+      \textbf{Roll back:} move it back to 7.\\[0.2cm]
+      \uncover<3->{\footnotesize\textbf{Promotion checklist:} signed feature contract, lineage hash, subgroup metrics, canary SLO and rollback rule, named owner.}
+    \end{column}
+  \end{columns}}
+  \mlsyscredit{Screenshot: MLflow documentation, docs/static/images/oss\_registry\_4\_model.png, github.com/mlflow/mlflow (master), columns Version, Tags, Aliases cropped. Checklist: ML Operations, \S14.8.2.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Pinning inputs makes a run rebuildable, yet serving still needs a mechanism guaranteeing that production loads the exact evaluated artifact. Recall from Lecture 3 that a release manifest binds a checkpoint hash to verification evidence, and from Lecture 8 that training writes checkpoints. A model registry turns that record into an immutable store tracking each artifact across candidate, staging, production, and retired states. In MLflow (recalled from Lecture 3's experiment tracker), serving endpoints load \texttt{models:/mnist\_model\_prod@champion}, so promoting version 8 (labeled \texttt{@challenger}) or reverting to version 7 reassigns one alias without copying or rebuilding weights. The promotion checklist requires a signed feature contract (specifying input names, types, and semantics), a lineage hash linking weights to their pinned inputs, passing subgroup metrics, a canary service-level objective (SLO) with rollback criteria, and a named owner. Without a registry, ad hoc hotfixes cause registry bypass, leaving production unverified and rollback error-prone.
+
+    \notecue{Next}{Inspect a TensorFlow Extended (TFX) pipeline that enforces automated data and model checks before pushing.}
+  }
+\end{frame}
+
+\begin{frame}{In TFX, a validator must bless the model before the Pusher ships it}
+  \centering
+  \begin{tikzpicture}
+    \node[anchor=south west, inner sep=0] (tfx) at (0,0) {\includegraphics[width=0.95\textwidth]{tfx_pipeline.png}};
+    \begin{scope}[x={(tfx.south east)}, y={(tfx.north west)}]
+      \draw<2->[BlueLine, line width=2.5pt, rounded corners=2pt] (0.330,0.755) rectangle (0.490,0.985);
+      \draw<3->[RedLine, line width=2.5pt, rounded corners=2pt] (0.656,0.008) rectangle (0.816,0.484);
+      \draw<3->[RedLine, line width=2.5pt, dashed, rounded corners=2pt] (0.819,0.008) rectangle (0.979,0.234);
+    \end{scope}
+  \end{tikzpicture}\\[0.15cm]
+  {\small\uncover<2->{\textcolor{BlueLine}{\textbf{Data check:}} new examples verified against the schema.}\quad
+  \uncover<3->{\textcolor{RedLine}{\textbf{Model checks:}} no blessing, no push.}}
+  \mlsyscredit{TensorFlow Extended documentation, docs/guide/images/prog\_fin.png and pusher.md, github.com/tensorflow/tfx (master @ 1922564); diagram cropped.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Optional}%
+    A registry tracks approved builds, yet automated pipelines must still enforce checks before any model ships. Google built TensorFlow Extended (TFX; Baylor et al., 2017) as reusable pipeline components backed by ML Metadata, a store logging every component run's inputs and outputs for lineage. ExampleGen, StatisticsGen, SchemaGen, Transform, and Trainer ingest examples, apply versioned feature transforms, and fit the model. In blue, ExampleValidator checks new data statistics against the schema for missing columns or out-of-range values. In red, Evaluator compares slice quality against the incumbent using metrics such as non-decreasing AUC, InfraValidator tests loading and inference inside a sandboxed server, and Pusher ships only when both issue ``blessings.'' Across a full release workflow, \S14.4 self-check 4 orders the stages as validate data, train, evaluate, register, and canary.
+
+    \notecue{Watch for}{Automated pipeline execution is not automated deployment. Explicit validation checks and staged release still control user exposure.}
+
+    \notecue{Teach}{In a 50-minute class, skip this slide and note that the MLflow registry and promotion checklist already cover release checks.}
+
+    \notecue{Next}{Test how to prove that offline training and online serving compute identical feature values.}
+  }
+\end{frame}
+
+\begin{frame}{Only a request-keyed replay proves two pipelines agree}
+  \mlsysactivity{Predict}{1 min}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=5.1cm,keepaspectratio]{parity_step}{3}\\[0.05cm]
+  \uncover<3->{\small At 1 percent skew, 1 million queries a day, and \$0.10 an error: \$365,000 a year.}
+  \mlsyscredit{ML Operations, \S14.4.1 (illustrative ranking-service case) and equation 2.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Even with pinned inputs and a registry, offline and online paths can compute different features, causing training-serving skew (Lecture 4). Request-keyed replay uses Equation 1's pinned hashes to run identical logged requests through both versioned transforms. In the chapter's illustrative ranking-service scenario, a serving update cut accuracy by 8 percent with unchanged weights because \texttt{user\_session\_length} averaged 45 min offline (wall-clock span) against 12 min online (foreground-active time). Even 1 percent skew across 1 million daily queries at \$0.10 per error costs \$365,000 per year. Predict whether a Kolmogorov-Smirnov (K-S) test (Lecture 4b) catches values swapped between requests A and B.
+
+    \notecue{Check}{No. Swapping A and B leaves marginal histograms (overall value sets ignoring request identity) identical, so K-S passes while every prediction breaks. A tempting yes confuses wrong outputs with a shifted distribution. Only per-request replay proves parity, and a shared feature store prevents the split (Data Engineering \S4.7.5).}
+
+    \notecue{Watch for}{A mean shift can reflect changing users rather than skew, whereas replay isolates code differences.}
+
+    \notecue{Teach}{Take a show of hands on swapped values before showing the counterexample.}
+
+    \notecue{Next}{See why release checks must run on the compiled serving engine rather than the training checkpoint.}
+  }
+\end{frame}
+
+\begin{frame}{The artifact that ships is not the checkpoint that passed}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=4.9cm,keepaspectratio]{artifact_step}{2}
+  \mlsyscredit{ML Operations, \S14.5.2.}
+  \note{%
+    \mlsysnotemeta{2 min}{Optional}%
+    Feature parity alone is not enough, because the artifact that ships is rarely the training checkpoint. Converting a validated checkpoint into a compiled graph or a low-precision integer (INT8) engine (Lecture 10b) can subtly change numerical outputs. Release checks therefore run directly on the final serving engine, verifying slice-by-slice output parity against the original checkpoint, peak load memory, warm-up latency, and pinned runtime versions. Leaving the runtime unpinned breaks the environment term in Equation 1 because minor library updates can swap compute kernels. As the chapter cautions, a team that tested only INT8 throughput missed an accuracy collapse on rare high-value slices for weeks. Across Section 3, pinning all four inputs, promoting only registered artifacts, and proving parity on the final engine establish what will ship before Section 4 exposes it to live traffic.
+
+    \notecue{Teach}{In a 50-minute class, skip this slide and move straight to Section 4 on safe release.}
+
+    \notecue{Next}{Move to Section 4 to ask how a verified model reaches live users safely.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: SAFE RELEASE
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Verifying what will ship does not yet put it safely in front of users. Section 4 asks how a new model reaches live traffic in stages without risking all of it, how teams roll back cleanly when a release misbehaves, and what that protection costs in hardware memory.
+
+  \notecue{Next}{Examine Knight Capital's 2012 deployment failure where one of eight servers missed an update.}
+}
+\mlsysdivider{How does a new model reach traffic without risking all of it?}{ML Operations, \S14.5}
+\section{Safe Release}
+
+\begin{frame}{One of eight servers missed the update}
+  \centering
+  {\fontsize{26}{30}\selectfont\bfseries\textcolor{mlsysaccent}{about 70\%}}\enspace{\normalsize of outages come from changes to a live system.}\\[0.22cm]
+  \uncover<2->{\begin{columns}[c]
+    \begin{column}{0.73\textwidth}
+      \centering\safeimg[width=\textwidth,height=1.75cm,keepaspectratio]{knight_servers.pdf}
+    \end{column}
+    \begin{column}{0.25\textwidth}
+      \centering\mlsysphoto[width=\textwidth,height=1.60cm,keepaspectratio]{datacenter-server-racks.jpg}
+    \end{column}
+  \end{columns}\vspace{0.08cm}}
+  \uncover<3->{\fbox{\includegraphics[width=0.90\textwidth,height=2.65cm,keepaspectratio]{sec_knight_p15.png}}}
+  \mlsyscredit{Beyer et al., \emph{SRE} (2016), ch.~1. Excerpt: SEC Release No.~34-70694 (2013), p.~6, \P15. Photo: Carl Lender (CC BY 2.0), Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Production changes are a primary source of failure, with Google's 2016 Site Reliability Engineering (SRE) book (Beyer et al.) reporting that roughly 70 percent of live outages come from changes to a live system. A documented case occurred in July to August 2012, when Knight Capital Group, a major U.S. equities market maker, deployed New York Stock Exchange (NYSE) Retail Liquidity Program (RLP) code to SMARS, its automated order-routing software, across eight production servers. A technician omitted the eighth server, where a repurposed flag triggered Power Peg, an obsolete order-handling routine left in the code, instead of RLP. Paragraph 15 of the SEC enforcement order found no second-technician review and no written procedure requiring one. Missing deployment verification, checking every node's version before admitting traffic, became legal evidence.
+
+    \notecue{Watch for}{Secondary accounts sometimes cite 17 percent of NYSE volume or 1,400 orders per second, neither of which appears in SEC Release No. 34-70694. Rely only on the figures recorded in the SEC order.}
+
+    \notecue{Next}{Trace the 45-minute Knight Capital collapse and predict what happened when engineers tried to roll back.}
+  }
+\end{frame}
+
+\begin{frame}{Knight lost \$460 million in about 45 minutes}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=3.25cm,keepaspectratio]{knight_timeline_step}{2}\\[0.2cm]
+  \only<3-|handout:1>{\mlsysactivity{Predict}{2 min}}%
+  \uncover<3->{\normalsize Engineers uninstall the new code from the seven correct servers. What happens?}\\[0.2cm]
+  \uncover<4->{\begin{mlsyscard}{mlsysaccent}\small\textbf{It got worse.} The seven servers now also ran Power Peg on incoming orders. An unrehearsed rollback is a new deployment under pressure.\end{mlsyscard}}
+  \mlsyscredit{SEC Release No.~34-70694 (2013), \P17 (212 parent orders, 4 million executions, 154 stocks, 397 million shares, about 45 minutes, \$460 million), \P19 (97 e-mails), \P27 (rollback).}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    On 1 August 2012, that un-updated server met live market traffic, as recorded in SEC Release 34-70694. Starting at 8:01 a.m., before market open, automated systems sent 97 e-mails warning ``Power Peg disabled,'' yet nobody acted because they were not routed as owned alerts. At the 9:30 open, 212 customer orders reached server 8. Because Power Peg no longer counted filled shares, within about 45 minutes those orders triggered 4 million executions across 154 stocks, totaling over 397 million shares. The firm lost \$460 million and later paid a \$12 million SEC fine. To stop the losses, engineers uninstalled the new code from the seven updated servers. Predict what happened next before reading on.
+
+    \notecue{Check}{It got worse. Paragraph 27 of the SEC order reports that removing the new code from the seven healthy servers put all eight onto the broken Power Peg flag path, accelerating losses. A tempting answer is that reverting restores safety, yet an unrehearsed rollback is an untested deployment under pressure.}
+
+    \notecue{Teach}{Pause for predictions on the rollback question before showing the outcome card.}
+
+    \notecue{Next}{Examine how shadow deployments, canaries, and stepped traffic ramps limit release exposure.}
+  }
+\end{frame}
+
+\begin{frame}{Exposure grows in stages: shadow, canary, then ramp}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=5.4cm,keepaspectratio]{release_step}{3}
+  \mlsyscredit{ML Operations, \S14.5.3 and table 11; ranking service illustrative.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Knight Capital admitted full live market traffic to an unverified fleet without staged rollout. Staged rollout instead limits blast radius by widening how much traffic a candidate model (v2) meets alongside the incumbent (v1) across three progressive stages. In a shadow deployment, the router mirrors live requests to v2 and logs its outputs without showing them to users, carrying zero user risk while yielding zero behavioral feedback such as click-through. Next, a 5 percent canary serves real users and compares click-through and p99 latency against v1, though small traffic shares remain subject to the sample-size noise from Lecture 12b. Finally, stepped ramping across 5, 25, 50, and 100 percent catches load-dependent problems invisible at 5 percent, such as p99 latency rising at 30 percent traffic, and reverts automatically if any check fails. Every stage requires running a full second copy of v2 alongside v1.
+
+    \notecue{Next}{See how a production rollout controller encodes a stepped ramp and rollback rule as configuration.}
+  }
+\end{frame}
+
+\begin{frame}[fragile,t]{In Argo Rollouts, the ramp is a list of steps and the check is a query}
+  \begin{columns}[T]
+    \begin{column}{0.38\textwidth}
+      {\footnotesize\textbf{Rollout} (canary strategy)}
+\vspace{-0.25cm}
+\begin{semiverbatim}\fontsize{7.9}{8.8}\selectfont
+strategy:
+  canary:
+    analysis:
+      templates:
+\textcolor{RedLine}{      - templateName: success-rate}
+      startingStep: 2
+\textcolor{midgray}{      [...]}
+    steps:
+\textcolor{BlueLine}{    - setWeight: 20}
+\textcolor{midgray}{    - pause: \{duration: 10m\}}
+\textcolor{midgray}{    [...]}
+\textcolor{BlueLine}{    - setWeight: 80}
+\textcolor{midgray}{    - pause: \{duration: 10m\}}
+\end{semiverbatim}
+    \end{column}
+    \begin{column}{0.61\textwidth}
+      {\footnotesize\textbf{AnalysisTemplate} \texttt{success-rate}}
+\vspace{-0.25cm}
+\begin{semiverbatim}\fontsize{8.2}{8.8}\selectfont
+metrics:
+- name: success-rate
+  interval: 5m
+\textcolor{RedLine}{  successCondition: result[0] >= 0.95}
+\textcolor{RedLine}{  failureLimit: 3}
+\textcolor{midgray}{  [...]}
+      query: |
+\textcolor{OrangeLine}{        sum(irate(istio_requests_total\{}
+\textcolor{OrangeLine}{          [...] response_code!~"5.*"\}[5m]))}
+\textcolor{OrangeLine}{        /}
+\textcolor{OrangeLine}{        sum(irate(istio_requests_total\{}
+\textcolor{OrangeLine}{          [...]\}[5m]))}
+\end{semiverbatim}
+      \uncover<2->{\footnotesize\textcolor{BlueLine}{\textbf{Ramp:}} 20, 40, 60, 80 percent, 10 minutes each.\\}
+      \uncover<3->{\footnotesize\textcolor{RedLine}{\textbf{Check:}} non-5xx share $\geq$ 0.95 every 5 min; a 4th failure aborts.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Argo Rollouts documentation, docs/features/analysis.md, github.com/argoproj/argo-rollouts (master @ 176a66f). Quoted exactly; comments omitted, [...] marks skipped lines and label filters.}
+  \note{%
+    \mlsysnotemeta{2 min}{Optional}%
+    Argo Rollouts, a rollout controller for Kubernetes (a container-orchestration system managing services across servers), writes those rules as declarative YAML (where \texttt{[...]} marks omitted label filters). Its Rollout spec on the left steps traffic across 20, 40, 60, and 80 percent, pausing 10 minutes at each weight. On the right, the AnalysisTemplate starts automated checks at \texttt{startingStep: 2}. Every 5 minutes, its query to the Prometheus time-series monitor divides non-5xx responses in the \texttt{istio\_requests\_total} traffic counter by total requests, requiring $\ge$ 0.95 and rolling back on the fourth failure (\texttt{failureLimit: 3}). Because this default checks only HTTP errors, it would have missed Zillow's bad forecasts unless edited to query a quality metric such as cohort click-through.
+
+    \notecue{Watch for}{Automated rollout checks protect only what their query measures. Copying default infrastructure templates leaves model quality unguarded.}
+
+    \notecue{Teach}{In a 50-minute class, skip this slide and move directly to A/B test sizing or the DLRM hardware cost.}
+
+    \notecue{Next}{Ask how many users a release test needs to confirm a small conversion lift, not just catch crashes.}
+  }
+\end{frame}
+
+\begin{frame}[t]{Estimate: how many users does an A/B test need?}
+  \vspace{-0.18cm}
+  \centering
+  \begin{mlsyscard}[top=0.16em, bottom=0.16em]{mlsysaccent}\small
+    \mlsysactivity{Estimate}{2 min}\textbf{Given:} 5\% conversion; detect a 2\% relative lift (5.0 to 5.1\%), 95\% confidence, 80\% power. Users per variant? With 25,000, what lift is visible?
+  \end{mlsyscard}
+  \vspace{0.06cm}
+  \uncover<2->{%
+  {\footnotesize $n = \dfrac{2(z_{\alpha/2}+z_\beta)^2\,p(1-p)}{\delta^2}$;\enspace $z_{0.975}\!+\!z_{0.80} = 2.8016$, $p = 0.05$, $\delta = 0.001 \;\Rightarrow\; \mathbf{745{,}644}$ per variant}\\[0.06cm]
+  \begin{columns}[c]
+    \begin{column}{0.52\textwidth}
+      \centering\safeimg[width=\textwidth,height=2.05cm,keepaspectratio]{ab_users.pdf}\\[0.03cm]
+      {\footnotesize 25,000 users see $\approx$ 0.55 pp (5.0 to 5.55\%).}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \footnotesize\begin{tabular}{@{}P{1.9cm}P{1.6cm}P{1.9cm}@{}}\toprule
+      \textbf{Primary metric} & \textbf{Guardrails} & \textbf{Decision}\\\midrule
+      significant gain & all pass & ship\\
+      no significant change & all pass & inconclusive: keep current\\\bottomrule
+      \end{tabular}
+    \end{column}
+  \end{columns}}
+  \mlsyscredit{ML Operations, equation 4 and table 10, \S14.5.3.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Optional}%
+    A canary checks safety on a small slice; an A/B test splits users randomly to confirm lift. Equation 4 doubles Lecture 12b's one-sample binomial formula (factor of 2 for two variants), adding power ($z_\beta\approx 0.842$) beside confidence ($z_{\alpha/2}\approx 1.960$, $z_{0.975}+z_{0.80}=2.8016$). From a 5 percent baseline, estimate users per variant for a 2 percent relative lift (95 percent confidence, 80 percent power) and the lift visible at 25,000.
+
+    \notecue{Check}{The lift is 0.1 percentage points (pp) ($\delta=0.001$), needing 745,644 users per variant. At 25,000, $0.1\sqrt{745{,}644/25{,}000}\approx 0.55$ pp (5.0 to 5.55 percent, about 11 percent relative; chapter rounds to 0.5). Treating 2 percent relative as 2 pp errs 20x in $\delta$, underestimating $n$ 400x (about 1,864 per variant). Inconclusive tests keep the incumbent (nonsignificance never proves equivalence); ship only on significant gain with passing guardrails (operational or behavioral metrics that must not regress).}
+
+    \notecue{Watch for}{Delayed conversions (later purchases), novelty effects (temporary engagement spikes), and peeking (stopping before planned sample size) can bias or invalidate results (\S14.5.3).}
+
+    \notecue{Teach}{Give pairs two minutes. Skip in a 50-minute class for DLRM GPU cost.}
+
+    \notecue{Next}{Price how many H100s a 5 percent canary and standby need on an 8-GPU node.}
+  }
+\end{frame}
+
+\begin{frame}{A 5 percent canary doubles the accelerators that hold the tables}
+  \begin{columns}[c]
+    \begin{column}{0.58\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=5.15cm,keepaspectratio]{nodeday_step}{4}
+    \end{column}
+    \begin{column}{0.40\textwidth}
+      \centering\mlsysphoto[width=0.92\linewidth,height=2.25cm,keepaspectratio]{nvidia-h100-pcie-four.jpg}\\[0.04cm]
+      {\footnotesize 80 GB each: 100 GB of tables needs two.}\\[0.14cm]
+      \raggedright
+      \uncover<4->{\small\textbf{The second copy, by workload}\\[0.08cm]
+        \textbf{\textcolor{RedLine}{DLRM}}: 100 GB more; 2 to 4 H100s.\\[0.06cm]
+        \textbf{\textcolor{GreenLine}{ResNet-50}}: 51.1 MB FP16; fits beside the serving copy.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Redrawn from ML Operations, figure 8, table 11, \S14.5.5 (interactive Explore figure: DLRM Node-Day Schedule). Photo: Geekerwan, CC BY 3.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{3.5 min}{Core}%
+    Every shadow, canary, A/B arm, or hot standby must hold a full model copy in memory regardless of traffic share, because any request can look up any embedding row. Over one 24-hour day on an 8-H100 node, the 100 GB DLRM ranking service needs 2 H100 GPUs per copy. Live serving occupies GPUs 0 and 1 all day, while the hot rollback standby holds GPUs 2 and 3. A 6-hour retraining job then occupies GPUs 4 to 7, consuming 24 GPU-hours. From hour 0 to hour 6, all 8 of 8 GPUs are full, so no canary or shadow copy can run unless the team drops its rollback standby. After hour 6, retraining frees four GPUs, letting the 5 percent canary load a full 100 GB copy onto GPUs 4 and 5 and leaving 2 GPUs free. Where DLRM moves from 2 to 4 H100s for a second copy, ResNet-50's half-precision weights need only 51.1 MB and co-reside on the same GPU.
+
+    \notecue{Next}{Trace why rolling back model weights without matching feature transforms and caches breaks serving.}
+  }
+\end{frame}
+
+\begin{frame}{Reverting the weights alone leaves the cache in v2's space}
+  \begin{columns}[c]
+    \begin{column}{0.44\textwidth}
+      \footnotesize
+      \renewcommand{\arraystretch}{1.25}
+      \begin{tabular}{@{}P{0.23\textwidth}P{0.31\textwidth}P{0.33\textwidth}@{}}
+        \toprule
+        \textbf{Tier} & \textbf{Trigger} & \textbf{How} \\
+        \midrule
+        Immediate & errors, crashes & hot standby, routing switch \\
+        Rapid & canary metrics drop & redeploy from the registry \\
+        Delayed & business metric falls & redeploy and migrate state \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+    \begin{column}{0.54\textwidth}
+      \centering\only<1|handout:0>{\vspace{5.5cm}}%
+      \only<2|handout:0>{\safeimg[width=\textwidth,height=5.5cm,keepaspectratio]{rollback_step1.pdf}}%
+      \only<3|handout:0>{\safeimg[width=\textwidth,height=5.5cm,keepaspectratio]{rollback_step2.pdf}}%
+      \only<4-|handout:1>{\safeimg[width=\textwidth,height=5.5cm,keepaspectratio]{rollback_step3.pdf}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{ML Operations, \S14.5.3, table 9, Checkpoint 14.2 (interactive Explore figure: Rollback-Compatible Bundles).}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Holding a hot standby makes switching fast, yet rollback complexity depends on how soon a fault appears and how much state has accumulated. Three tiers (Table 9, Checkpoint 14.2) match trigger to recovery. Immediate rollback switches traffic to a hot standby on crashes, rapid rollback redeploys a prior checkpoint (Lecture 8) from the registry when canary metrics drop, and delayed rollback redeploys and migrates state weeks later. State coupling explains why reverting weights alone fails. Under v2, the model weights and the embedding cache (stored precomputed user and item vectors) share v2's vector space. Reverting only weights to v1 leaves v2 vectors inside the cache (or stale personalization profiles and logged features), corrupting predictions. A safe rollback instead restores a compatible bundle of weights, feature transform, and isolated cache namespace (a versioned key prefix per model) together, drains in-flight v2 requests before freeing memory, and quarantines degraded logs from future training.
+
+    \notecue{Next}{See how unreachable edge devices achieve the same dual-copy safety using flash banks.}
+  }
+\end{frame}
+
+\begin{frame}{A device that cannot be reached keeps a second flash bank}
+  \begin{columns}[c]
+    \begin{column}{0.72\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=5.2cm,keepaspectratio]{dualbank_step}{2}
+    \end{column}
+    \begin{column}{0.26\textwidth}
+      \centering\mlsysphoto[width=\textwidth,height=2.6cm,keepaspectratio]{amazon-echo-dot-board.jpg}\\[0.08cm]
+      {\footnotesize Embedded voice board: flash holds both firmware and weights.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{ML Operations, \S14.5.4 and table 11 (keyword spotter: 200 KB model, 4 MB flash). Photo: Raimond Spekking (CC BY-SA 4.0), Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{2 min}{Optional}%
+    The same dual-copy rollback principle applies far outside the datacenter, here on an embedded smart-speaker keyword spotter storing firmware (low-level device software) and a 200 KB model in 4 MB of flash over intermittent Wi-Fi where engineers cannot reach it. The device serves from Bank A while writing the over-the-air (wireless) update into Bank B. On switchover, a hardware watchdog timer (a circuit that resets the chip if software hangs) and a self-test guard initial inferences. On any fault, hang, or latency violation, the startup bootloader (the small program choosing which bank runs) automatically reverts to Bank A. That safety costs 200 KB of flash, totaling 400 KB out of 4 MB, just as DLRM pays two H100 GPUs. Across Section 4, staged exposure, per-node verification, and rehearsed state-aware rollback each draw from the device's scarcest resource.
+
+    \notecue{Teach}{In a 50-minute class, skip this embedded example and go directly to the closing Zillow diagnosis.}
+
+    \notecue{Next}{Return to Zillow Offers to diagnose its failure across the Data, Algorithm, and Machine axes.}
+  }
+\end{frame}
+
+% =============================================================================
+% CLOSING
+% =============================================================================
+\begin{frame}{Zillow failed on all three axes with every server up}
+  \mlsysactivity{Retrieval}{3 min}
+  \begin{columns}[c]
+    \begin{column}{0.50\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.4cm,keepaspectratio]{zillow_step2.pdf}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \footnotesize
+      \textbf{\textcolor{GreenLine}{D}} \uncover<2->{The market moved after the models were fit.}\\[0.12cm]
+      \textbf{\textcolor{OrangeLine}{A}} \uncover<2->{Forecast errors were larger than modeled, in both directions.}\\[0.12cm]
+      \textbf{\textcolor{BlueLine}{M}} \uncover<2->{Renovation and resale capacity capped sales: 9,790 homes held.}\\[0.15cm]
+      \uncover<3->{\begin{mlsyscard}{mlsysaccent}\footnotesize\textbf{Missing control:} an exposure cap, a circuit breaker, and a manual override before purchase.\end{mlsyscard}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Zillow Group Q3 2021 shareholder letter and press release; ML Operations, War Story 14.1 and \S14.3.6.}
+  \note{%
+    \mlsysnotemeta{4 min}{Core}%
+    With Part 1's view of hidden downstream coupling alongside rebuild, parity, and release controls, return to Zillow Offers, where every server stayed up. Before reading on, diagnose the failure from memory across Data (D), Algorithm (A), and Machine (M), and name one missing operational control.
+
+    \notecue{Check}{On Data, the market shifted after training while resale outcomes arrived 3 to 6 months late (Part 2). On Algorithm, point forecasts (single-number price estimates without uncertainty intervals) had errors exceeding modeled bounds in both directions. On Machine, serving hardware had no bottleneck, yet physical execution capacity (renovation and resale throughput) capped sales, stranding 9,790 owned homes and 8,172 under contract. Exact rebuilds, parity checks, and staged releases alone could not stop losses once forecasts drove irreversible purchases without exposure caps, uncertainty circuit breakers, or manual purchase overrides. A tempting answer is to ``train a better model,'' overlooking that price variance exceeded what the business could absorb.}
+
+    \notecue{Teach}{Give pairs two minutes to diagnose Zillow across D, A, and M and name one missing control before revealing the cards.}
+
+    \notecue{Next}{Review the five core takeaways from Part 1.}
+  }
+\end{frame}
+
+\begin{frame}{Takeaways}
+  \thumbline{thumb_wildtime_step1.pdf}{A deployed model loses accuracy (4 to 18.5 points in Wild-Time) while nothing in it changes.}\\[0.22cm]
+  \thumbline{thumb_outages.pdf}{Most production failures sit outside the model: 61 of 96 outages had no ML cause.}\\[0.22cm]
+  \thumbline{thumb_registry.pdf}{Pin code, data, config, and environment by hash; promote and revert only registered artifacts.}\\[0.22cm]
+  \thumbline{thumb_parity_step3.pdf}{Only a replay keyed by request proves parity; a distribution test passes on swapped values.}\\[0.22cm]
+  \thumbline{thumb_nodeday_step3.pdf}{Stage releases, check every node, rehearse rollback; each costs a copy (100 GB).}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    Together, these five takeaways answer today's driving question of how to change a deployed model safely. Because models decay silently and most outages sit outside model code, every change must pin its inputs by hash, promote only registered artifacts, prove feature parity by request-keyed replay, and stage releases with per-node checks and rehearsed rollback paid in resident memory. Consider which single number or production failure from Part 1 changed your intuition most about keeping a deployed model reliable.
+
+    \notecue{Teach}{Review the five takeaways in order and ask the class which single number or failure surprised them most.}
+
+    \notecue{Next}{Consider three open operational governance questions.}
+  }
+\end{frame}
+
+\begin{frame}{Open questions}
+  \normalsize
+  \begin{itemize}\setlength{\itemsep}{0.35cm}
+    \item A registry promotes only artifacts with a signed feature contract and a named owner. Who signs, and what happens when the signer has left the team?
+    \item Should a model that triggers irreversible purchases or trades ever act without an exposure cap? Who sets the cap?
+    \item A canary and a 1 percent shadow both double the accelerators that hold a large model. Is the shadow enough evidence? What can it not show?
+  \end{itemize}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Optional}%
+    Even with those technical controls in place, three open tensions in production ML operations have no purely technical answer. They ask how organizations maintain registry contract ownership after signers leave a team, where ML operations ends and business exposure caps begin, and how to weigh a small-share shadow deployment against a live canary. Because even a shadow sampling a tiny share of traffic still holds a full second resident copy in accelerator memory (avoiding user risk and cutting shadow compute relative to full mirroring, rather than saving accelerator memory), the choice trades paying that memory bill without user-behavior feedback against exposing real users in a canary.
+
+    \notecue{Teach}{In a 50-minute class, skip live discussion and assign one prompt as a brief written reflection.}
+
+    \notecue{Next}{Explore Chapter 14's reading, interactive explorers, the SEC primary filing, and hands-on DVC practice.}
+  }
+\end{frame}
+
+\begin{frame}{Read and explore}
+  \vspace{-0.15cm}
+  \begin{columns}[c]
+  \begin{column}{0.78\textwidth}
+  \scriptsize
+  \begin{itemize}\setlength{\itemsep}{0.04cm}
+    \item \textbf{Read:} ML Operations, \S14.1 to \S14.5 and \S14.11; Napkin Math 14.1.
+    \item \textbf{Explore:} \emph{DLRM Node-Day Schedule} (\S14.5.5) and \emph{Rollback-Compatible Bundles} (\S14.5.3) on mlsysbook.ai/vol1/.
+    \item Sculley et al., ``Hidden Technical Debt in Machine Learning Systems,'' NeurIPS 2015.
+    \item U.S. SEC, Order on Knight Capital Americas LLC, Release No.~34-70694, 2013.
+    \item Baylor et al., ``TFX: A TensorFlow-Based Production-Scale Machine Learning Platform,'' KDD 2017.
+    \item Papasian and Underwood, ``How ML Breaks,'' USENIX OpML 2020.
+    \item Breck et al., ``The ML Test Score,'' IEEE Big Data 2017.
+    \item \textbf{Try:} run \texttt{dvc repro} in DVC's example-get-started project on GitHub.
+  \end{itemize}
+  \end{column}
+  \begin{column}{0.20\textwidth}
+    \centering\fbox{\includegraphics[width=0.80\linewidth]{sec_knight_cover.png}}\\[0.04cm]
+    {\scriptsize The SEC order, p.~1}
+  \end{column}
+  \end{columns}
+  \mlsyscredit{U.S. SEC, Release No.~34-70694 (2013), first page, sec.gov/litigation/admin/2013/34-70694.pdf.}
+  \note{%
+    \mlsysnotemeta{1 min}{Core}%
+    Continue studying in Chapter 14 (\S14.1 to \S14.5, \S14.11, Checkpoints 14.1 and 14.2, and Napkin Math 14.1) alongside the two interactive explorers, DLRM Node-Day Schedule and Rollback-Compatible Bundles. The primary readings cover hidden technical debt (Sculley et al.), the 18-page SEC Knight Capital order, TFX, Google's production pipeline platform (Baylor et al.), a decade of production outages (Papasian and Underwood), and the ML Test Score (Breck et al.), a production-readiness rubric auditing data, model, infrastructure, and monitoring checks by the weakest category (developed in Lecture 14b). For hands-on practice, run \texttt{dvc repro} locally to watch content hashes update, alongside any assigned monitoring lab.
+
+    \notecue{Next}{Look ahead to Lecture 14b on live monitoring, detection delay, alerting, and retraining cadence.}
+  }
+\end{frame}
+
+\begin{frame}[c]
+  \centering
+  {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} ML OPERATIONS, PART 2}}\\[0.5cm]
+  {\LARGE\bfseries Once a model is deployed in production,\\[0.15cm]how do we detect when its quality degrades?}\\[0.5cm]
+  {\normalsize\textcolor{midgray}{Measuring detection delay, setting alert budgets, and deciding when to retrain, roll back, or wait.}}
+  \note{%
+    \mlsysnotemeta{0.5 min}{Core}%
+    Part 1 made every model change reproducible, verified for parity, and safely reversible. Part 2 watches the live model after release.
+
+    \notecue{Next}{Lecture 14b (ML Operations, Part 2) quantifies monitoring layers, label detection delays, alert fatigue budgets, optimal retraining intervals, and data-first incident response. Read \S14.6 to \S14.8 beforehand.}
+  }
+\end{frame}
+
+\end{document}

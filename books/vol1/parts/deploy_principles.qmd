@@ -1,0 +1,69 @@
+---
+format:
+  html:
+    number-sections: false
+---
+
+# Deployment Principles {.unnumbered}
+
+The code can be correct and the benchmarks excellent, and yet the system may fail. Part III ended with benchmarks whose load generator decides when each request arrives and whose test data stays fixed. Part IV moves from that controlled environment to production, where ML systems face the additional threat of silent decay. A machine learning system can continue to produce outputs that are confident, well-formatted, and wrong as the world drifts away from its training distribution. At deployment, the data environment escapes the engineer's control and can stress the trained algorithm and the serving machine in ways no test set anticipated. Reliability is therefore a continuous control loop of D·A·M co-design rather than a one-time check before release. The principles here define the requirements and diagnostic models for that reliability.
+
+::: {#pri-verification-gap .callout-principle title="The verification gap"}
+
+**Policy**: Statistical verification holds only over a defined deployment population $\DeploymentDistribution$, task distance $\TaskDistance$, task-error tolerance $\TaskErrorTolerance$, and tolerated failure probability $\ToleratedFailureProbability$, estimated by a finite-sample procedure at a stated confidence level:
+$$ \Pr_{(\ModelInput,\ExampleLabel)\sim \DeploymentDistribution}\!\left[\TaskDistance(\ModelPredictor(\ModelInput),\ExampleLabel) \leq \TaskErrorTolerance\right] \geq 1-\ToleratedFailureProbability$$
+
+**Implication**: Deployment functions as a continuous control loop rather than a one-way transfer. Because no test suite can cover every possible real-world input, production systems must continuously monitor live inputs, predictive uncertainty, and labeled outcomes to re-estimate performance and fail gracefully when operating conditions move outside their validated envelope.
+
+:::
+
+The verification gap means finite evaluation can only estimate behavior on a defined population with uncertainty. Those estimates may erode as production data diverges from the data used to make them.
+
+::: {#pri-statistical-drift .callout-principle title="The statistical drift diagnostic"}
+
+**Fitted model**: Divergence between the production and baseline distributions does not by itself determine whether accuracy changes; over a measured deployment range, labeled outcomes can fit a local linear relationship:
+$$ \AccuracyAfterDeployment(\DeploymentAge) \approx \InitialAccuracy - \FittedSensitivity\cdot \StatisticalDivergence $$
+where $\CurrentDistribution$ is the data distribution at time $\DeploymentAge$ after deployment and $\TrainingDistribution$ is the training (baseline) distribution. The term $\InitialAccuracy$ is the model's performance on $\TrainingDistribution$, $\StatisticalDivergence$ is the statistical divergence between the current and baseline distributions, and $\FittedSensitivity$ is fitted from labeled outcomes rather than inferred from divergence alone. Consider a credit scoring model trained on 2020 borrower behavior. Two years later, inflation rises, interest rates change, and lending policies shift. The system still produces scores, but the statistical relationship between inputs and outcomes may have changed; labeled outcome monitoring determines whether real accuracy declined while conventional error logs remained quiet. Unlike many traditional software failures, which are often surfaced by crashes, exceptions, or explicit service-health signals, ML systems can fail silently because the environment changes even when the code and infrastructure remain unchanged. This first-order linearization applies only over the measured range; the relationship is model-dependent and may be nonlinear for large drift.
+
+**Implication**: Observability must extend beyond system metrics (latency, errors) to combine statistical drift signals with labeled outcomes. A system can remain operational while prediction quality changes, but drift monitoring alone does not establish degradation.
+
+:::
+
+External drift is not the only threat. Even when the world holds still, the serving pipeline itself can diverge from the model validated offline.
+
+::: {#pri-training-serving-skew .callout-principle title="The training-serving skew diagnostic"}
+
+**Heuristic**: Training and serving code paths can diverge on identical inputs, and that divergence is measurable without labels. For scalar model scores, define training-serving divergence as the expected absolute difference between the two functions over a stated comparison-input distribution:
+$$ \TrainingServingSkew= \mathbb{E}[|\ServingPathPredictor(\ModelInput) - \TrainingPathPredictor(\ModelInput)|] $$
+The exact relationship between $\TrainingServingSkew$ and accuracy depends on the loss function, decision boundary geometry, and production distribution. Unexplained divergence weakens the assumption that offline validation estimates production behavior and can cause silent accuracy loss, but $\TrainingServingSkew$ is not a universal accuracy-loss equation. This divergence arises from inconsistent preprocessing logic, different library implementations, stale feature values, or environmental state changes between the two code paths.
+
+**Implication**: Feature consistency is an architectural requirement, not merely a best practice. Feature stores go beyond caching to reduce skew by centralizing feature definitions and retrieval, yet teams still need validation for freshness, point-in-time correctness, preprocessing, model-runtime, and postprocessing parity. Even subtle differences (PIL vs. OpenCV resize, FP64 vs. FP32 normalization) can compound to produce silent accuracy degradation that standard monitoring may not detect.
+
+:::
+
+Preserving statistical accuracy against drift and skew is only half of the production contract; the prediction must also arrive before the decision window closes. A medical imaging system that detects tumors with 99 percent accuracy but takes 30 seconds per scan may miss its clinical workflow deadline, and an autonomous vehicle perception model that classifies obstacles correctly in 200 ms instead of 50 ms may miss its braking deadline. Latency-sensitive deployed models therefore operate under a strict time budget, because a correct prediction that arrives too late has no operational value and is functionally equivalent to returning no prediction at all.
+
+::: {#pri-latency-budget .callout-principle title="The latency budget principle"}
+
+**Policy**: Under serial request-path accounting, end-to-end latency is the sum of network, preprocessing, inference, postprocessing, and queueing delays, and a deployment meets its deadline only at a stated completion quantile:
+$$ \EndToEndRequestLatency= \NetworkLatency+ \PreprocessingLatency+ \InferenceLatency+ \PostprocessingLatency+ \QueueingLatency, \qquad \Pr[\EndToEndRequestLatency\leq \CompletionDeadline] \geq \TargetCompletionQuantile$$
+
+**Implication**: In latency-sensitive serving, the product selects the deadline and the acceptable completion quantile, such as 0.95, 0.99, or 0.999, and throughput is optimized within that constraint. Serving systems must therefore implement tail-latency controls—such as timeout-bounded dynamic batching, which sacrifices overall throughput to meet the latency deadline of the oldest queued request, or hedged requests, which spend spare capacity duplicating slow queries.
+
+:::
+
+A system can satisfy its latency SLOs, detect measured distributional shifts, and maintain training-serving consistency while still causing systematic harm. The previous principles address silent failures in correctness and service quality; this one addresses failures that degrade equity through silent amplification.
+
+::: {#pri-bias-feedback .callout-principle title="The bias feedback model"}
+
+**Fitted model**: When outputs influence future inputs, today's disparity becomes an input to the next training cycle, so disparity evolves as a dynamical system rather than staying fixed. Let $\GroupDisparity(\FeedbackIntervalCount) \geq 0$ denote the disparity magnitude for group $\SubgroupIndex$ relative to a specified reference group after $\FeedbackIntervalCount$ fixed feedback intervals. With no effective intervention and an approximately constant dimensionless feedback factor $\BiasFeedbackFactor> 0$, disparity may evolve as:
+$$ \GroupDisparity(\FeedbackIntervalCount) \approx \GroupDisparity(0) \cdot \BiasFeedbackFactor^{\FeedbackIntervalCount}$$
+where $\GroupDisparity(0)$ is the initial disparity magnitude relative to that reference group and $\BiasFeedbackFactor$ is fitted per feedback interval. Consider a loan approval model that denies credit at higher rates to applicants from historically underserved communities. Denied applicants cannot build credit history, which makes future applications weaker, which increases future denial rates. The model's accuracy on its training distribution remains stable, but the population it serves has been reshaped by its own decisions. When $\BiasFeedbackFactor> 1$ under these assumptions, the feedback loop is self-reinforcing; when $\BiasFeedbackFactor\leq 1$, the modeled dynamics are stable or damped. Real deployments may also be nonlinear, saturating, or changed by intervention.
+
+**Implication**: Fairness functions as a stability constraint on the deployment control loop rather than a one-time postdeployment audit. Where consequential impact warrants it and collecting or using group attributes is lawful and justified, systems must monitor disaggregated performance metrics across relevant demographic groups with the same rigor applied to latency percentiles, because a bias regression can be invisible to aggregate accuracy just as a tail-latency violation can be invisible to mean latency.
+
+:::
+
+Together, the five principles define a deployment control loop. The loop establishes what offline evidence supports, observes the live system and its environment, acts only when a measured failure warrants intervention, and re-evaluates the relevant service, predictive, or subgroup criterion. These principles separate diagnosis from response. A monitoring signal narrows the investigation, but it neither prescribes an automatic intervention nor proves by itself that end-to-end quality has already degraded.
+
+Part IV makes that control loop concrete. @Sec-model-serving builds infrastructure that meets latency budgets under variable traffic and exposes how preprocessing divergence on the request path breaks training-serving parity. @Sec-ml-operations detects drift and skew over the model's operating lifetime while preserving the evidence needed for diagnosis and response. @Sec-responsible-engineering treats fairness and feedback as measurable deployment dynamics rather than a one-time compliance check. @Sec-conclusion then closes the book by gathering these production controls and the quantitative bounds and models of the preceding parts into one framework for reasoning across the whole stack.

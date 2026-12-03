@@ -32,7 +32,7 @@ class TestCommandExecution:
             [sys.executable, '-m', 'tito.main'],
             cwd=self.project_root,
             capture_output=True,
-            text=True
+            text=True, encoding='utf-8', errors='replace'
         )
 
         # Should exit successfully
@@ -48,7 +48,7 @@ class TestCommandExecution:
             [sys.executable, '-m', 'tito.main', '-h'],
             cwd=self.project_root,
             capture_output=True,
-            text=True
+            text=True, encoding='utf-8', errors='replace'
         )
 
         assert result.returncode == 0
@@ -62,7 +62,7 @@ class TestCommandExecution:
             [sys.executable, '-m', 'tito.main', '--version'],
             cwd=self.project_root,
             capture_output=True,
-            text=True
+            text=True, encoding='utf-8', errors='replace'
         )
 
         assert result.returncode == 0
@@ -78,7 +78,7 @@ class TestCommandExecution:
             [sys.executable, '-m', 'tito.main', command, '-h'],
             cwd=self.project_root,
             capture_output=True,
-            text=True
+            text=True, encoding='utf-8', errors='replace'
         )
 
         # Help should always succeed
@@ -106,7 +106,7 @@ class TestCommandExecution:
             [sys.executable, '-m', 'tito.main', command, subcommand, '-h'],
             cwd=self.project_root,
             capture_output=True,
-            text=True
+            text=True, encoding='utf-8', errors='replace'
         )
 
         # Subcommand help should work
@@ -130,7 +130,7 @@ class TestCommandGrouping:
             [sys.executable, '-m', 'tito.main'],
             cwd=self.project_root,
             capture_output=True,
-            text=True
+            text=True, encoding='utf-8', errors='replace'
         )
 
         # Key student commands should be visible
@@ -147,7 +147,7 @@ class TestCommandGrouping:
             [sys.executable, '-m', 'tito.main', '-h'],
             cwd=self.project_root,
             capture_output=True,
-            text=True
+            text=True, encoding='utf-8', errors='replace'
         )
 
         # Developer commands should be in help
@@ -172,7 +172,7 @@ class TestErrorMessages:
             [sys.executable, '-m', 'tito.main', 'nonexistent'],
             cwd=self.project_root,
             capture_output=True,
-            text=True
+            text=True, encoding='utf-8', errors='replace'
         )
 
         # Should fail
@@ -189,13 +189,44 @@ class TestErrorMessages:
             [sys.executable, '-m', 'tito.main', 'module'],
             cwd=self.project_root,
             capture_output=True,
-            text=True
+            text=True, encoding='utf-8', errors='replace'
         )
 
         # Should show help or error
         # Some commands might have default behavior, others require subcommand
         combined_output = result.stdout + result.stderr
         assert len(combined_output) > 0, "No output from command without subcommand"
+
+
+class TestBenchmarkRngErrorHandling:
+    """Test lazy dependency handling in benchmark commands."""
+
+    def test_get_rng_success(self):
+        """Test _get_rng succeeds when numpy is present."""
+        from tito.commands.benchmark import _get_rng
+        np_mod, rng = _get_rng()
+        assert np_mod is not None
+        assert rng is not None
+
+    def test_get_rng_missing_numpy_raises_tinytorch_cli_error(self, monkeypatch):
+        """Test _get_rng raises TinyTorchCLIError (and not NameError) when numpy is missing."""
+        import builtins
+        from tito.commands.benchmark import _get_rng
+        from tito.core.exceptions import TinyTorchCLIError
+
+        orig_import = builtins.__import__
+
+        def failing_import(name, *args, **kwargs):
+            if name == "numpy":
+                raise ImportError("No module named 'numpy'")
+            return orig_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", failing_import)
+
+        with pytest.raises(TinyTorchCLIError) as exc_info:
+            _get_rng()
+
+        assert "NumPy is required to run benchmarks" in str(exc_info.value)
 
 
 if __name__ == '__main__':

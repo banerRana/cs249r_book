@@ -1,10 +1,38 @@
 name: '🔧 Infra · 🔗 Link Check'
 
 # =============================================================================
-# PATH CONFIGURATION NOTE
+# 🔗 Link Check — Reusable Lychee scan for any subsite (Tier 2)
 # =============================================================================
-# MLSysBook content lives under book/ to accommodate TinyTorch at root
-# Input defaults use book/quarto/contents - update these if structure changes
+#
+# Backstops the Tier 1 pre-commit internal-link checker
+# (shared/scripts/check-internal-links.py) by chasing EXTERNAL reachability
+# and any internal links pre-commit can't resolve (e.g. paths that depend on
+# the rendered site root).
+#
+# Inputs:
+#   path_pattern       File glob to scan (default: book qmd content).
+#   max_concurrency    Lychee concurrency cap.
+#   lycheeignore_path  Per-site exclusion file (default: binder/config/linting/.lycheeignore).
+#                      Pass the path to <site>/.lycheeignore for site-scoped CI.
+#   fail_on_broken     If true, fail the job on any broken link. Default false
+#                      preserves the legacy "report only" behavior so older
+#                      callers don't suddenly start blocking.
+#   accept_status      Comma-separated list of HTTP statuses to accept as OK
+#                      (e.g. "200,403,429"). Default "200,403".
+#   schemes            Comma-separated URL schemes to check (e.g. "https,http").
+#                      Default "" checks every scheme, including file:// paths.
+#
+# Flow:
+#   1. CHECKOUT — Pull repository content
+#   2. SCAN     — Run Lychee link checker against the pattern
+#   3. SUMMARY  — Report status; fail if fail_on_broken=true and links are bad
+#
+# Triggers:
+#   - workflow_call: invoked from every <site>-validate-dev.yml (Tier 2)
+#   - workflow_call: invoked nightly by infra-link-rot-nightly.yml (Tier 3)
+#   - workflow_dispatch: manual one-off
+#
+# =============================================================================
 
 on:
   workflow_call:
@@ -12,72 +40,292 @@ on:
       path_pattern:
         required: false
         type: string
-        default: './book/quarto/contents/**/*.qmd'
-        description: 'File pattern to check links in. Example: "./book/quarto/contents/core/**/*.qmd"'
+        default: './books/**/*.qmd'
+        description: 'File pattern to check links in.'
       max_concurrency:
         required: false
         type: number
         default: 10
-        description: 'Maximum concurrent link checks (1-20)'
+        description: 'Maximum concurrent link checks (1-20).'
+      lycheeignore_path:
+        required: false
+        type: string
+        default: 'binder/config/linting/.lycheeignore'
+        description: 'Path to a Lychee exclude file (regex per line).'
+      fail_on_broken:
+        required: false
+        type: boolean
+        default: false
+        description: 'If true, fail the job when broken links are found.'
+      accept_status:
+        required: false
+        type: string
+        default: '200,403'
+        description: 'Comma-separated HTTP status codes Lychee should treat as OK.'
+      schemes:
+        required: false
+        type: string
+        default: ''
+        description: 'Comma-separated URL schemes to check (e.g. "https,http"). Empty checks all.'
 
     outputs:
       check-status:
         description: "Link check status (success/failure)"
         value: ${{ jobs.check-links.outputs.status }}
       broken-links-count:
-        description: "Number of broken links found"
+        description: "Number of broken links found (integer; '0' on clean run)"
         value: ${{ jobs.check-links.outputs.broken-count }}
+      broken-links-sample:
+        description: "First few broken URLs (newline-separated, capped) for quick triage"
+        value: ${{ jobs.check-links.outputs.broken-sample }}
 
   workflow_dispatch:
     inputs:
       path_pattern:
         required: false
         type: string
-        default: './book/quarto/contents/**/*.qmd'
-        description: 'File pattern to check links in. Example: "./book/quarto/contents/core/**/*.qmd"'
+        default: './books/**/*.qmd'
+        description: 'File pattern to check links in.'
       max_concurrency:
         required: false
         type: number
         default: 10
-        description: 'Maximum concurrent link checks (1-20)'
+        description: 'Maximum concurrent link checks (1-20).'
+      lycheeignore_path:
+        required: false
+        type: string
+        default: 'binder/config/linting/.lycheeignore'
+        description: 'Path to a Lychee exclude file.'
+      fail_on_broken:
+        required: false
+        type: boolean
+        default: false
+        description: 'Fail the job when broken links are found.'
+      accept_status:
+        required: false
+        type: string
+        default: '200,403'
+        description: 'Comma-separated HTTP status codes Lychee should treat as OK.'
+      schemes:
+        required: false
+        type: string
+        default: ''
+        description: 'Comma-separated URL schemes to check (e.g. "https,http"). Empty checks all.'
+
+permissions:
+  contents: read
 
 jobs:
   check-links:
     runs-on: ubuntu-latest
+    # Generous bound (shared with the nightly book-wide sweep); only exists so a
+    # hung lychee can't sit for the 360-minute default.
+    timeout-minutes: 60
     outputs:
       status: ${{ steps.link-summary.outputs.status }}
       broken-count: ${{ steps.link-summary.outputs.broken-count }}
+      broken-sample: ${{ steps.link-summary.outputs.broken-sample }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: 🔎 Resolve ignore file
+        id: resolve-ignore
+        run: |
+          IGNORE='${{ inputs.lycheeignore_path }}'
+          if [ -f "$IGNORE" ]; then
+            echo "ignore_arg=--exclude-file $IGNORE" >> "$GITHUB_OUTPUT"
+            echo "Using ignore file: $IGNORE"
+          else
+            echo "ignore_arg=" >> "$GITHUB_OUTPUT"
+            echo "::warning::Ignore file '$IGNORE' not found; running without --exclude-file."
+          fi
+
+      # 2026-09-15: the lychee action runs `eval lychee ... ${ARGS}` under bash
+      # without globstar, so an unquoted `./books/**/*.qmd` was expanded by the
+      # shell to `./books/*/*.qmd`, one directory deep. The book sweep checked 6
+      # of 155 files, and MLSys·im matched only link-free api/ pages, so lychee
+      # found zero links and failIfEmpty surfaced as a "?" count. Expand braces
+      # here (lychee's own glob does not support {a,b}), with pathname expansion
+      # off, then single-quote each glob so lychee receives it and recurses.
+      - name: 🧩 Resolve path patterns
+        id: resolve-patterns
+        env:
+          PATH_PATTERN: ${{ inputs.path_pattern }}
+        run: |
+          set -f
+          eval "patterns=( $PATH_PATTERN )"
+          globs=""
+          for p in "${patterns[@]}"; do globs+="'$p' "; done
+          echo "globs=$globs" >> "$GITHUB_OUTPUT"
+          echo "Lychee inputs: $globs"
+
+      # 2026-10-09: the nightly sweep reads .qmd as plain text, so every URL
+      # in a code listing is checked, and a listing that writes a path such as
+      # `file:///repo/src/buffer.c` became a "broken link". Internal links are
+      # Tier 1's job (check-internal-links.py), so the nightly passes
+      # schemes "https,http" and lychee skips file:// entirely.
+      - name: 🧭 Resolve schemes
+        id: resolve-schemes
+        env:
+          SCHEMES: ${{ inputs.schemes }}
+        run: |
+          args=""
+          IFS=',' read -ra list <<< "$SCHEMES"
+          for sc in "${list[@]}"; do
+            sc="${sc// /}"
+            [ -n "$sc" ] && args+="--scheme $sc "
+          done
+          echo "scheme_args=$args" >> "$GITHUB_OUTPUT"
+          echo "Scheme filter: ${args:-<all schemes>}"
 
       - name: 🔗 Check Links
         id: lychee
-        uses: lycheeverse/lychee-action@v2.0.2
+        uses: lycheeverse/lychee-action@8646ba30535128ac92d33dfc9133794bfdd9b411 # v2.8.0
         with:
-          args: --verbose --no-progress --exclude-mail --max-concurrency ${{ inputs.max_concurrency || 10 }} --accept 200,403 --exclude-file book/config/linting/.lycheeignore ${{ inputs.path_pattern || './book/quarto/contents/**/*.qmd' }}
+          # NB: --exclude-mail was removed in lychee v0.21; mailto: links are
+          # now skipped by default and you must opt in with --include-mail.
+          # Default (skip) is what we want for link rot.
+          args: --verbose --no-progress --max-concurrency ${{ inputs.max_concurrency }} --accept ${{ inputs.accept_status }} ${{ steps.resolve-schemes.outputs.scheme_args }}${{ steps.resolve-ignore.outputs.ignore_arg }} ${{ steps.resolve-patterns.outputs.globs }}
+          # Force the action's exit code to reflect link health. We then
+          # absorb the failure with `continue-on-error: true` below so the
+          # summary step can run and decide what to do with it.
+          fail: true
+          # Stable output path for the summary parser below.
+          output: ./lychee/out.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # Always continue so we can produce a summary; the summary step fails
+        # the job when fail_on_broken is true.
         continue-on-error: true
 
       - name: 📊 Link Check Summary
         id: link-summary
         if: always()
         run: |
-          # Determine status and broken link count
+          set -uo pipefail
+
+          # ---- Determine status from the lychee step outcome ----
+          # `fail: true` (set above) makes the action exit non-zero when any
+          # broken link is found, which surfaces here as outcome=failure even
+          # though `continue-on-error: true` keeps the job green.
           if [ "${{ steps.lychee.outcome }}" = "success" ]; then
             STATUS="success"
-            BROKEN_COUNT="0"
           else
             STATUS="failure"
-            # Try to extract broken link count from lychee output (rough estimate)
-            BROKEN_COUNT="unknown"
           fi
 
-          echo "status=$STATUS" >> $GITHUB_OUTPUT
-          echo "broken-count=$BROKEN_COUNT" >> $GITHUB_OUTPUT
+          # ---- Parse the lychee markdown report for an exact count ----
+          # The action writes a report to ./lychee/out.md by default. It is a
+          # series of top-level sections, one per outcome:
+          #
+          #   ## Errors per input      <- a failure
+          #   ## Timeouts per input    <- a failure
+          #   ## Redirects per input   <- NOT a failure, the link resolved
+          #   ## Ignored per input     <- NOT a failure, excluded on purpose
+          #   ## Suggestions per input <- NOT a failure
+          #
+          # and each entry inside them looks like
+          #   * [404] <https://example.com/foo> (at 12:3) | Not Found
+          # where the "(at line:col)" span is present whenever lychee knows the
+          # source position. Four properties of that shape drive the parsing.
+          #
+          # 1. Collect from Errors AND Timeouts, and only those. They are
+          #    siblings, not nested, so bounding the scan at the first "## "
+          #    after Errors silently drops every timeout, which is the same
+          #    under-count this step exists to fix.
+          #
+          # 2. Do not scan the whole file. Redirect entries have the identical
+          #    "* [<status>] <url>" shape, so a whole-file scan counts every
+          #    followed redirect as broken. Those are usually [200], and can
+          #    even be a status this workflow passed --accept for, which means
+          #    reporting links as broken that lychee was told are fine.
+          #
+          # 3. The bracketed status is not always numeric. A request that never
+          #    produced an HTTP response is reported as [ERROR] or [TIMEOUT]:
+          #    TLS failures, DNS failures, timeouts, and missing local files all
+          #    land there. Matching only digits drops exactly the failures that
+          #    are hardest to diagnose from a URL alone, and a site whose
+          #    failures are all of that kind parses to 0 and then gets reported
+          #    as "?" by the guard below.
+          #
+          # 4. The URL is not always last on the line. Strip the "(at line:col)"
+          #    span before the markdown autolink delimiters (<https://...>), or
+          #    the emitted URL keeps a trailing "> (at 12:3)" and every entry in
+          #    the triage list is corrupt.
+          REPORT="./lychee/out.md"
+          BROKEN_COUNT=0
+          BROKEN_SAMPLE=""
+          if [ -f "$REPORT" ]; then
+            BROKEN_URLS=$(awk '
+              # Collect from every section that means "this link failed".
+              # lychee writes each as its own top-level section, so Timeouts is
+              # a SIBLING of Errors, not nested inside it. Stopping at the first
+              # "## " after Errors therefore dropped every timeout, which is the
+              # same silent under-count this step exists to fix. Redirects,
+              # Ignored and Suggestions are siblings too, and are not failures.
+              /^##[[:space:]]+(Errors|Timeouts)[[:space:]]+per input[[:space:]]*$/ { collect = 1; next }
+              /^##[[:space:]]/                                                     { collect = 0 }
+              collect && /^[[:space:]]*\*[[:space:]]+\[[^]]+\][[:space:]]+/ {
+                  url = $0
+                  sub(/^[[:space:]]*\*[[:space:]]+\[[^]]+\][[:space:]]+/, "", url)
+                  sub(/[[:space:]]*\|.*$/, "", url)
+                  # lychee appends the source position as "(at line:col)" whenever
+                  # the link carries a span, so the URL is not always last on the
+                  # line and a bare trailing ">" strip leaves "url> (at 1:1)".
+                  sub(/[[:space:]]*\(at[[:space:]][^)]*\)[[:space:]]*$/, "", url)
+                  sub(/[[:space:]]+$/, "", url)
+                  sub(/^</, "", url)
+                  sub(/>$/, "", url)
+                  if (url != "") print url
+              }
+            ' "$REPORT" || true)
+            if [ -n "$BROKEN_URLS" ]; then
+              BROKEN_COUNT=$(printf '%s\n' "$BROKEN_URLS" | grep -c . || true)
+              BROKEN_SAMPLE=$(printf '%s\n' "$BROKEN_URLS" | head -n 10)
+            fi
+          fi
 
-          echo "🔗 Link Check Status: $STATUS"
-          echo "📊 Broken Links: $BROKEN_COUNT"
-          echo "🎯 Pattern Checked: ${{ inputs.path_pattern || './contents/**/*.qmd' }}"
-          echo "⚡ Concurrency: ${{ inputs.max_concurrency || 10 }}"
+          # If lychee said failure but we couldn't parse a count (e.g. report
+          # missing), surface "?" so downstream knows it's broken-but-unknown.
+          if [ "$STATUS" = "failure" ] && [ "$BROKEN_COUNT" = "0" ]; then
+            BROKEN_COUNT="?"
+          fi
+
+          echo "status=$STATUS" >> "$GITHUB_OUTPUT"
+          echo "broken-count=$BROKEN_COUNT" >> "$GITHUB_OUTPUT"
+          # Multi-line output requires the heredoc form.
+          {
+            echo "broken-sample<<__EOF_SAMPLE__"
+            echo "$BROKEN_SAMPLE"
+            echo "__EOF_SAMPLE__"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "## 🔗 Link Check"
+            echo ""
+            echo "- **Pattern**: \`${{ inputs.path_pattern }}\`"
+            echo "- **Concurrency**: ${{ inputs.max_concurrency }}"
+            echo "- **Accept statuses**: ${{ inputs.accept_status }}"
+            echo "- **Schemes**: ${{ inputs.schemes || 'all' }}"
+            echo "- **Status**: $STATUS"
+            echo "- **Broken**: $BROKEN_COUNT"
+            if [ -n "$BROKEN_SAMPLE" ]; then
+              echo ""
+              echo "<details><summary>First broken URLs</summary>"
+              echo ""
+              while IFS= read -r url; do
+                [ -z "$url" ] && continue
+                echo "- $url"
+              done <<< "$BROKEN_SAMPLE"
+              echo ""
+              echo "</details>"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$STATUS" = "failure" ] && [ "${{ inputs.fail_on_broken }}" = "true" ]; then
+            echo "::error::Lychee found broken links and fail_on_broken=true."
+            exit 1
+          fi

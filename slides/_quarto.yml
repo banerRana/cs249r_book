@@ -1,0 +1,119 @@
+# =============================================================================
+# LECTURE SLIDES PORTAL
+# =============================================================================
+# Beamer slide decks for the ML Systems textbook.
+# Part of the MLSysBook ecosystem: mlsysbook.ai/slides/
+#
+# Build:  cd slides && quarto render
+# Output: slides/_build/html/  (HTML portal site)
+# Slides: cd slides && make all  (builds PDFs separately via Makefile)
+# =============================================================================
+
+project:
+  type: website
+  output-dir: _build
+  # Writes the lecture list on volN.qmd from the deck folders and the book's
+  # chapter config, so the list can never go stale (tools/lectures.py).
+  pre-render:
+    - tools/lectures.py
+  render:
+    - "*.qmd"
+
+website:
+  title: "Lecture Slides: Machine Learning Systems"
+  description: "Lecture decks for Machine Learning Systems, each as a PDF, a PowerPoint file with speaker notes, and LaTeX source, free to teach from and adapt."
+  site-url: https://mlsysbook.ai/slides/
+  favicon: assets/images/favicon.png
+
+  page-navigation: true
+  reader-mode: false
+  back-to-top-navigation: true
+  bread-crumbs: true
+
+  # Shared navbar from navbar-common.yml; site-local dropdown merged by Quarto.
+  navbar:
+    logo: assets/images/logo.png
+    search: true
+    title: "Machine Learning Systems"
+    left:
+      - text: "Lecture Slides"
+        menu:
+          - icon: easel
+            text: "Slides Home"
+            href: ./index.qmd
+          - text: "---"
+          - icon: collection
+            text: "Volume I"
+            href: vol1.qmd
+          - icon: collection
+            text: "Volume II"
+            href: vol2.qmd
+          - icon: collection
+            text: "Volume III"
+            href: vol3.qmd
+          - icon: collection
+            text: "Volume IV"
+            href: vol4.qmd
+          - icon: cpu
+            text: "TinyML Courseware"
+            href: tinyml.qmd
+          - text: "---"
+          - icon: mortarboard
+            text: "Teaching Guide"
+            href: teaching.qmd
+
+  sidebar:
+    style: "floating"
+    background: light
+    search: true
+    collapse-level: 1
+    contents:
+      - text: "Slides Home"
+        href: index.qmd
+      - text: "Volume I"
+        href: vol1.qmd
+      - text: "Volume II"
+        href: vol2.qmd
+      - text: "Volume III"
+        href: vol3.qmd
+      - text: "Volume IV"
+        href: vol4.qmd
+      - section: "TinyML Courseware"
+        href: tinyml.qmd
+        contents:
+          - text: "Course 1: Fundamentals"
+            href: tinyml-fundamentals.qmd
+          - text: "Course 2: Applications"
+            href: tinyml-applications.qmd
+          - text: "Course 3: Deploying"
+            href: tinyml-deploying.qmd
+          - text: "Course 4: MLOps"
+            href: tinyml-mlops.qmd
+      - text: "Teaching Guide"
+        href: teaching.qmd
+
+metadata-files:
+  - ../shared/config/navbar-common.yml
+  - ../shared/config/footer-common.yml
+  - config/announcement.yml
+
+format:
+  html:
+    theme:
+      light:
+        - default
+        - assets/styles/style.scss
+      dark:
+        - default
+        - assets/styles/style.scss
+        - assets/styles/dark-mode.scss
+    respect-user-color-scheme: true
+    toc: true
+    css: styles.css
+    include-in-header:
+      - file: ../shared/config/site-head.html
+      - text: |
+          <!-- Release identity (rendered into the footer pill below). -->
+          <meta name="release-manifest" content="/slides/release-manifest.json">
+    include-after-body:
+      - file: ../shared/release/release-pill.html

@@ -1,0 +1,1181 @@
+% =============================================================================
+% Lecture 6: Network Architectures, Part 1 (Dense, Convolutional, Recurrent)
+% Introduction to Machine Learning Systems (Volume I)
+% =============================================================================
+% Each architecture is a bet about the structure of the data, and each bet
+% commits the machine to its own compute and memory signature. Part 1 prices
+% the families whose weights are fixed: dense layers, convolution with its
+% depth and efficiency blocks, and recurrence. Part 2 (06b) takes attention,
+% the transformer, the recommender, and the five-lighthouse comparison.
+%
+% Build: make -C slides build-06_nn_architectures   (figures: images/make_figs.py)
+% Plan:  lecture_map.yml in this folder; the split is in
+%        ../06b_nn_architectures/part1_changes.md.
+% =============================================================================
+
+\documentclass[aspectratio=169, 12pt]{beamer}
+\usepackage{../../assets/beamerthememlsys}
+\mlsyssetup{
+  volume={Volume I},
+  chapter={Chapter 6},
+  chaptertitle={Network Architectures, Part 1},
+  logo={../../assets/img/logo-mlsysbook.png},
+  instlogo={../../assets/img/logo-harvard.png},
+  layer=models,
+  dividerstack,
+}
+\usepackage[T1]{fontenc}
+\usepackage[scaled=0.9]{helvet}
+\usepackage{courier}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage{booktabs,amsmath}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\def\colkind{col}% normalization diagram: shade a column (BatchNorm) or a row
+\graphicspath{{images/}}
+\setcounter{mlsystotalsections}{5}
+
+\title{Network Architectures, Part 1}
+\author{Vijay Janapa Reddi}
+\institute{Harvard University}
+\date{}
+
+% A large answer choice for predict and concept-question slides
+\newcommand{\choice}[2]{\textbf{\textcolor{mlsysaccent}{#1}}\enspace #2}
+% A highlighted answer choice, shown from overlay #1 on
+\newcommand{\answer}[3]{\alt<#1->{\colorbox{mlsysaccent!15}{\choice{#2}{#3}}}{\choice{#2}{#3}}}
+% Styles for the TikZ diagrams
+\tikzset{
+  blk/.style={draw=#1, fill=#1!12, line width=1pt, rounded corners=2pt,
+    align=center, font=\small, text=darktext, minimum height=0.8cm},
+  arr/.style={-{Stealth[length=2.2mm]}, line width=0.9pt, color=midgray},
+  cell/.style={draw=lightgray, line width=0.6pt, minimum width=#1, minimum height=0.55cm,
+    inner sep=0pt, font=\small, text=darktext},
+  cell/.default=0.6cm,
+  px/.style={draw=lightgray, line width=0.4pt, minimum size=0.3cm, inner sep=0pt},
+  ox/.style={draw=lightgray, line width=0.4pt, minimum size=0.42cm, inner sep=0pt, font=\scriptsize},
+}
+
+
+
+\begin{document}
+
+% =============================================================================
+% TITLE
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Lecture 5 built the arithmetic inside a single neural network. Every architecture rearranges that same math around an assumption about data structure, and that bet fixes what the machine must deliver in FLOPs, bytes moved, and sequential steps. Part 1 prices fixed-weight families, namely dense, convolutional, depthwise separable, and recurrent networks, before Part 2 (Lecture 6b) covers attention and recommenders.
+
+  \notecue{Teach}{The full lecture totals 71.5 minutes. Skipping the optional slides yields a complete 52-minute core path ending with a class-built comparison table.}
+
+  \notecue{Next}{Open with the 2009 Netflix Prize to test whether winning a million-dollar accuracy leaderboard guarantees deployment.}
+}
+\mlsystitle{Network Architectures, Part~1}{Each architecture is a bet about the structure of the data, and each bet sets what the machine must supply.}{../../assets/photos/datacenter-server-racks.jpg}
+
+% =============================================================================
+% HOOK (before the first section)
+% =============================================================================
+\begin{frame}{Predict: did Netflix ship the million-dollar winner?}
+  \mlsysactivity{Predict}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.52\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.1cm,keepaspectratio]{netflix-prize.jpg}\\[0.1cm]
+      {\footnotesize\textcolor{midgray}{The final leaderboard, 2009: \$1 million for 10 percent better predictions.}}
+    \end{column}
+    \begin{column}{0.44\textwidth}
+      \Large
+      \choice{A}{Yes, all of it}\\[0.2cm]
+      \choice{B}{Parts of it}\\[0.2cm]
+      \answer{2}{C}{No}\\[0.4cm]
+      \normalsize\uncover<2->{It was more accurate. It never ran in production.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Leaderboard: Ivongala, public domain, Wikimedia Commons. Prize: Network Architectures, War Story 6.1 (Johnston 2012).}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    To see why accuracy alone cannot choose an architecture, start with a landmark industry contest. Between 2006 and 2009, Netflix, then a movie-rental service moving from mailed DVDs to online streaming, offered \$1 million to any team that beat its movie-rating predictor by 10\%. The winning team, BellKor's Pragmatic Chaos, achieved a 10.05\% improvement using an ensemble, a combined set of separately trained models. Before reading further, predict whether Netflix deployed that winning ensemble in production.
+
+    \notecue{Check}{The answer is C, no. Despite topping the leaderboard, the Grand Prize ensemble never ran in production; the next slide unpacks why the extra accuracy did not justify the engineering cost to ship. A tempting answer is A, because it seems natural that a company would deploy a winner it paid \$1 million to obtain.}
+
+    \notecue{Teach}{Have students vote with one to three fingers before revealing C. Before moving on, ask for one guess why the winner stayed offline (such as being too slow or costly to operate).}
+
+    \notecue{Next}{Inspect Netflix's own engineering account to see which components shipped and why the full blend did not.}
+  }
+\end{frame}
+
+\begin{frame}{The winning blend fit the contest dataset and missed the service}
+  \begin{columns}[c]
+    \begin{column}{0.36\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.8cm,keepaspectratio]{netflix-envelope.jpg}\\[0.1cm]
+      {\footnotesize\textcolor{midgray}{2009: the business was moving from mailed DVDs to streaming.}}
+    \end{column}
+    \begin{column}{0.62\textwidth}
+      \begin{tikzpicture}[font=\small]
+        \node[blk=BlueLine, minimum width=8.6cm, text width=8.3cm, font=\small\raggedright] (a) at (0,2.6)
+          {\textbf{2007 Progress Prize:} a blend of 107 algorithms, 8.43\% better};
+        \node[blk=GreenLine, minimum width=8.6cm, text width=8.3cm, font=\small\raggedright] (b) at (0,1.1)
+          {\textbf{Netflix kept two of them}, rewritten for 5 billion ratings instead of 100 million};
+        \node[blk=RedLine, minimum width=8.6cm, text width=8.3cm, font=\small\raggedright] (c) at (0,-0.4)
+          {\textbf{2009 Grand Prize:} not worth the engineering to ship};
+        \draw[arr] (a) -- (b); \draw[arr] (b) -- (c);
+      \end{tikzpicture}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: BlueMint, CC BY 2.5, Wikimedia Commons. War Story 6.1; Amatriain and Basilico, Netflix Tech Blog and RecSys tutorial, 2012.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Why did Netflix walk away from a million-dollar accuracy win? Backing War Story 6.1, Amatriain and Basilico's 2012 Netflix tech blog traced how production constraints reshaped the contest results. The 2007 Progress Prize had already blended 107 algorithms for an 8.43\% gain, yet Netflix kept only the two strongest methods, matrix factorization (factoring the rating table) and a restricted Boltzmann machine (a probabilistic neural network). Engineers had to rewrite even those two methods to scale from 100 million contest ratings to 5 billion production ratings. By 2009, the Grand Prize's marginal gain did not justify its engineering cost as the business shifted from mailed DVDs to streaming. Offline accuracy pays off only when systems cost and live goals align.
+
+    \notecue{Watch for}{The 107-model and 5-billion figures come from Netflix's 2012 engineering post backing War Story 6.1. Do not confuse the two rewritten methods Netflix kept from the 2007 Progress Prize with the unshipped 2009 Grand Prize ensemble.}
+
+    \notecue{Next}{Recall Lecture 5's MNIST multiply-add count to anchor the arithmetic that every neural architecture rearranges.}
+  }
+\end{frame}
+
+\begin{frame}{Recall: what does the MNIST network spend its time on?}
+  \mlsysactivity{Recall}{1 min}
+  \begin{columns}[c]
+    \begin{column}{0.40\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.4cm,keepaspectratio]{mnist-examples.png}\\[0.05cm]
+      {\footnotesize\textcolor{midgray}{Real MNIST test digits, 28$\times$28 pixels.}}
+    \end{column}
+    \begin{column}{0.56\textwidth}
+      \centering
+      {\large Question of the day}\\[0.25cm]
+      {\normalsize The digit classifier from Lecture 5 (784, 128, 64, 10): how many multiply-adds per digit, and what share is matrix multiply?}\\[0.35cm]
+      \uncover<2->{\Large\textbf{\textcolor{mlsysaccent}{109,184 MACs}}\\[0.05cm]{\normalsize\textbf{over 99 percent matrix multiply}}}\\[0.3cm]
+      \uncover<2->{\small Today: the same multiply-adds, arranged three ways.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Neural Computation, Napkin Math 5.1 and the forward-pass FLOP budget. Digits: Josef Steppan, CC BY-SA 4.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    To price what an architecture costs the machine, anchor the math on the 784-128-64-10 MNIST digit classifier from Lecture 5. Before checking the answer, estimate how many MACs it runs per digit and what share falls inside matrix multiplies. Every architecture in this lecture executes those same multiply-adds arranged differently, and that arrangement decides which hardware limit trips first.
+
+    \notecue{Check}{The network executes 109,184 MACs per digit, which equals 218,368 FLOPs, and over 99\% of that work sits inside matrix multiplies. A tempting vague answer is that all layers contribute roughly equally. In reality, Layer 1 dominates because the 784-by-128 first layer accounts for almost all of the multiplications.}
+
+    \notecue{Teach}{Give 30 seconds of recall before revealing the answer. If students recall only ``a lot,'' prompt them for which layer dominates (Layer 1).}
+
+    \notecue{Next}{Watch three requests hit the same NVIDIA H100 accelerator and trip three different hardware limits.}
+  }
+\end{frame}
+
+\begin{frame}{One accelerator, three requests, three different limits}
+  \centering
+  \begin{tikzpicture}[font=\small]
+    \node[blk=OrangeLine, minimum width=3.2cm] (r1) at (0,2.1) {A camera frame\\(image classifier)};
+    \node[blk=BlueLine, minimum width=3.2cm] (r2) at (0,0.5) {A prompt\\(language model)};
+    \node[blk=VioletLine, minimum width=3.2cm] (r3) at (0,-1.1) {A click\\(recommender)};
+    \node[blk=midgray, minimum width=3.2cm, minimum height=4.3cm, font=\small\bfseries] (acc) at (4.6,0.5) {\mlsysphoto[width=2.9cm]{nvidia-h100-pcie.jpg}\\[0.15cm]Same\\accelerator};
+    \foreach \r in {r1,r2,r3} \draw[arr] (\r.east) -- (acc.west |- \r.east);
+    \uncover<2->{
+    \node[text width=5.4cm, font=\small, text=OrangeLine] at (9.7,2.1) {\textbf{Arithmetic units busy}};
+    \node[text width=5.4cm, font=\small, text=BlueLine] at (9.7,0.5) {\textbf{Arithmetic waits on memory}};
+    \node[text width=5.4cm, font=\small, text=VioletLine] at (9.7,-1.1) {\textbf{Tables do not fit in memory}};
+    \foreach \y in {2.1,0.5,-1.1} \draw[arr] (6.3,\y) -- (6.98,\y);
+    }
+  \end{tikzpicture}\\[0.4cm]
+  \uncover<3->{{\large\textbf{What does each architecture commit the machine to?}}}
+  \mlsyscredit{Network Architectures, \S6.1 and \S6.9. Photo: NVIDIA H100 PCIe card, Geekerwan, CC BY 3.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{1 min}{Core}%
+    If every model runs the same multiply-adds, why do workloads hit different hardware limits? Sending a camera frame for vision, a prompt for language, and a click for recommendation to the same NVIDIA H100 PCIe accelerator card from Lecture 0 exposes the answer. Identical silicon trips three different limits. Vision keeps the arithmetic units busy, language stalls arithmetic on memory bandwidth, and recommendation relies on embedding tables (Lecture 1) that exceed on-card HBM capacity. That contrast sets the driving question of what each structural bet commits the machine to.
+
+    \notecue{Check}{Which of the three requests matches the Netflix recommender? The answer is the click, because recommendation models rely on multi-gigabyte lookup tables rather than dense image frames or text prompts.}
+
+    \notecue{Next}{Set out today's four goals and locate this lecture on the course thread strip.}
+  }
+\end{frame}
+
+\begin{frame}{By the end of today, you will be able to}
+  \normalsize
+  \begin{itemize}\setlength{\itemsep}{0.35cm}
+    \item Name the bet each family makes about its data.
+    \item Count the weights, multiply-adds, and bytes of dense, convolutional, depthwise, and recurrent layers.
+    \item Explain how a convolution becomes one matrix multiply, and what that costs in memory.
+    \item Predict whether compute, bandwidth, or a serial chain limits a layer.
+  \end{itemize}
+  \vspace{0.35cm}
+  \threadstrip{0}{1}{0}{1}{0}
+  \note{%
+    \mlsysnotemeta{0.5 min}{Core}%
+    To answer that driving question across today's fixed-weight families, these four goals build in order. You will name each family's data assumption, count its weights and bytes, explain how libraries lower (rewrite) convolutions onto matrix multiply, and diagnose each layer's limiting resource in the closing comparison table. On the course thread strip, this work centers on FLOPs per Sample (A) and running fast enough.
+
+    \notecue{Next}{Begin Segment 1 with dense layers, the baseline architecture that makes no structural assumptions.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: DENSE
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Segment 1 asks what a layer costs when it makes no assumptions about spatial locality or sequence order. It introduces inductive bias (built-in structural assumptions) and derives the batch-1 arithmetic-intensity baseline for dense layers.
+
+  \notecue{Next}{Place convolutional neural networks (CNNs), recurrent neural networks (RNNs), transformers, and MLPs along the spectrum from strong to weak structural priors.}
+}
+\mlsysdivider{What does a layer with no assumptions cost?}{Network Architectures, \S6.1 and \S6.2}
+\section{Dense}
+
+\begin{frame}{An inductive bias is a bet about the structure of the data}
+  \centering
+  \begin{tikzpicture}[font=\small]
+    \draw[{Stealth[length=3mm]}-{Stealth[length=3mm]}, line width=1.4pt, color=midgray] (0,0) -- (13.4,0);
+    \node[anchor=north west, font=\small, text=midgray] at (0,-0.15) {Strong prior, less data};
+    \node[anchor=north east, font=\small, text=midgray] at (13.4,-0.15) {Weak prior, more data};
+    \foreach \x/\name/\col/\data in {1.6/CNN/OrangeLine/{Images: nearby\\pixels matter},
+                                     5.0/RNN/GreenLine/{Sequences: order\\matters},
+                                     8.4/Transformer/BlueLine/{Any token may\\matter to any other},
+                                     11.8/MLP/midgray/{Tabular: no fixed\\neighbors}} {
+      \fill[\col] (\x,0) circle (0.17);
+      \node[above=0.25cm, font=\large\bfseries, text=\col] at (\x,0) {\name};
+      \uncover<2->{\node[below=0.75cm, align=center, font=\small, text=darktext] at (\x,0) {\data};}
+    }
+  \end{tikzpicture}
+  \mlsyscredit{Ordering: Network Architectures, \S6.1 and \S6.9.4.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Every architecture sits somewhere along a spectrum of inductive bias, meaning the structural assumptions wired into it before training begins. When a strong prior matches the data, it saves both training data and compute. CNNs assume spatial locality in images, and RNNs assume sequential order. Transformers relax those priors so any token can interact with any other token (priced in Part 2, Lecture 6b), while MLPs assume no fixed neighbor structure for tabular data, and recommenders sit off this axis using lookup tables. Under Lecture 1's Bitter Lesson, weak priors tend to win once data and compute scale.
+
+    \notecue{Watch for}{Do not equate a stronger prior with a better architecture. A mismatched prior excludes good solutions, which is why CNNs struggle with links between distant words in language.}
+
+    \notecue{Next}{Measure how much sharing a local filter cuts per-detector weights on MNIST and where a CNN's total weights still hide.}
+  }
+\end{frame}
+
+\begin{frame}{A shared filter learns 87 times fewer weights per detector}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=3.9cm,keepaspectratio]{mnist_detectors_step}{2}\\[0.3cm]
+  \uncover<3->{\normalsize Whole networks: a small CNN, 421,408 weights; the 784-128-64-10 MLP, 109,184.\\[0.1cm]
+  The CNN's dense head holds 96 percent of its weights.}
+  \mlsyscredit{Network Architectures, Example 6.1 (MNIST).}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Optional}%
+    How large is the payoff when a prior matches the data? On $28 \times 28$ MNIST images, learning 32 dense feature detectors takes $32 \times 784 = 25{,}088$ weights. Replacing them with 32 shared $3 \times 3$ convolutional filters reused across all 784 pixels drops the count to 288 weights, or $87\times$ fewer per detector. Whole-network totals, however, carry a surprise. The small CNN holds 421,408 weights against 109,184 for the MLP, because the CNN's closing fully connected classifier layers, called its dense head, hold 96\% of its parameters.
+
+    \notecue{Check}{Did convolution actually save weights here? Yes per feature detector, because each $3 \times 3$ filter is shared across every pixel. A tempting conclusion is that a CNN always has fewer total weights than an MLP, yet whole-network totals depend on layer widths and dense heads.}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide and mention the $87\times$ per-detector saving aloud on the previous slide.}
+
+    \notecue{Next}{Price the dense layer itself, from a miniature graph to production widths.}
+  }
+\end{frame}
+
+\begin{frame}[fragile]{A dense layer gives every input a weight to every output}
+  \begin{columns}[c]
+    \begin{column}{0.48\textwidth}
+      \centering
+      \begin{tikzpicture}[font=\footnotesize]
+        \foreach \i in {1,...,4} \node[circle, draw=GreenLine, fill=GreenL, minimum size=0.55cm] (x\i) at (0,3.6-1.0*\i) {};
+        \foreach \j in {1,...,3} \node[circle, draw=OrangeLine, fill=OrangeL, minimum size=0.55cm] (h\j) at (2.6,3.1-1.0*\j) {};
+        \foreach \i in {1,...,4} \foreach \j in {1,...,3} \draw[color=midgray, line width=0.6pt] (x\i) -- (h\j);
+        \node[font=\footnotesize, text=midgray] at (0,-1.1) {4 inputs};
+        \node[font=\footnotesize, text=midgray] at (2.6,-1.1) {3 outputs};
+        \node[font=\normalsize\bfseries, text=darktext] at (1.3,-1.75) {12 weights};
+      \end{tikzpicture}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \centering
+      \begin{uncoverenv}<2->{\normalsize MNIST layer, 784 $\rightarrow$ 128}\\[0.1cm]
+        {\LARGE\textbf{100,352} weights}\\[0.05cm]
+\begin{semiverbatim}\footnotesize
+>{}>{}> layer = nn.Linear(784, 128)
+>{}>{}> layer.weight.shape
+torch.Size([128, 784])
+>{}>{}> sum(p.numel()
+... for p in layer.parameters())
+100480
+\end{semiverbatim}
+      \end{uncoverenv}
+      \uncover<3->{{\normalsize A 2,048 $\rightarrow$ 2,048 layer:}\\
+        {\normalsize\textbf{\textcolor{mlsysaccent}{4.19 million}} weights, 16.8 MB in FP32}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Network Architectures, Example 6.2 and \S6.2.5. Console: run here, PyTorch 2.14.1 (images/torch\_shapes.py).}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    To price the weak-prior baseline directly, recall from Lecture 5 that a dense layer connects every input to every output as one matrix multiply. In Example 6.2, a 4-to-3 layer needs 12 weights for one matrix-vector product. Scaling to Lecture 5's 784-to-128 MNIST layer yields 100,352 weights plus 128 biases, totaling 100,480 parameters, matching the live PyTorch output where \texttt{weight.shape} is \texttt{[128, 784]}. Because weights grow with input width times output width, a production $2{,}048 \to 2{,}048$ layer reaches 4.19M weights, or 16.8 MB in FP32.
+
+    \notecue{Check}{What happens to the dense weight count if both image height and width double? The input count quadruples, so the weights quadruple as well. A tempting answer is that the weights merely double, which forgets that image area grows with height times width.}
+
+    \notecue{Watch for}{MLPs are far from obsolete. Every transformer block (unpacked in Lecture 6b) and every recommender system still embeds large dense layers.}
+
+    \notecue{Next}{Trace this same 4-to-3 dense layer by hand to see single-use weight traffic up close.}
+  }
+\end{frame}
+
+\begin{frame}{Four pixels into three neurons, computed by hand}
+  \mlsysactivity{Your turn}{1 min}
+  \centering
+  \begin{tikzpicture}
+    \node[font=\small\bfseries, text=GreenLine] at (0,0.6) {pixels};
+    \node[font=\small\bfseries, text=darktext] at (3.1,0.6) {weights $W$ (4 $\times$ 3)};
+    \foreach \r/\v in {1/0.8, 2/0.2, 3/0.9, 4/0.1} \node[cell=0.8cm, fill=GreenL] at (0,-0.55*\r+0.55) {\v};
+    \foreach \r/\a/\b/\c in {1/0.5/0.1/-0.2, 2/-0.3/0.8/0.4, 3/0.2/-0.4/0.6, 4/0.7/0.3/-0.1} {
+      \node[cell=1.0cm] at (2.1,-0.55*\r+0.55) {\a}; \node[cell=1.0cm] at (3.1,-0.55*\r+0.55) {\b}; \node[cell=1.0cm] at (4.1,-0.55*\r+0.55) {\c};}
+    \only<2|handout:0>{\draw[OrangeLine, line width=1.4pt, rounded corners=2pt] (1.6,0.3) rectangle (2.6,-1.95);}
+    \node[font=\small, text=midgray, anchor=east] at (1.5,-2.5) {sum};
+    \node[font=\small, text=midgray, anchor=east] at (1.5,-3.2) {ReLU};
+    \foreach \c in {1,2,3} {\node[cell=1.0cm] at (1.1+\c,-2.5) {}; \node[cell=1.0cm] at (1.1+\c,-3.2) {};}
+    \only<2-|handout:1>{\node[cell=1.0cm, fill=OrangeL, font=\small\bfseries] at (2.1,-2.5) {0.59};}
+    \only<3-|handout:1>{\node[cell=1.0cm, fill=OrangeL, font=\small\bfseries] at (3.1,-2.5) {$-$0.09};
+      \node[cell=1.0cm, fill=OrangeL, font=\small\bfseries] at (4.1,-2.5) {0.45};}
+    \only<4-|handout:1>{\foreach \c/\v in {1/0.59, 2/0, 3/0.45} \node[cell=1.0cm, fill=BlueL, font=\small\bfseries] at (1.1+\c,-3.2) {\v};}
+    \node[anchor=west, text width=7.6cm, font=\normalsize] at (5.4,-1.0) {%
+      \only<2|handout:0>{$0.5{\times}0.8 - 0.3{\times}0.2 + 0.2{\times}0.9 + 0.7{\times}0.1 = 0.59$}%
+      \only<3|handout:0>{Each output reads every pixel, with its own column of weights.}%
+      \only<4-|handout:1>{12 weights, 12 multiply-adds:\\each weight used once per input.}};
+  \end{tikzpicture}
+  \mlsyscredit{Network Architectures, Example 6.2.}
+  \note{%
+    \mlsysnotemeta{2 min}{Optional}%
+    Before pricing dense traffic in general, working Example 6.2 by hand exposes single-use weight movement directly, a habit Part 2 (Lecture 6b) repeats for attention. Multiplying the four pixels against weight column 1 gives $0.40 - 0.06 + 0.18 + 0.07 = 0.59$. Compute columns 2 and 3 before checking the remaining sums, which are $-0.09$ and $0.45$. Applying Lecture 5's ReLU zeros the negative sum, yielding $(0.59, 0, 0.45)$ from 12 weights and 12 MACs with no weight reuse.
+
+    \notecue{Check}{How many times is each weight reused across a batch of 8 images? The answer is 8 times, because the same weight matrix multiplies every image in the batch. A tempting answer is zero reuse, which holds only when each weight serves a single image.}
+
+    \notecue{Teach}{Have half the room compute column 2 and half column 3 before revealing them. For a 50-minute class, skip this slide because the next calculation prices single-use intensity directly.}
+
+    \notecue{Next}{Derive the exact arithmetic intensity of an FP32 dense layer at batch 1 and batch $B$.}
+  }
+\end{frame}
+
+\begin{frame}{At batch one, an FP32 dense layer does 0.5 FLOP per byte it reads}
+  \begin{columns}[T]
+    \begin{column}{0.40\textwidth}
+      \vspace{0pt}\begin{mlsyscard}{mlsysaccent}
+        \textbf{Given}\\[0.1cm]
+        {\small $d_{\text{in}} \times d_{\text{out}}$ FP32 weights, 4 B each\\
+        Batch one; per weight one multiply-add, 2 FLOPs}
+      \end{mlsyscard}
+      \vspace{0.1cm}
+      \centering
+      \begin{tikzpicture}[>={Stealth[length=5pt]},
+          wt/.style={draw=BlueLine, fill=BlueL, line width=1pt, rounded corners=2pt,
+            minimum width=1.5cm, minimum height=0.8cm, align=center, font=\footnotesize},
+          mac/.style={draw=OrangeLine, fill=OrangeL, line width=1pt, rounded corners=2pt,
+            minimum width=2.1cm, minimum height=0.45cm, font=\footnotesize}]
+        \node[wt] (w) at (0,0) {one weight\\in memory};
+        \node[mac] (m1) at (3.6,0.62) {MAC, example 1};
+        \draw[->, line width=1.2pt, BlueLine] (w.east) -- node[above, sloped, font=\scriptsize, text=darktext] {4 B} (m1.west);
+        \uncover<5->{
+          \node[mac] (m2) at (3.6,0) {MAC, example 2};
+          \node[font=\footnotesize] at (3.6,-0.36) {$\vdots$};
+          \node[mac] (mb) at (3.6,-0.8) {MAC, example $B$};
+          \draw[->, line width=1.2pt, BlueLine] (w.east) -- (m2.west);
+          \draw[->, line width=1.2pt, BlueLine] (w.east) -- (mb.west);
+          \node[font=\footnotesize\bfseries, text=mlsysaccent, anchor=north west, align=left] at (-0.75,-0.55) {one read,\\[-2pt]$B$ uses};}
+      \end{tikzpicture}
+    \end{column}
+    \begin{column}{0.56\textwidth}
+      \normalsize
+      \uncover<2->{FLOPs $= 2\,d_{\text{in}}\,d_{\text{out}}$\quad / \quad Bytes read $= 4\,d_{\text{in}}\,d_{\text{out}}$\\[0.35cm]}
+      \uncover<3->{$I = \dfrac{2\,d_{\text{in}}\,d_{\text{out}}}{4\,d_{\text{in}}\,d_{\text{out}}} = $ {\Large\textbf{\textcolor{mlsysaccent}{0.5 FLOP/byte}}}\\[0.35cm]}
+      \uncover<4->{Accelerators need tens to hundreds of FLOPs per byte to stay busy.\\[0.25cm]}
+      \uncover<5->{Batch $B$: each weight read serves $B$ examples.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Network Architectures, equation 2 (weight-only model; ignores inputs, outputs, and caches).}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Single-use weights immediately expose memory traffic. At batch 1, a dense layer performs $2 d_{\text{in}} d_{\text{out}}$ FLOPs and reads $4 d_{\text{in}} d_{\text{out}}$ bytes of FP32 weights. Dividing FLOPs by bytes cancels both widths, leaving 0.5 FLOP/byte regardless of layer size. Accelerators need tens to hundreds of FLOP/byte, so batch-1 execution stalls arithmetic and burns energy. In Horowitz's 2014 energy model for a 45 nm (45-nanometer) chip process, developed in Lecture 11, one FP32 read from off-chip DRAM costs roughly 139 MACs of energy. Batching $B$ examples reuses each weight read $B$ times, lifting intensity toward $0.5 B$ until activations enter the byte count (Lecture 5).
+
+    \notecue{Check}{What batch size lifts this weight-only model to 100 FLOP/byte? Roughly $B = 200$, because $0.5 B$ must reach 100. A tempting answer is 100, overlooking that batch 1 starts at 0.5 rather than 1.}
+
+    \notecue{Watch for}{Small layers like 784-by-128 can fit in on-chip cache, shifting the limit from HBM bandwidth to kernel launch overhead.}
+
+    \notecue{Next}{Set arithmetic intensity against the machine's balance to close Segment 1.}
+  }
+\end{frame}
+
+\mlsysnote{%
+  \mlsysnotemeta{1.5 min}{Core}%
+  Segment 1 established that an assumption-free dense layer sits at 0.5 FLOP/byte at batch 1. Recall from Lectures 1 and 2 that arithmetic intensity $I$, operations per byte moved, decides which iron-law term dominates when set against the machine's balance, or ridge point (peak FLOP/s divided by memory bandwidth, expanded into full hardware roofline analysis in Lecture 11). Above that balance a layer is compute-bound; below it, memory-bound. Every family today occupies its own band on this axis except recurrence, which stalls on serial steps instead.
+
+  \notecue{Check}{Does the batch-1 dense layer sit above or below an accelerator's balance? It sits below by tens to hundreds of times, making it memory-bound. A tempting answer is compute-bound because dense layers hold large weight matrices, yet moving every weight for a single multiply-add starves the arithmetic units.}
+
+  \notecue{Next}{Begin Segment 2 to test whether assuming spatial locality in convolution lifts intensity above the machine's balance.}
+}
+\mlsysfocus{Arithmetic intensity decides the limiting term}{%
+  $\displaystyle I = \frac{\text{operations}}{\text{bytes moved}}\quad\text{(FLOP/byte)}$\\[0.7cm]
+  {\normalsize\textcolor{white!80}{Above the machine's balance: compute bound.\quad Below it: memory bound.}}%
+}
+
+% =============================================================================
+% SECTION: CONVOLUTION
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Batch-1 dense layers stalled on memory because they gave every pixel its own weight. Images carry strong spatial locality, meaning nearby pixels relate closely, so Segment 2 asks what assuming locality buys in weight count, weight reuse, and matrix-multiply execution.
+
+  \notecue{Next}{Watch a single $3 \times 3$ filter slide across a $7 \times 7$ grid to reuse its 9 weights.}
+}
+\mlsysdivider{What does assuming locality buy?}{Network Architectures, \S6.3}
+\section{Convolution}
+
+\begin{frame}{A convolution slides one small filter across the whole image}
+  \begin{columns}[c]
+    \begin{column}{0.48\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=5.2cm,keepaspectratio]{conv_slide_step}{3}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \normalsize
+      \textbf{\textcolor{OrangeLine}{Local:}} each output reads a 3$\times$3 window.\\[0.4cm]
+      \uncover<2->{\textbf{\textcolor{OrangeLine}{Shared:}} the same 9 weights slide to every position.\\[0.4cm]}
+      \uncover<3->{Shift the input, and the output map shifts with it.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Network Architectures, \S6.3.1 (interactive Explore figure: Spatial Feature Extraction).}
+  \note{%
+    \mlsysnotemeta{1 min}{Core}%
+    Convolution turns spatial locality into two structural rules, matching the interactive figure in \S6.3.1. First, local connectivity restricts each purple cell of the $5 \times 5$ output map to one $3 \times 3$ orange window on the $7 \times 7$ input. Second, weight sharing slides those same 9 weights across all 25 output positions without adding parameters. Because the identical filter runs everywhere, moving an input pattern shifts the matching output response along with it.
+
+    \notecue{Check}{Why does spatial weight sharing suit photographs? An edge or texture keeps the same local structure anywhere in the frame, so one filter detects it everywhere. Treating each pixel coordinate independently, as a dense layer does, would relearn the same detector at every location.}
+
+    \notecue{Next}{Test that shift behavior with numbers and measure how slowly a local filter's view widens with depth.}
+  }
+\end{frame}
+
+\begin{frame}{Shifting the input shifts the feature map}
+  \mlsysactivity{Estimate}{1 min}
+  \centering
+  \begin{tikzpicture}
+    % original
+    \foreach \r in {1,...,7} \foreach \c in {1,...,7} {
+      \ifnum\c=3 \node[px, fill=darktext] at (0.3*\c,-0.3*\r) {}; \else \node[px] at (0.3*\c,-0.3*\r) {}; \fi}
+    \node[font=\small, text=darktext] at (1.2,0.15) {edge at column 3};
+    \draw[arr] (2.55,-1.2) -- (3.25,-1.2);
+    \foreach \r in {1,...,5} \foreach \c/\v in {1/3, 2/0, 3/{$-$3}, 4/0, 5/0} {
+      \ifnum\c=1 \node[ox, fill=OrangeL] at (3.3+0.42*\c,-0.12-0.42*\r) {\v};
+      \else\ifnum\c=3 \node[ox, fill=BlueL] at (3.3+0.42*\c,-0.12-0.42*\r) {\v};
+      \else \node[ox] at (3.3+0.42*\c,-0.12-0.42*\r) {\v}; \fi\fi}
+    \node[font=\small, text=darktext] at (4.56,0.15) {feature map};
+    % shifted
+    \uncover<2->{
+    \foreach \r in {1,...,7} \foreach \c in {1,...,7} {
+      \ifnum\c=5 \node[px, fill=darktext] at (7.0+0.3*\c,-0.3*\r) {}; \else \node[px] at (7.0+0.3*\c,-0.3*\r) {}; \fi}
+    \node[font=\small, text=darktext] at (8.2,0.15) {shifted to column 5};
+    \draw[arr] (9.55,-1.2) -- (10.25,-1.2);
+    \foreach \r in {1,...,5} \foreach \c/\v in {1/0, 2/0, 3/3, 4/0, 5/{$-$3}} {
+      \ifnum\c=3 \node[ox, fill=OrangeL] at (10.3+0.42*\c,-0.12-0.42*\r) {\v};
+      \else\ifnum\c=5 \node[ox, fill=BlueL] at (10.3+0.42*\c,-0.12-0.42*\r) {\v};
+      \else \node[ox] at (10.3+0.42*\c,-0.12-0.42*\r) {\v}; \fi\fi}
+    \node[font=\small, text=darktext] at (11.56,0.15) {same map, shifted 2};}
+  \end{tikzpicture}\\[0.35cm]
+  {\small Filter: $[-1\ 0\ 1]$ in each of 3 rows (a vertical-edge detector).}\\[0.2cm]
+  \uncover<3->{\normalsize Each 3$\times$3 layer widens the view by 2 pixels: three layers see 7$\times$7.\\[0.15cm]
+  \textbf{\textcolor{mlsysaccent}{Estimate:}} how many 3$\times$3 layers without downsampling see 21$\times$21?}
+  \mlsyscredit{Network Architectures, Example 6.3 and \S6.3.2.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Numbers confirm both the payoff and the reach limit of locality. Convolving a vertical-edge filter ($[-1, 0, 1]$ per row) over an edge at column 3 yields columns of $+3$ and $-3$; shifting the edge two columns right shifts the output two columns right. This shift-in, shift-out behavior, called translation equivariance, tracks feature positions until final pooling (spatial summarizing) discards them. Yet each $3 \times 3$ layer widens the receptive field (the input region one cell sees) by only 2 pixels, so three layers see $7 \times 7$, forcing deeper stacks or downsampling (shrinking the grid). Before checking below, estimate how many $3 \times 3$ layers without downsampling are needed to reach a $21 \times 21$ receptive field.
+
+    \notecue{Check}{The answer is 10 layers, because each layer adds 2 pixels to a 1-pixel start. A tempting error is dividing by 3 instead of 2, forgetting that consecutive windows overlap.}
+
+    \notecue{Teach}{Give one minute for students to estimate the layer count for a $21 \times 21$ receptive field before revealing 10 layers.}
+
+    \notecue{Next}{Inspect AlexNet's trained first-layer filters to see gradient descent rediscover edge detectors on real photographs.}
+  }
+\end{frame}
+
+\begin{frame}{Trained first-layer filters are edge and color detectors}
+  \centering
+  \begin{tikzpicture}
+    \node[inner sep=0, anchor=south west] (k) at (0,0) {\safeimg[width=10.6cm]{alexnet-conv1-kernels.jpg}};
+    \begin{scope}[x={(k.south east)}, y={(k.north west)}]
+      \only<2->{\draw[mlsysaccent, line width=2pt, rounded corners=1pt] (0.437,0.330) rectangle (0.503,0.500);}
+    \end{scope}
+  \end{tikzpicture}\\[0.15cm]
+  {\normalsize AlexNet's first layer: 96 filters of $11{\times}11{\times}3$ weights, learned from ImageNet.}\\[0.1cm]
+  \uncover<2->{\normalsize Nobody drew them. Training found the vertical-edge filter of the last slide.}
+  \mlsyscredit{Krizhevsky, Sutskever, and Hinton, ``ImageNet Classification with Deep Convolutional Neural Networks,'' NeurIPS 2012, figure 3.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Optional}%
+    Real training discovers the same kind of edge detector just built by hand. Recall AlexNet, the 2012 ImageNet winner (Krizhevsky et al., 2012) split across two GPUs in Lecture 1. Starting from random weights, its 96 first-layer $11 \times 11 \times 3$ filters learned oriented stripes and color blobs, with the top three rows on GPU 1 largely color-agnostic and the bottom three rows on GPU 2 largely color-specific. The highlighted tile matches the previous slide's vertical-edge filter, and each filter renders as one small tile only because weight sharing reuses it across the entire image.
+
+    \notecue{Check}{Ignoring biases, how many total weights sit in this entire layer? The answer is $96 \times 11 \times 11 \times 3 = 34{,}848$ weights. A tempting mistake is omitting the factor of 3 for the three RGB input color channels (one $11 \times 11$ grid per color).}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide or display the filters briefly for ten seconds.}
+
+    \notecue{Next}{Quantify how sharply $3 \times 3$ weight sharing shrinks parameters on a $224 \times 224$ feature map.}
+  }
+\end{frame}
+
+\begin{frame}{Weight sharing cuts 205.5 million weights to 36,864}
+  \centering
+  {\normalsize Input 224$\times$224$\times$64, 64 features out.\quad
+   Dense: $224^2 \times 64 \times 64$.\quad
+   \uncover<2->{Conv: $3 \times 3 \times 64 \times 64$.}}\\[0.25cm]
+  \mlsyssteps[width=0.95\textwidth,height=4.0cm,keepaspectratio]{params_step}{2}\\[0.2cm]
+  \uncover<2->{\normalsize The filter budget does not grow with the image.}
+  \mlsyscredit{Network Architectures, Definition 6.3.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    To quantify what spatial sharing buys at ImageNet scale, consider a $224 \times 224 \times 64$ input (64 stacked feature maps, called channels) producing 64 outputs. A dense layer needs $224^2 \times 64 \times 64 = 205.5$ million weights, whereas a $3 \times 3$ convolution needs only $3 \times 3 \times 64 \times 64 = 36{,}864$ weights, or $5{,}575\times$ fewer. Raising resolution to $1{,}024 \times 1{,}024$ multiplies the dense weight count by $21\times$ while leaving convolutional weights unchanged.
+
+    \notecue{Check}{Once weights shrink $5{,}575\times$, where does the memory footprint go? It shifts into activations, the output feature maps saved during training. A tempting assumption is that total memory shrank by the same factor as weights, which the next slide refutes.}
+
+    \notecue{Watch for}{The two layers produce different output shapes, namely 64 scalars versus 64 full feature maps. Comparing per feature detector isolates how weight sharing decouples parameter count from image size.}
+
+    \notecue{Teach}{Pose the memory-footprint question aloud and hold back the answer until the next slide.}
+
+    \notecue{Next}{Measure both the arithmetic intensity and the activation memory footprint of this same convolutional layer.}
+  }
+\end{frame}
+
+\begin{frame}{Each filter weight is reused 50,176 times per image}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=4.2cm,keepaspectratio]{intensity_cnn_step}{2}\\[0.25cm]
+  \uncover<2->{\normalsize One layer: 1.85 billion multiply-adds from 147.5 KB of weights.\\[0.1cm]}
+  \uncover<3->{\normalsize Its activations: 12.8 MB per image, kept until the backward pass.}
+  \mlsyscredit{Dense: equation 2. ResNet-50: Table 8, weight-only proxy, FP32. Layer counts: \S6.3.4.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Weight sharing does more than shrink parameters; it flips the hardware bottleneck. On the layer from the previous slide, reusing each filter weight across all $224^2 = 50{,}176$ spatial positions drives 1.85B MACs from only 147.5 KB of weights. Averaged across the full ResNet-50 network (Lecture 0's vision lighthouse), including smaller downsampled feature maps and its dense head, that reuse lifts intensity $160\times$ above the 0.5 FLOP/byte batch-1 dense baseline to 80.2 FLOP per weight byte, pushing batched ResNet-50 into the compute-bound regime. That still leaves the memory question from the previous slide. Writing 3.2M output values takes 12.8 MB per image in FP32, $87\times$ the weight size, so saved activations dominate CNN training memory.
+
+    \notecue{Watch for}{The chapter's Table 8 figure of 80.2 FLOP/byte is a whole-network weight-only proxy. Actual off-chip traffic also moves activations and depends on batch size and kernel tiling (splitting work into on-chip blocks).}
+
+    \notecue{Next}{Trace im2col unfolding by hand to see how libraries lower a sliding convolution onto one matrix multiply.}
+  }
+\end{frame}
+
+\begin{frame}{Unfolding makes a convolution one matrix multiply}
+  \mlsysactivity{Estimate}{1 min}
+  \centering
+  \begin{tikzpicture}
+    \node[font=\small\bfseries, text=darktext] at (0.6,0.55) {input};
+    \foreach \r in {1,2,3} \foreach \c in {1,2,3} {
+      \pgfmathtruncatemacro{\v}{3*(\r-1)+\c}
+      \node[cell] at (0.6*\c-0.6,-0.6*\r+0.6) {\v};}
+    \only<1|handout:0>{\draw[OrangeLine, line width=1.4pt, rounded corners=2pt] (-0.33,0.33) rectangle (0.93,-0.93);}
+    \only<2|handout:0>{\draw[OrangeLine, line width=1.4pt, rounded corners=2pt] (0.27,0.33) rectangle (1.53,-0.93);
+      \draw[OrangeLine, dashed, line width=1.1pt, rounded corners=2pt] (-0.33,-0.27) rectangle (0.93,-1.53);}
+    \only<3-|handout:1>{\draw[OrangeLine, line width=1.4pt, rounded corners=2pt] (0.27,-0.27) rectangle (1.53,-1.53);}
+    \node[font=\small\bfseries, text=darktext] at (0.3,-2.0) {filter};
+    \foreach \r/\c/\w in {1/1/w_1, 1/2/w_2, 2/1/w_3, 2/2/w_4} \node[cell, fill=GreenL] at (0.6*\c-0.6,-0.6*\r-1.85) {$\w$};
+    \draw[arr, line width=1.4pt] (2.0,-1.0) -- (3.0,-1.0);
+    \node[font=\small\bfseries, text=darktext] at (4.6,0.55) {unfolded patches};
+    \foreach \x/\v in {1/1, 2/2, 3/4, 4/5} \node[cell, fill=OrangeL!50] at (3.1+0.6*\x,0) {\v};
+    \only<2-|handout:1>{\foreach \r/\a/\b/\c/\d in {2/2/3/5/6, 3/4/5/7/8}
+      \foreach \x/\v in {1/\a, 2/\b, 3/\c, 4/\d} \node[cell, fill=OrangeL!50] at (3.1+0.6*\x,-0.6*\r+0.6) {\v};}
+    \foreach \r in {2,3,4} \foreach \x in {1,...,4} \node[cell] at (3.1+0.6*\x,-0.6*\r+0.6) {};
+    \only<3|handout:0>{\foreach \x in {1,...,4} \node[cell, fill=mlsysaccent!12, text=mlsysaccent, font=\small\bfseries] at (3.1+0.6*\x,-1.8) {?};}
+    \only<4-|handout:1>{\foreach \x/\v in {1/5, 2/6, 3/8, 4/9} \node[cell, fill=OrangeL!50] at (3.1+0.6*\x,-1.8) {\v};}
+    \node[font=\Large] at (6.55,-0.9) {$\times$};
+    \foreach \r/\w in {1/w_1, 2/w_2, 3/w_3, 4/w_4} \node[cell, fill=GreenL] at (7.3,-0.6*\r+0.6) {$\w$};
+    \node[font=\Large] at (8.05,-0.9) {$=$};
+    \foreach \r in {1,...,4} \node[cell] at (8.8,-0.6*\r+0.6) {$o_{\r}$};
+    \node[anchor=west, text width=4.3cm, font=\normalsize, align=left] at (9.5,-0.9) {%
+      \only<1|handout:0>{Each 2$\times$2 window becomes one row.}%
+      \only<2|handout:0>{Rows 2 and 3 overlap row 1.}%
+      \only<3|handout:0>{\textbf{Your turn:} the last window's row.}%
+      \only<4-|handout:1>{9 values became 16.\\For 3$\times$3 filters, up to 9 copies of each pixel.}};
+  \end{tikzpicture}\\[0.35cm]
+  \uncover<4->{\normalsize Implicit GEMM computes each address instead of storing the copies.}
+  \mlsyscredit{Network Architectures, \S6.3.3 (figure 5; Chetlur et al. 2014).}
+  \note{%
+    \mlsysnotemeta{3.5 min}{Core}%
+    To run a sliding window on matrix hardware (Lectures 7 and 11), image-to-column (im2col) lowering flattens each $2 \times 2$ patch of a $3 \times 3$ input into one row. Row 1 takes ($1, 2, 4, 5$), and rows 2 and 3 add ($2, 3, 5, 6$) and ($4, 5, 7, 8$), copying center pixel 5 three times so far and a fourth time with the final row. Stacking multiple flattened filters as columns turns this single-filter product into one general matrix-matrix multiply (GEMM). The cost is memory expansion, turning 9 values into 16 (up to $9\times$ for $3 \times 3$ filters), which implicit GEMM avoids by computing addresses on the fly. Before checking below, write the fourth patch row.
+
+    \notecue{Check}{The fourth patch row is $5, 6, 8, 9$, read in row order from the bottom-right $2 \times 2$ window. A tempting mistake is writing the last four input numbers in sequence instead of following the $2 \times 2$ spatial patch.}
+
+    \notecue{Teach}{Give pairs one minute to write the fourth patch row before revealing it.}
+
+    \notecue{Next}{Verify this exact patch matrix in live PyTorch \texttt{F.unfold} output.}
+  }
+\end{frame}
+
+\begin{frame}[fragile]{PyTorch's unfold builds the same patch matrix}
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+\begin{semiverbatim}\scriptsize
+>>> x = torch.arange(1., 10.).reshape(1, 1, 3, 3)
+>>> F.unfold(x, kernel_size=2)
+tensor([[[1., 2., 4., 5.],
+         [2., 3., 5., 6.],
+         [4., 5., 7., 8.],
+         [5., 6., 8., 9.]]])
+\end{semiverbatim}
+      \vspace{0.15cm}
+      {\small Each column is one $2{\times}2$ patch from the previous frame.}\\[0.1cm]
+      \uncover<2->{\small Conv $=$ one GEMM: $(1{\times}4)$ filter $\times$ $(4{\times}4)$ patches.}
+    \end{column}
+    \begin{column}{0.41\textwidth}
+      \centering
+      \begin{tikzpicture}[font=\scriptsize, >={Stealth[length=1.8mm]}]
+        \node[draw=OrangeLine, fill=OrangeL, rounded corners=2pt, minimum width=1.6cm, minimum height=1.35cm, align=center] (in) at (0,0) {\textbf{Input}\\3$\times$3\\(9 vals)};
+        \node[draw=BlueLine, fill=BlueL, rounded corners=2pt, minimum width=2.0cm, minimum height=1.65cm, align=center] (un) at (3.25,0) {\textbf{Unfolded}\\4$\times$4 cols\\(16 vals)};
+        \draw[->, midgray, line width=1pt] (in) -- node[above, font=\scriptsize\bfseries] {\texttt{unfold}} (un);
+        \uncover<2->{
+          \node[draw=GreenLine, fill=GreenL, rounded corners=2pt, minimum width=4.6cm, minimum height=0.62cm, align=center] (gm) at (1.65,-1.55) {\textbf{1 GEMM:} $(1{\times}4)\cdot(4{\times}4) \rightarrow 1{\times}4$ output};
+          \draw[->, GreenLine, line width=1pt] (un.south) -- (3.25,-1.24);
+        }
+      \end{tikzpicture}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Run here: torch.nn.functional.unfold, PyTorch 2.14.1 (images/torch\_shapes.py). Method: Chetlur et al. 2014.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Optional}%
+    In PyTorch 2.14.1, running \texttt{F.unfold} on values 1 through 9 reproduces the patch matrix directly, placing each $2 \times 2$ window in one column (matching earlier rows because this matrix is symmetric). Multiplying the flattened filter by those columns finishes the convolution in one $(1 \times 4) \cdot (4 \times 4)$ GEMM, mirroring the lowering path of cuDNN (Chetlur et al., 2014), NVIDIA's GPU deep-learning library.
+
+    \notecue{Check}{How many columns does \texttt{F.unfold} create for an unpadded $224 \times 224$ image with a $3 \times 3$ filter? The answer is $222 \times 222 = 49{,}284$ columns, because without padding (a border of zeros) the filter cannot overhang the borders. A tempting answer uses all $224 \times 224$ positions, assuming zero-padding.}
+
+    \notecue{Watch for}{Production libraries like cuDNN favor implicit GEMM or direct kernels (computing convolution directly without lowering to GEMM) rather than storing full \texttt{F.unfold} buffers.}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide or glance at it for ten seconds.}
+
+    \notecue{Next}{Test whether one GPU has enough compute headroom for 30 FPS ResNet-50 versus a 100 GFLOP detector.}
+  }
+\end{frame}
+
+\begin{frame}{Your turn: is one GPU enough for 30 frames a second?}
+  \mlsysactivity{Estimate}{3 min}
+  \begin{columns}[T]
+    \begin{column}{0.44\textwidth}
+      \vspace{0pt}\begin{mlsyscard}[top=0.18em, bottom=0.18em]{mlsysaccent}
+        \small\textbf{Given}\\[0.05cm]
+        ResNet-50: 8.2 GFLOP/image\\
+        Video: 30 frames/s\\
+        GPU: 10 TFLOP/s peak\\
+        (50--60\% $\approx$ 5 TFLOP/s)
+      \end{mlsyscard}
+    \end{column}
+    \begin{column}{0.52\textwidth}
+      \vspace{0pt}\normalsize
+      \uncover<2->{$30 \times 8.2$ GFLOP $=$ 246 GFLOP/s\\[0.16cm]}
+      \uncover<3->{5 TFLOP/s $\div$ 0.246 $=$ {\Large\textbf{\textcolor{mlsysaccent}{20.3$\times$}}} headroom\\[0.16cm]}
+      \uncover<4->{100 GFLOP detector: 3 TFLOP/s, \textbf{1.7$\times$} headroom}
+    \end{column}
+  \end{columns}
+  \vspace{0.12cm}
+  \centering
+  \uncover<3->{
+  \begin{tikzpicture}[xscale=1.65, yscale=0.80, font=\footnotesize]
+    \draw[mlsysaccent, dashed, line width=1.1pt] (5.0,-0.22) -- (5.0,1.22);
+    \node[anchor=south, font=\scriptsize\bfseries, text=mlsysaccent] at (5.0,1.24) {5.0 TFLOP/s achieved GPU};
+    \node[anchor=east, font=\scriptsize\bfseries] at (-0.1,0.88) {ResNet-50};
+    \fill[GreenL, draw=GreenLine, line width=0.9pt] (0,0.64) rectangle (0.25,1.12);
+    \node[anchor=west, font=\scriptsize\bfseries, text=GreenLine] at (0.35,0.88) {0.25 TFLOP/s (20.3$\times$ headroom)};
+    \uncover<4->{
+      \node[anchor=east, font=\scriptsize\bfseries] at (-0.1,0.16) {Detector};
+      \fill[OrangeL, draw=OrangeLine, line width=0.9pt] (0,-0.08) rectangle (3.0,0.40);
+      \node[font=\scriptsize\bfseries, text=OrangeLine] at (1.5,0.16) {3.0 TFLOP/s (1.7$\times$ headroom)};
+    }
+  \end{tikzpicture}}
+  \mlsyscredit{Network Architectures, Napkin Math 6.3 and Lighthouse 6.1.}
+  \note{%
+    \mlsysnotemeta{3.5 min}{Optional}%
+    With convolution mapped to matrix hardware, test real-time feasibility in Napkin Math 6.3. ResNet-50 costs 8.2 GFLOP per $224 \times 224$ frame (48\% in $3 \times 3$ layers) at 30 FPS on a 10 TFLOP/s peak GPU running at 50 to 60\% utilization (about 5 TFLOP/s achieved). Compare a 100 GFLOP object detector, which locates and classifies objects rather than assigning one image label. Before checking below, estimate required throughput and headroom for both.
+
+    \notecue{Check}{Yes, one GPU easily handles ResNet-50. Requiring $30 \times 8.2 = 246$ GFLOP/s (0.246 TFLOP/s) leaves $20.3\times$ headroom at 5 TFLOP/s achieved; the 100 GFLOP detector needs 3.0 TFLOP/s, leaving $1.7\times$. A tempting error divides peak 10 TFLOP/s by 8.2 GFLOP to claim over 1,000 FPS, ignoring achieved utilization.}
+
+    \notecue{Watch for}{A single 30 FPS stream runs at batch 1, where launch overhead and small matrices can push utilization below 50\%, so always benchmark on hardware.}
+
+    \notecue{Teach}{Give pairs two minutes before revealing the numbers. For a 50-minute class, skip this slide and state aloud that 30 FPS ResNet-50 needs 246 GFLOP/s.}
+
+    \notecue{Next}{Move to Segment 3 to see how networks stack deep and shrink small.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: DEPTH AND EFFICIENCY
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Segment 2 showed how local weight sharing creates reuse and how unfolding lowers convolution onto matrix hardware. Segment 3 asks what it takes to scale those networks in both directions, stacking fifty layers as in ResNet-50 and shrinking models to a few million weights for mobile vision (and smaller still for microcontrollers) through residual skips, normalization, and factored convolutions.
+
+  \notecue{Next}{Examine how residual skip connections keep gradients alive across fifty layers and what memory traffic they add.}
+}
+\mlsysdivider{What does it take to go deep, and to go small?}{Network Architectures, \S6.4 and \S6.3.5}
+\section{Depth}
+
+\begin{frame}{Skip connections make depth trainable, at a memory cost}
+  \centering
+  \begin{tikzpicture}[font=\small]
+    \node (x) at (0,0) {\large $x$};
+    \node[blk=BlueLine, minimum width=2.2cm] (w1) at (2.4,0) {Weight layer};
+    \node[blk=GreenLine, minimum width=1.2cm] (r1) at (4.9,0) {ReLU};
+    \node[blk=BlueLine, minimum width=2.2cm] (w2) at (7.4,0) {Weight layer};
+    \node[circle, draw=darktext, line width=1pt, inner sep=1pt, font=\large] (add) at (9.9,0) {$+$};
+    \node[blk=GreenLine, minimum width=1.2cm] (r2) at (11.5,0) {ReLU};
+    \draw[arr] (x) -- (w1); \draw[arr] (w1) -- (r1); \draw[arr] (r1) -- (w2);
+    \draw[arr] (w2) -- node[above, font=\footnotesize, text=darktext] {$F(x)$} (add);
+    \draw[arr] (add) -- (r2);
+    \draw[arr, color=RedLine, line width=1.4pt] (0.4,0.2) -- (0.4,1.15) -- node[above, font=\footnotesize, text=RedLine] {identity: $x$ skips the block} (9.9,1.15) -- (add.north);
+  \end{tikzpicture}\\[0.4cm]
+  \begin{columns}[T]
+    \begin{column}{0.45\textwidth}
+      \centering\normalsize
+      \uncover<2->{Plain stack, 50 layers of gain 0.9:\\$0.9^{50} \approx 0.005$}
+    \end{column}
+    \begin{column}{0.45\textwidth}
+      \centering\normalsize
+      \uncover<3->{$x$ stays in memory through the branch.\\The add: about 0.08 FLOP/byte.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Network Architectures, \S6.4.1 (He et al. 2016).}
+  \note{%
+    \mlsysnotemeta{2 min}{Optional}%
+    Why can plain convolutional stacks not simply grow deeper? Recall from Lecture 5 that gradients can vanish as backpropagation multiplies derivatives across layers. Fifty layers with an average factor of 0.9 decay to $0.9^{50} \approx 0.005$. To solve the optimization degradation that hits deep plain networks on CIFAR-10 (shown next), He et al. (2016) introduced Residual Networks (ResNets), whose residual block adds an identity skip connection carrying input $x$ around two weight layers before the final ReLU. That shortcut keeps backward factors near 1, a block reused in Part 2's transformers. The hardware price is memory. Holding $x$ across the branch raises peak activation memory, and an unfused elementwise add (a standalone memory pass) performs one addition across two four-byte reads and one four-byte write (twelve bytes moved), running near 0.08 FLOP/byte until fused (Lecture 7).
+
+    \notecue{Teach}{For a 50-minute class, skip this and the next two slides and summarize aloud that skip connections keep gradients flowing to early layers.}
+
+    \notecue{Next}{Check He et al.'s CIFAR-10 training curves confirming that deep plain networks fail to optimize.}
+  }
+\end{frame}
+
+\begin{frame}{Deeper plain networks train worse; residual ones train better}
+  \begin{columns}[T]
+    \begin{column}{0.49\textwidth}
+      \centering
+      {\normalsize\textbf{Plain}: 20, 32, 44, 56 layers}\\[0.06cm]
+      \begin{tikzpicture}
+        \node[inner sep=0, anchor=south west] (p1) at (0,0) {\safeimg[width=\textwidth,height=3.65cm,keepaspectratio]{resnet-cifar-plain.png}};
+        \begin{scope}[x={(p1.south east)}, y={(p1.north west)}]
+          \node[fill=RedL, draw=RedLine, line width=0.9pt, rounded corners=2pt, font=\scriptsize\bfseries, text=RedLine, inner sep=2pt] at (0.72,0.85) {56-layer $>$ 20-layer};
+        \end{scope}
+      \end{tikzpicture}
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      \centering
+      \uncover<2->{{\normalsize\textbf{Residual}: 20 to 110 layers}\\[0.06cm]
+      \begin{tikzpicture}
+        \node[inner sep=0, anchor=south west] (p2) at (0,0) {\safeimg[width=\textwidth,height=3.65cm,keepaspectratio]{resnet-cifar-residual.png}};
+        \begin{scope}[x={(p2.south east)}, y={(p2.north west)}]
+          \node[fill=GreenL, draw=GreenLine, line width=0.9pt, rounded corners=2pt, font=\scriptsize\bfseries, text=GreenLine, inner sep=2pt] at (0.72,0.23) {110-layer lowest};
+        \end{scope}
+      \end{tikzpicture}}
+    \end{column}
+  \end{columns}\vspace{0.05cm}
+  \centering
+  {\small CIFAR-10. Dashed: training error. Bold: test error.}\\[0.04cm]
+  \uncover<2->{\small Test error, both with skips: ResNet-56 7.0\%, ResNet-20 8.8\%.}
+  \mlsyscredit{He, Zhang, Ren, and Sun, ``Deep Residual Learning for Image Recognition,'' CVPR 2016, figure 6 (left, middle) and table 6 (arXiv 1512.03385).}
+  \note{%
+    \mlsysnotemeta{2 min}{Optional}%
+    He et al. (CVPR 2016, Fig. 6) proved that depth barrier empirically on CIFAR-10 (the image dataset from Lectures 4b and 5). Stacking plain networks from 20 to 56 layers raised error, and plain-56's higher dashed training curve proved an optimization failure rather than overfitting. Adding skip connections up to 110 layers reversed the trend. Error then fell steadily with depth, dropping test error from 8.75\% (8.8\% rounded) on the 20-layer ResNet-20 to 6.97\% (7.0\% rounded) on the 56-layer ResNet-56.
+
+    \notecue{Check}{Which curve rules out overfitting? Plain-56's dashed training error lies above plain-20's, proving the deeper network fit the training set worse than the shallower one. A tempting mistake is pointing only to the bold test curve, because test error rises under both overfitting and failed optimization.}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide with the surrounding depth slides.}
+
+    \notecue{Next}{Turn from backward gradient stability to forward activation stability across three normalization layers.}
+  }
+\end{frame}
+
+\begin{frame}{LayerNorm works per token; BatchNorm needs the batch}
+  \centering
+  \begin{tikzpicture}[x=0.4cm, y=0.28cm,
+      normgrid/.style={draw=midgray, line width=0.5pt},
+      hl/.style={draw=BlueLine, line width=1.5pt, fill=BlueL}]
+    \foreach \ox/\name/\what/\kind in {0/BatchNorm/{one feature, across the batch}/col,
+                                       10.5/LayerNorm/{one example, its features}/row,
+                                       21/RMSNorm/{one example, no mean}/row} {
+      \begin{scope}[shift={(\ox,0)}]
+        \ifx\kind\colkind \fill[BlueL] (2,0) rectangle (3,-4);
+        \else \fill[BlueL] (0,-1) rectangle (6,-2); \fi
+        \foreach \gx in {0,...,6} \draw[normgrid] (\gx,0) -- (\gx,-4);
+        \foreach \gy in {0,...,4} \draw[normgrid] (0,-\gy) -- (6,-\gy);
+        \ifx\kind\colkind \draw[BlueLine, line width=1.5pt] (2,0) rectangle (3,-4);
+        \else \draw[BlueLine, line width=1.5pt] (0,-1) rectangle (6,-2); \fi
+        \node[font=\small\bfseries, anchor=south, text height=1.7ex, text depth=0.5ex] at (3,0.15) {\name};
+        \node[font=\footnotesize, text=midgray, anchor=north] at (3,-4.15) {\what};
+      \end{scope}
+    }
+    \node[font=\footnotesize, text=midgray, anchor=east, align=right] at (-0.2,-2) {rows: examples\\columns: features};
+  \end{tikzpicture}\\[0.15cm]
+  \small
+  \renewcommand{\arraystretch}{1.15}
+  \begin{tabular}{@{}l l l l@{}}
+    \toprule
+    & \textbf{BatchNorm} & \textbf{LayerNorm} & \textbf{RMSNorm} \\
+    \midrule
+    Depends on batch size & yes, noisy when small & no & no \\
+    Training and serving & \alert<2->{different (running stats)} & identical & identical \\
+    \bottomrule
+  \end{tabular}\\[0.2cm]
+  \uncover<2->{\normalsize BatchNorm switches to stored averages when it serves, a source of skew.}
+  \mlsyscredit{Network Architectures, \S6.4.2 and Table 4 (Ioffe and Szegedy 2015; Ba et al. 2016; Zhang and Sennrich 2019).}
+  \note{%
+    \mlsysnotemeta{2 min}{Optional}%
+    While skip connections stabilize backward gradients, normalization keeps forward activations in a steady numerical range. Batch normalization (BatchNorm, Ioffe and Szegedy, 2015) standardizes each feature across the batch, which turns noisy at small batches and needs cross-GPU all-reduce (summing partial statistics across devices and returning the total to all). Switching to stored running averages at inference also makes BatchNorm a frequent source of Lecture 1's training-serving skew. Layer normalization (LayerNorm, Ba et al., 2016) instead normalizes one example across its own features, supporting batch-1 token decoding with identical training and serving math. Root mean square normalization (RMSNorm, Zhang and Sennrich, 2019) drops mean subtraction for a lighter kernel used in models like Llama. All three remain memory-bound elementwise passes.
+
+    \notecue{Check}{Which normalizers support one-token-at-a-time text generation? Either LayerNorm or RMSNorm, because each normalizes within a single example. BatchNorm lacks a batch to average over during single-token generation, forcing a switch to stored running statistics that introduces skew.}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide because Part 2 introduces LayerNorm inside transformer blocks.}
+
+    \notecue{Next}{Pivot from going deep to going small by factoring a standard convolution for mobile devices.}
+  }
+\end{frame}
+
+\begin{frame}{Factoring a convolution cuts its work about eight times}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=4.0cm,keepaspectratio]{depthwise_step}{3}\\[0.2cm]
+  \uncover<2->{\normalsize Depthwise: one 3$\times$3 filter per channel, $9 \times 64 = 576$ (reused by all outputs).\\[0.1cm]}
+  \uncover<3->{\normalsize Pointwise 1$\times$1 mixes channels ($64 \times 64 = 4{,}096$): $36{,}864 / 4{,}672 \approx$ {\large\textbf{\textcolor{mlsysaccent}{7.9$\times$}}} fewer.}
+  \mlsyscredit{Network Architectures, \S6.3.5 (Howard et al. 2017; interactive Explore figure: Spatial Filtering and Channel Mixing).}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Standard convolutions strain mobile budgets, as one $3 \times 3$ layer across 64 input and 64 output channels costs $9 \times 64 \times 64 = 36{,}864$ MACs per position. Popularized by MobileNet (Howard et al., 2017) for smartphones, depthwise separable convolution splits that work in two. A depthwise pass runs one $3 \times 3$ filter per input channel ($9 \times 64 = 576$ MACs), and a $1 \times 1$ pointwise pass mixes channels ($64 \times 64 = 4{,}096$ MACs). Together they cost 4,672 MACs ($7.9\times$ fewer), a fraction $1/C_{\text{out}} + 1/K^2$ (for $C_{\text{out}}$ output channels and a $K \times K$ filter) approaching one-ninth, or up to a $9\times$ cut, for wide $3 \times 3$ layers.
+
+    \notecue{Check}{Why does work drop $7.9\times$? Separating spatial filtering from channel mixing makes costs add rather than multiply. A tempting error assumes the block shrinks $3 \times 3$ filters or drops some of the 64 channels.}
+
+    \notecue{Watch for}{Do not equate $7.9\times$ fewer FLOPs with a $7.9\times$ speedup. The next slide tests that claim on real hardware.}
+
+    \notecue{Next}{Test whether MobileNetV2's $13.7\times$ FLOP cut delivers a $13.7\times$ speedup on CPUs and GPUs.}
+  }
+\end{frame}
+
+\begin{frame}{Check: is 13.7 times fewer FLOPs 13.7 times faster?}
+  \mlsysactivity{Vote}{3 min}
+  \begin{columns}[c]
+    \begin{column}{0.48\textwidth}
+      \centering\footnotesize
+      \begin{tabular}{@{}lrr@{}}
+        \toprule
+        & \textbf{ResNet-50} & \textbf{MobileNetV2} \\
+        \midrule
+        Parameters & 25.6M & 3.5M \\
+        FLOPs/image & 8.2 G & 0.6 G \\
+        Top-1 accuracy & 74.9\% & 71.3\% \\
+        \midrule
+        \uncover<2->{CPU, ms/step} & \uncover<2->{58.2} & \uncover<2->{25.9} \\
+        \uncover<2->{A100 GPU, ms/step} & \uncover<2->{4.6} & \uncover<2->{3.8} \\
+        \bottomrule
+      \end{tabular}\\[0.2cm]
+      {\footnotesize\textcolor{midgray}{Measured rows: Keras Applications, batch 32}}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \large
+      \choice{A}{Yes, about 13.7$\times$ faster}\\[0.2cm]
+      \answer{2}{B}{Faster, but far less}\\[0.2cm]
+      \choice{C}{No faster than ResNet-50}\\[0.35cm]
+      \normalsize\uncover<2->{Measured: \textbf{2.2$\times$} on a CPU, \textbf{1.2$\times$} on an A100.\\[0.1cm]Depthwise layers move more bytes per FLOP and leave matrix units idle.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{FLOPs: Network Architectures, Lighthouses 6.1 and 6.2. Other rows: keras.io/api/applications, retrieved 2026-10-18 (CPU: AMD EPYC, 92 cores).}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Does cutting FLOPs buy proportional speed? MobileNetV2 (Lecture 0's mobile lighthouse) trims ResNet-50 from $25.6\text{M}$ to $3.5\text{M}$ parameters and $8.2$ to $0.6$ GFLOP ($13.7\times$ fewer FLOPs), trading 3.6 points of top-1 accuracy. Before checking the measured rows, predict whether $13.7\times$ fewer FLOPs runs $13.7\times$ faster.
+
+    \notecue{Check}{The answer is B, faster but far less. In batch-32 Keras library benchmarks, MobileNetV2 runs $2.2\times$ faster on a 92-core CPU (25.9 ms against 58.2 ms) and only $1.2\times$ faster on an A100 GPU (3.8 ms against 4.6 ms). Small depthwise kernels have low intensity and launch overhead, leaving datacenter matrix units idle. Option A equates FLOPs with elapsed time, while C mirrors some unoptimized GPU setups showing zero gain.}
+
+    \notecue{Watch for}{FLOPs count work, not time. On a smartphone CPU whose smaller compute peak saturates easily, MobileNetV2's FLOP cut converts much more cleanly into speed.}
+
+    \notecue{Teach}{Have students vote, discuss for one minute with a neighbor, and revote before revealing B and the measured rows.}
+
+    \notecue{Next}{Push depthwise separable design down to an Arduino microcontroller's flash and SRAM budgets for keyword spotting.}
+  }
+\end{frame}
+
+\begin{frame}{In FP32 a keyword spotter fills 80 percent of a microcontroller's flash}
+  \begin{columns}[c]
+    \begin{column}{0.42\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.0cm,keepaspectratio]{arduino-nano33-ble-sense.jpg}\\[0.15cm]
+      {\small Arduino Nano 33 BLE Sense Rev2:\\nRF52840, 1 MB flash, 256 KB SRAM, 64 MHz}
+    \end{column}
+    \begin{column}{0.56\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.2cm,keepaspectratio]{kws_bytes.pdf}
+    \end{column}
+  \end{columns}\vspace{0.3cm}
+  \centering
+  {\normalsize 8-bit weights cut the keyword spotter fourfold and leave room for code and buffers.}
+  \mlsyscredit{Photo and specifications: Arduino, store.arduino.cc (Nano 33 BLE Sense Rev2, ABX00069). KWS: Network Architectures, Lighthouse 6.3 and Table 10 (decimal KB: 1 MB = 1,000 KB).}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Optional}%
+    At the always-on milliwatt microcontroller tier (Lectures 0 and 2), an Arduino Nano 33 BLE Sense Rev2 (64 MHz nRF52840 chip) offers 1 MB of flash for code and constants and 256 KB of SRAM for runtime state. A depthwise separable CNN (DS-CNN) keyword spotter classifies Lecture 4's audio spectrogram with 200,000 weights. In FP32, those weights take 800 KB, filling 80\% of a 1,000 KB decimal megabyte (or 781 KiB, using 1,024-byte binary kilobytes, 76\% of a 1,024 KiB binary megabyte) before firmware fits. INT8 quantization cuts them fourfold to 200 KB, or 20\% of flash (Lecture 10b).
+
+    \notecue{Check}{Once weights fit in flash, what must fit inside 256 KB of SRAM? The largest layer's activations, audio buffers, and inference runtime software. A tempting oversight checks only flash, forgetting that SRAM caps live activations.}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide and state the 800 KB versus 200 KB numbers aloud during the MobileNet vote.}
+
+    \notecue{Next}{With spatial networks priced from servers to microcontrollers, begin Segment 4 on recurrent models for sequential streams.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: RECURRENCE
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Spatial filters operate on grids through fixed local windows, but audio streams, sensor readings, and text arrive in order over arbitrary lengths. Segment 4 asks what carrying a compact state vector (a fixed-size numeric summary updated at each step) through time costs the machine in serial latency and training memory.
+
+  \notecue{Next}{Unroll a basic recurrent layer across time steps to expose its serial dependency chain.}
+}
+\mlsysdivider{What does carrying state through time cost?}{Network Architectures, \S6.5}
+\section{Recurrence}
+
+\begin{frame}{A recurrent network carries one state vector through time}
+  \centering
+  \begin{tikzpicture}[font=\small]
+    \foreach \t/\lab/\s in {0/{t{-}1}/1, 1/{t}/2, 2/{t{+}1}/3, 3/{t{+}2}/4} {
+      \uncover<\s->{
+      \node[blk=GreenLine, minimum width=2.1cm, minimum height=1.3cm, font=\Large] (h\t) at (3.6*\t,0) {$h_{\lab}$};
+      \node[blk=midgray, minimum width=1.3cm, minimum height=0.8cm, font=\large] (x\t) at (3.6*\t,-1.9) {$x_{\lab}$};
+      \draw[arr] (x\t) -- (h\t);
+      }
+    }
+    \foreach \a/\b/\s in {0/1/2, 1/2/3, 2/3/4} {
+      \uncover<\s->{\draw[arr, color=RedLine, line width=1.4pt] (h\a) -- node[above, font=\normalsize, text=RedLine] {$W_{hh}$} (h\b);}
+    }
+  \end{tikzpicture}\\[0.5cm]
+  \uncover<2->{\normalsize Each step: $128 \times 128 + 100 \times 128 = 29{,}184$ multiply-adds.\\[0.1cm]}
+  \uncover<4->{\normalsize 1,000 tokens means 1,000 updates in order. Each waits for the last.}
+  \mlsyscredit{Network Architectures, \S6.5.2 and \S6.5.5 (Elman 1990). Step count: \S6.5 self-check.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    To see what temporal recurrence commits silicon to, unroll the simple recurrent layer introduced by Elman (1990) across four time steps. At each step, the hidden state updates as $h_t = \tanh(W_{hh} h_{t-1} + W_{hx} x_t + b)$ using Lecture 5's $\tanh$ activation, reusing the same weights regardless of sequence length. For width-100 inputs and a width-128 state, one step performs $128 \times 128 + 100 \times 128 = 29{,}184$ MACs. Passing each state into the next through $W_{hh}$ creates a serial chain, so 1,000 tokens require 1,000 ordered updates, each waiting for the last.
+
+    \notecue{Watch for}{Parallel accelerators cannot break this dependency. Hardware can parallelize across independent sequences in a batch or inside a single step's matrix multiply, never along the time axis.}
+
+    \notecue{Next}{Test whether faster compute hardware overcomes a long serial chain.}
+  }
+\end{frame}
+
+\begin{frame}{Predict: ten times the FLOP/s, how much faster?}
+  \mlsysactivity{Predict}{2 min}
+  \begin{columns}[T]
+    \begin{column}{0.44\textwidth}
+      {\normalsize One 1,000-step sequence at batch one. New accelerator: 10$\times$ the peak FLOP/s, same memory.}\\[0.25cm]
+      \large
+      \choice{A}{About 10$\times$ faster}\\[0.15cm]
+      \choice{B}{About 3$\times$ faster}\\[0.15cm]
+      \answer{2}{C}{Barely faster}\\[0.15cm]
+      \small\uncover<2->{Still 1,000 steps in order.}
+    \end{column}
+    \begin{column}{0.53\textwidth}
+      \begin{uncoverenv}<3->
+      \centering\footnotesize
+      \textbf{Vaswani et al. 2017, tables 1 and 2}\\[0.1cm]
+      \begin{tabular}{@{}lc@{}}
+        \toprule
+        Layer type & Sequential operations \\
+        \midrule
+        Recurrent & $O(n)$ \\
+        Self-attention & $O(1)$ \\
+        \bottomrule
+      \end{tabular}\\[0.2cm]
+      \begin{tabular}{@{}lrr@{}}
+        \toprule
+        English to German & BLEU & Training FLOPs \\
+        \midrule
+        GNMT + RL (recurrent) & 24.6 & $2.3 \times 10^{19}$ \\
+        Transformer (base) & 27.3 & $3.3 \times 10^{18}$ \\
+        \bottomrule
+      \end{tabular}\\[0.2cm]
+      {\small Better translation from 7$\times$ less training compute.}
+      \end{uncoverenv}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Network Architectures, \S6.5.4 and \S6.5.5. Tables: Vaswani et al., ``Attention Is All You Need,'' NeurIPS 2017 (arXiv 1706.03762), excerpted.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Suppose a 1,000-step batch-1 sequence moves to an accelerator with 10 times the peak FLOP/s and the same memory. Predict how much faster it runs before checking below.
+
+    \notecue{Check}{The answer is C, barely faster. All 1,000 steps stay sequential, and each batch-1 step is a matrix-vector multiply at 0.5 FLOP/byte in FP32 (1 in FP16), limited by bandwidth and launch overhead. Options A and B fail because faster arithmetic cannot break memory-bound serial loops; gains require batching, on-chip weights, and fusion.}
+
+    That serial wall motivated Vaswani et al. (2017, ``Attention Is All You Need''), whose base Transformer replaced $O(n)$ sequential steps across sequence length $n$ with $O(1)$ parallel self-attention (direct token-to-token links, Lecture 6b). Against Google Neural Machine Translation with reinforcement learning (GNMT + RL), a recurrent system, it lifted English-German scores from 24.6 to 27.3 BLEU (a translation metric) using $7\times$ less training compute ($3.3 \times 10^{18}$ versus $2.3 \times 10^{19}$ FLOPs).
+
+    \notecue{Teach}{Take a vote before revealing C and the Vaswani et al. tables.}
+
+    \notecue{Next}{Examine how earlier gated recurrent networks preserved gradients across long sequences and contrast fixed inference state against training memory.}
+  }
+\end{frame}
+
+\begin{frame}[fragile]{An LSTM step costs four plain steps; training keeps every state}
+  \begin{columns}[T]
+    \begin{column}{0.50\textwidth}
+      \centering
+      \begin{tikzpicture}[>={Stealth[length=5pt]},
+          gate/.style={draw=white, line width=0.8pt, minimum width=1.05cm, minimum height=0.9cm,
+            font=\footnotesize\bfseries, text=darktext}]
+        \node[font=\footnotesize, align=center] (in) at (-0.4,0) {$x_t$\\$h_{t-1}$};
+        \node[gate, fill=BlueL] (g1) at (1.2,0) {input};
+        \node[gate, fill=OrangeL] (g2) at (2.25,0) {forget};
+        \node[gate, fill=GreenL] (g3) at (3.3,0) {cand.};
+        \node[gate, fill=RedL] (g4) at (4.35,0) {output};
+        \draw[midgray, line width=1pt, rounded corners=2pt] (0.67,-0.45) rectangle (4.88,0.45);
+        \draw[->, line width=1pt, midgray] (in.east) -- (0.67,0);
+        \draw[->, line width=1pt, midgray] (4.88,0) -- (5.4,0) node[right, font=\footnotesize] {$c_t, h_t$};
+        \node[font=\footnotesize, anchor=north] at (2.78,-0.5) {one matrix, 512 rows $= 4 \times 128$};
+      \end{tikzpicture}\\[0.15cm]
+\begin{semiverbatim}\scriptsize
+>{}>{}> lstm = nn.LSTM(input_size=100,
+... hidden_size=128)
+>{}>{}> lstm.weight_ih_l0.shape
+torch.Size([512, 100])
+>{}>{}> lstm.weight_hh_l0.shape
+torch.Size([512, 128])
+\end{semiverbatim}
+      {\small 4$\times$ the weights and MACs of a plain step.}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \centering
+      \begin{tikzpicture}[>={Stealth[length=5pt]},
+          st/.style={draw=BlueLine, fill=BlueL, line width=1pt, rounded corners=2pt,
+            minimum width=0.66cm, minimum height=0.58cm, font=\footnotesize}]
+        \uncover<2->{%
+          \node[font=\small\bfseries, anchor=west] at (0,1.25) {Inference: one state (plain RNN)};
+          \node[st] (s) at (0.4,0.45) {$h$};
+          \draw[->, line width=1pt, BlueLine] (s.north east) to[out=30, in=-30, looseness=4] (s.south east);
+          \node[font=\footnotesize, anchor=west, align=left] at (1.55,0.45) {overwritten every step (FP32):\\if 512 wide, 2 KB at any length};}
+        \uncover<3->{%
+          \node[font=\small\bfseries, anchor=west] at (0,-0.45) {Training: one state per step};
+          \foreach \k/\t in {0/$h_1$, 1/$h_2$, 2/$h_3$, 3/$h_4$} {
+            \node[st] (t\k) at (0.5+0.85*\k,-1.2) {\t};
+          }
+          \foreach \a/\b in {0/1, 1/2, 2/3} {\draw[->, line width=0.9pt, BlueLine] (t\a) -- (t\b);}
+          \node[font=\small] at (4.0,-1.2) {$\cdots$};
+          \node[st] (tT) at (4.75,-1.2) {$h_T$};
+          \draw[->, line width=1.1pt, RedLine, dashed] (tT.south) to[out=-155, in=-25] node[below, font=\scriptsize\bfseries, text=RedLine] {BPTT backward reads all $T$ states} (t0.south);}
+      \end{tikzpicture}\\[0.25cm]
+      \raggedright
+      \uncover<3->{\textcolor{mlsysaccent}{\textbf{Next lecture removes the serial chain and pays for it in memory.}}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Network Architectures, \S6.5.2, \S6.5.3, and \S6.5.5 (Hochreiter and Schmidhuber 1997). Console: run here, PyTorch 2.14.1 (images/torch\_shapes.py); layout: torch.nn.LSTM documentation.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Before transformers bypassed recurrence, plain RNNs faced a second wall besides serial latency, losing gradients across long sequences like deep plain CNNs. Hochreiter and Schmidhuber (1997) introduced the Long Short-Term Memory (LSTM) layer, adding a cell state $c_t$ beside $h_t$ and four affine projections (input, forget, and output gates plus a candidate update) at $4\times$ the weights and MACs; the forget gate preserves cell-state gradients across long spans. PyTorch packs all four into \texttt{[512, 100]} and \texttt{[512, 128]} GEMM matrices without removing serial steps. Inference overwrites one fixed-size state; the right panel shifts to a separate 512-wide FP32 plain state of 2 KB (the 128-wide LSTM's $h_t$ and $c_t$ pair takes half as much), while backpropagation through time (BPTT) keeps all $T$ states. Lecture 6b trades that serial chain for length-growing memory.
+
+    \notecue{Check}{Why does a fixed 2 KB inference state appeal on a microcontroller? Working memory stays constant across any stream duration, whereas a growing state can overflow on-chip memory.}
+
+    \notecue{Next}{Segment 4 priced recurrence's fixed state and serial floor; begin Segment 5 to compare today's five models.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: COMPARING
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Segment 5 answers the opening driving question by putting today's three families, dense, convolutional (standard and depthwise), and recurrent, side by side on one machine, then returning to the Netflix Prize.
+
+  \notecue{Next}{Diagnose the limiting factor for each of the five models covered in Part 1.}
+}
+\mlsysdivider{How do these three families compare on one machine?}{Network Architectures, \S6.9 and \S6.10}
+\section{Comparing}
+
+\begin{frame}{Your turn: what limits each of today's models?}
+  \mlsysactivity{Diagnose}{3 min}
+  \centering\small
+  \renewcommand{\arraystretch}{1.3}
+  \begin{tabular}{@{}l l r l@{}}
+    \toprule
+    \textbf{Model} & \textbf{Family} & \textbf{FLOP/byte} & \textbf{Limiting factor} \\
+    \midrule
+    Dense layer, batch one & MLP & 0.5 & \uncover<2->{\textbf{\textcolor{BlueLine}{Memory bandwidth}}} \\
+    ResNet-50 & CNN & 80.2 & \uncover<3->{\textbf{\textcolor{OrangeLine}{Compute}}} \\
+    MobileNetV2 & depthwise CNN & 42.8 & \uncover<4->{\textbf{\textcolor{OrangeLine}{Compute (phone latency)}}} \\
+    KWS (DS-CNN) & depthwise CNN & 25 & \uncover<4->{\textbf{\textcolor{GreenLine}{Power, milliwatts}}} \\
+    RNN, 1,000 steps & recurrent & 0.5 per step & \uncover<5->{\textbf{\textcolor{RedLine}{The serial chain}}} \\
+    \bottomrule
+  \end{tabular}
+  \mlsyscredit{Network Architectures, equation 2 and Table 8 (FLOPs over FP32 weight bytes, a weight-only proxy); \S6.5.5; Lighthouses 6.1 to 6.3.}
+  \note{%
+    \mlsysnotemeta{4 min}{Core}%
+    Every bet from Part 1 now sits in one table, using the FP32 weight-only intensity proxy from equation 2 and the chapter's Table 8 (including 25 FLOP/byte for the depthwise separable CNN keyword spotter, KWS DS-CNN). Before checking below, diagnose each row's limit from its intensity and device, and judge which row shifts most at batch 64.
+
+    \notecue{Check}{Batch-1 dense (0.5 FLOP/byte) is bandwidth-bound; batched ResNet-50 (80.2) is compute-bound. MobileNetV2 (42.8) targets phone compute latency while underusing server GPUs. Once quantized weights fit flash, Lectures 0 and 2's always-on milliwatt budget makes KWS (25) power-bound. A 1,000-step RNN (0.5 per step) hits its serial chain. At batch 64, dense shifts most toward compute-bound via weight reuse; a tempting error expects batching to break the RNN's serial chain.}
+
+    \notecue{Watch for}{Intensity alone misses MobileNetV2, KWS, and RNNs because device budgets and serial dependencies dominate.}
+
+    \notecue{Teach}{Give pairs two minutes to fill the table before revealing rows; ask one pair per family for their rationale, and ask which row shifts at batch 64 if time allows.}
+
+    \notecue{Next}{Return to the Netflix Prize to see the systems columns leaderboards omit.}
+  }
+\end{frame}
+
+\begin{frame}{The Prize scored one column; shipping scores all of them}
+  \begin{columns}[c]
+    \begin{column}{0.38\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.4cm,keepaspectratio]{netflix-prize.jpg}
+    \end{column}
+    \begin{column}{0.58\textwidth}
+      \centering
+      \begin{tikzpicture}[font=\small]
+        \node[blk=GreenLine, minimum width=5.6cm] at (0,2.4) {\textbf{Accuracy}: the Prize measured this};
+        \foreach \y/\t in {1.4/{Weights and where they live}, 0.5/{Multiply-adds per request}, -0.4/{Bytes moved per request}, -1.3/{Engineering to run it at 5B ratings}}
+          \node[blk=midgray, minimum width=5.6cm, minimum height=0.7cm] at (0,\y) {\t};
+      \end{tikzpicture}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{War Story 6.1; Amatriain and Basilico, Netflix Tech Blog, 2012.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    That diagnostic table completes the opening Netflix Prize story and answers the driving question. Every architecture commits the machine to more than accuracy. The 2009 leaderboard scored only offline error while production paid for weight placement, MACs per request, bytes moved, and scaling to 5 billion ratings. Blending over a hundred models multiplied every systems row below accuracy, so Netflix shipped only two rewritten components. Part 2 (Lecture 6b) adds two final rows where modern language models and recommenders live, namely context-growing caches and multi-terabyte lookup tables.
+
+    \notecue{Check}{As a Netflix engineer in 2009, which single systems cost below accuracy would you have measured first? Any justified metric works, because shipping depends on total systems cost as well as accuracy. A tempting mistake is optimizing offline accuracy alone and discovering serving limits only after training.}
+
+    \notecue{Next}{Consolidate today's five takeaways linking each structural bet to its hardware cost.}
+  }
+\end{frame}
+
+\begin{frame}{Takeaways}
+  \normalsize
+  \begin{itemize}\setlength{\itemsep}{0.25cm}
+    \item Each architecture bets on the data's structure; a matching bet saves weights and data.
+    \item Dense layers at batch one do 0.5 FLOP per byte with FP32 weights; convolution reuses each weight at every position.
+    \item A convolution becomes a matrix multiply by unfolding its $K{\times}K$ patches, at up to $K^2$ times the input memory.
+    \item Skip connections and normalization make depth trainable; each adds memory traffic.
+    \item Recurrence holds inference state fixed and pays in serial steps.
+  \end{itemize}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    Every goal from the start of class converges on one answer to the driving question. Each fixed-weight architecture trades a structural bet on data for a distinct hardware signature. When a prior matches the data, it saves both samples and parameters. Without one, a batch-1 dense layer streams every weight for one multiply-add at 0.5 FLOP/byte and stalls on bandwidth. Assuming spatial locality lets convolution reuse filters across every pixel, and im2col lowers those sliding windows onto GEMM (paying up to $K^2$ memory expansion for a $K \times K$ filter), while skip connections and normalization keep deep stacks trainable at extra activation and bandwidth cost. Assuming temporal order holds recurrence's inference state fixed in size while imposing a serial-step floor.
+
+    \notecue{Check}{Which of these five points could you not have explained an hour ago? Pick one and explain both the data assumption and the hardware cost in your own words without looking back.}
+
+    \notecue{Teach}{Ask students to circle the single point they could not have explained an hour ago.}
+
+    \notecue{Next}{Consider three open questions on hand-designed priors, modern sequence models, and engineering trade-offs.}
+  }
+\end{frame}
+
+\begin{frame}{Open questions}
+  \normalsize
+  \begin{itemize}\setlength{\itemsep}{0.4cm}
+    \item If weak priors win at scale, is there still a reason to design architectures by hand?
+    \item Mamba keeps recurrence's fixed state and trains in parallel. Is a fixed state worth giving up attention's direct links?
+    \item When is a few percent of accuracy worth building a new system?
+  \end{itemize}
+  \note{%
+    \mlsysnotemeta{1 min}{Optional}%
+    None of today's trade-offs are settled history, so write a one-sentence reflection on one of these questions. The first weighs hand-designed edge priors (such as MobileNet and KWS) against weak priors at scale. The second examines recent state-space models such as Mamba (Gu and Dao, 2023), which return to an RNN's fixed inference state while training in parallel across positions, trading away attention's direct token-to-token links (Lecture 6b). The third returns to Netflix, asking when modest accuracy gains justify building a new serving system.
+
+    \notecue{Teach}{Assign a one-sentence reflection on any question, or skip this slide if short on time.}
+
+    \notecue{Next}{Review the Chapter 6 Part 1 readings, interactive figures, and TinyTorch convolution practice.}
+  }
+\end{frame}
+
+\begin{frame}{Read and explore}
+  \small
+  \begin{itemize}\setlength{\itemsep}{0.14cm}
+    \item \textbf{Read:} Network Architectures, \S6.1 to \S6.5, and the self-checks (mlsysbook.ai).
+    \item \textbf{Explore:} \emph{Spatial Feature Extraction} (\S6.3.1), \emph{im2col Transformation} (\S6.3.3), \emph{Depthwise/Pointwise Channels} (\S6.3.5), and \emph{RNN State Lifetime} (\S6.5) on mlsysbook.ai/vol1/.
+    \item \textbf{Practice:} the TinyTorch convolution module.
+    \item He et al., ``Deep Residual Learning for Image Recognition,'' CVPR 2016.
+    \item Howard et al., ``MobileNets: Efficient Convolutional Neural Networks for Mobile Vision Applications,'' 2017 (arXiv 1704.04861).
+    \item Chetlur et al., ``cuDNN: Efficient Primitives for Deep Learning,'' 2014 (arXiv 1410.0759).
+  \end{itemize}
+  \note{%
+    \mlsysnotemeta{1 min}{Optional}%
+    To reinforce Part 1 before the next lecture, read Network Architectures \S6.1 to \S6.5, paying close attention to the im2col walkthrough in \S6.3.3 and the normalization table in \S6.4. Explore the four interactive figures on mlsysbook.ai and practice with the TinyTorch convolution module. The primary papers by He et al., Howard et al., and Chetlur et al. provide the original residual, MobileNet, and cuDNN designs.
+
+    \notecue{Next}{Preview Lecture 6b, where attention and embedding tables shift the bottleneck directly to memory.}
+  }
+\end{frame}
+
+\begin{frame}[c]
+  \centering
+  {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} NETWORK ARCHITECTURES, PART 2}}\\[0.5cm]
+  {\LARGE\bfseries Why do transformers and recommenders\\wait on memory?}
+  \note{%
+    \mlsysnotemeta{0.5 min}{Core}%
+    Part 1 priced fixed-weight architectures. Part 2 turns to attention, whose work grows with sequence length squared and whose cache grows with every token, along with recommenders whose embedding tables overflow a single GPU. Read \S6.6 to \S6.8 before the next lecture.
+
+    \notecue{Next}{Lecture 6b opens with context windows (the tokens a model holds at once) expanding 500-fold in four years and asks what that growth costs in FLOPs and memory.}
+  }
+\end{frame}
+
+\end{document}

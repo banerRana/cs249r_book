@@ -11,20 +11,18 @@ import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../..'))
 
 import numpy as np
+rng = np.random.default_rng(7)
 from tinytorch.core.tensor import Tensor
-from tinytorch.core.autograd import enable_autograd
+import tinytorch.core.autograd  # completes every operation with its backward half
 
 # Enable autograd
-enable_autograd()
-
-
 def test_batched_3d_matmul_backward():
     """Test gradient flow through batched 3D matrix multiplication."""
     print("Testing batched 3D matmul backward...")
 
     # Batched matmul: (batch=2, m=4, k=8) @ (batch=2, k=8, n=4)
-    a = Tensor(np.random.randn(2, 4, 8), requires_grad=True)
-    b = Tensor(np.random.randn(2, 8, 4), requires_grad=True)
+    a = Tensor(rng.standard_normal((2, 4, 8)), requires_grad=True)
+    b = Tensor(rng.standard_normal((2, 8, 4)), requires_grad=True)
 
     # Forward pass
     c = a.matmul(b)
@@ -53,8 +51,8 @@ def test_attention_pattern_matmul():
     print("Testing attention pattern (Q @ K.T) backward...")
 
     # Attention scores: (batch=2, heads=4, seq=8, dim=64) @ (batch=2, heads=4, dim=64, seq=8)
-    Q = Tensor(np.random.randn(2, 4, 8, 64), requires_grad=True)
-    K = Tensor(np.random.randn(2, 4, 8, 64), requires_grad=True)
+    Q = Tensor(rng.standard_normal((2, 4, 8, 64)), requires_grad=True)
+    K = Tensor(rng.standard_normal((2, 4, 8, 64)), requires_grad=True)
 
     # Transpose K (swap last two dims)
     K_T = K.transpose()
@@ -86,8 +84,8 @@ def test_attention_output_matmul():
     print("Testing attention @ V pattern backward...")
 
     # Attention output: (batch=2, heads=4, seq=8, seq=8) @ (batch=2, heads=4, seq=8, dim=64)
-    attn_weights = Tensor(np.random.randn(2, 4, 8, 8), requires_grad=True)
-    V = Tensor(np.random.randn(2, 4, 8, 64), requires_grad=True)
+    attn_weights = Tensor(rng.standard_normal((2, 4, 8, 8)), requires_grad=True)
+    V = Tensor(rng.standard_normal((2, 4, 8, 64)), requires_grad=True)
 
     # Compute attention output
     output = attn_weights.matmul(V)
@@ -148,3 +146,32 @@ def run_all_tests():
 if __name__ == "__main__":
     success = run_all_tests()
     sys.exit(0 if success else 1)
+
+
+import pytest
+
+
+@pytest.mark.parametrize('a_shape,b_shape', [
+    ((3,), (3,)), ((3,), (3, 2)), ((2, 3), (3,)),
+    ((3,), (2, 3, 2)), ((2, 2, 3), (3,)),
+    ((1, 2, 3), (4, 3, 2)), ((2, 1, 2, 3), (1, 3, 3, 2)),
+])
+def test_matmul_vector_and_broadcast_gradients_match_finite_difference(a_shape, b_shape):
+    local_rng = np.random.default_rng(83)
+    a_data = local_rng.normal(size=a_shape).astype(np.float32)
+    b_data = local_rng.normal(size=b_shape).astype(np.float32)
+    upstream = local_rng.normal(size=np.matmul(a_data, b_data).shape).astype(np.float32)
+    a, b = Tensor(a_data, requires_grad=True), Tensor(b_data, requires_grad=True)
+    (a @ b).backward(upstream)
+    for which, value, actual in [(0, a_data, a.grad), (1, b_data, b.grad)]:
+        numerical = np.zeros_like(value)
+        for index in np.ndindex(value.shape):
+            plus, minus = value.copy(), value.copy()
+            plus[index] += 1e-3
+            minus[index] -= 1e-3
+            if which == 0:
+                difference = np.matmul(plus, b_data) - np.matmul(minus, b_data)
+            else:
+                difference = np.matmul(a_data, plus) - np.matmul(a_data, minus)
+            numerical[index] = np.sum(difference * upstream) / 2e-3
+        np.testing.assert_allclose(actual, numerical, atol=2e-3, rtol=2e-3)

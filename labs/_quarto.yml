@@ -1,1 +1,277 @@
-config/_quarto-html.yml
+# =============================================================================
+# LABS WEBSITE CONFIGURATION
+# =============================================================================
+# Standalone Quarto project for interactive ML simulations
+# Part of the MLSysBook ecosystem: mlsysbook.ai/labs/
+# =============================================================================
+
+project:
+  type: website
+  output-dir: _build
+  # Loaded from raw HTML (include-after-body), which Quarto does not track.
+  resources:
+    - assets/scripts/subscribe-modal.js
+  render:
+    - "*.qmd"
+    - "*.md"
+    - "vol*/lab_*/index.qmd"
+    - "!plans/"
+    - "!DEVELOPMENT_REVIEW.md"
+    # vol1/ and vol2/ hold marimo labs; build_site.sh replaces _build/vol1 and
+    # _build/vol2 with their WASM exports, so a page rendered there never ships.
+    - "!vol1/"
+    - "!vol2/"
+    - "!vol3/"
+    # unreleased:start (Volume IV, staging only)
+    - "vol4/**/*.md"
+    - "vol4/README.md"
+    - "vol4/labs/*.md"
+    - "vol4/curriculum/*.md"
+    # unreleased:end
+
+website:
+  title: "Interactive Labs"
+  description: "Interactive ML simulations and labs for exploring machine learning systems."
+  site-url: https://mlsysbook.ai/labs/
+  favicon: assets/images/favicon.svg
+
+  # Open Graph / Social Media metadata
+  open-graph:
+    locale: en_US
+    site-name: "Machine Learning Systems"
+    image: assets/images/social-card.svg
+    image-width: 1200
+    image-height: 630
+  twitter-card:
+    card-style: summary_large_image
+    image: assets/images/social-card.svg
+
+  page-navigation: true
+  reader-mode: false
+  back-to-top-navigation: true
+  bread-crumbs: true
+
+  search:
+    keyboard-shortcut: ["/"]
+
+  # Shared navbar from navbar-common.yml (via metadata-files).
+  # Responsive props (background, pinned, collapse) inherited from shared config.
+  navbar:
+    # Use the shared SEAS shield (matches tinytorch / kits / mlsysim / instructors).
+    # Keeps the left rail visually consistent across the MLSysBook site family.
+    # The browser-tab favicon stays as the cleaner M-badge SVG via `favicon:` above.
+    logo: "assets/images/logo.png"
+    search: true
+    title: "Machine Learning Systems"
+    left:
+      - text: "Interactive Labs"
+        menu:
+          - icon: house
+            text: "Labs Home"
+            href: ./index.qmd
+          - text: "---"
+          - icon: play-circle
+            text: "Launch Lab 01"
+            href: vol1/lab_01_ml_intro/
+          - icon: compass
+            text: "Start Orientation"
+            href: vol1/lab_00_introduction/
+          - text: "---"
+          - icon: journal
+            text: "Volume I Labs"
+            href: vol1/lab_00_introduction/
+          - icon: journal
+            text: "Volume II Labs"
+            href: vol2/lab_00_orientation/
+          # unreleased:start (Volumes III and IV, staging only)
+          - icon: journal
+            text: "Volume III Labs"
+            href: vol3/lab_00_orientation/
+          - icon: journal
+            text: "Volume IV Labs"
+            href: vol4/lab_00_orientation/
+          - icon: robot
+            text: "Volume IV Physical AI Studio"
+            href: vol4/
+          # unreleased:end
+          - text: "---"
+          - icon: github
+            text: "View Source"
+            href: https://github.com/harvard-edge/cs249r_book/tree/dev/labs
+            target: _blank
+
+  sidebar:
+    - id: labs-sidebar
+      style: "floating"
+      background: light
+      search: true
+      collapse-level: 2
+      contents:
+        - text: "Labs Home"
+          href: index.qmd
+        - text: "---"
+        - section: "Volume I: Introduction to Machine Learning Systems"
+          contents:
+            - section: "I. Foundations"
+              contents:
+                - text: "00 · Orientation: Choose a Context"
+                  href: vol1/lab_00_introduction/
+                - text: "01 · Evidence Before Optimization"
+                  href: vol1/lab_01_ml_intro/
+                - text: "02 · Where Should Inference Run?"
+                  href: vol1/lab_02_system_paradigms/
+                - text: "03 · The Constraint Tax"
+                  href: vol1/lab_03_ml_lifecycle/
+                - text: "04 · Data Gravity & Ingestion"
+                  href: vol1/lab_04_data_engr/
+            - section: "II. Build"
+              contents:
+                - text: "05 · The Activation Tax"
+                  href: vol1/lab_05_nn_compute/
+                - text: "06 · The Architecture Tax"
+                  href: vol1/lab_06_nn_arch/
+                - text: "07 · The Framework Tax"
+                  href: vol1/lab_07_ml_frameworks/
+                - text: "08 · The Training Gauntlet"
+                  href: vol1/lab_08_model_train/
+            - section: "III. Optimize"
+              contents:
+                - text: "09 · The Selection Paradox"
+                  href: vol1/lab_09_data_selection/
+                - text: "10 · The Compression Frontier"
+                  href: vol1/lab_10_model_compress/
+                - text: "11 · The Hardware Roofline"
+                  href: vol1/lab_11_hw_accel/
+            - section: "IV. Deploy"
+              contents:
+                - text: "12 · The Benchmarking Trap"
+                  href: vol1/lab_12_perf_bench/
+                - text: "13 · The Tail Latency Trap"
+                  href: vol1/lab_13_model_serving/
+                - text: "14 · Silent Degradation"
+                  href: vol1/lab_14_ml_ops/
+            - section: "Capstone"
+              contents:
+                - text: "15 · No Free Fairness"
+                  href: vol1/lab_15_responsible_engr/
+                - text: "16 · The Architect's Audit"
+                  href: vol1/lab_16_ml_conclusion/
+        - text: "---"
+        - section: "Volume II: Scaling Machine Learning Systems"
+          contents:
+            - section: "I. Foundations"
+              contents:
+                - text: "00 · Orientation: Choose a Fleet Project"
+                  href: vol2/lab_00_orientation/
+                - text: "01 · The Scale Illusion"
+                  href: vol2/lab_01_introduction/
+                - text: "02 · The Compute Wall"
+                  href: vol2/lab_02_compute_infra/
+                - text: "03 · Network Fabric Design"
+                  href: vol2/lab_03_communication/
+                - text: "04 · The Storage Wall"
+                  href: vol2/lab_04_data_storage/
+            - section: "II. Build"
+              contents:
+                - text: "05 · Collective Communication"
+                  href: vol2/lab_05_collective_communication/
+                - text: "06 · The Parallelism Puzzle"
+                  href: vol2/lab_06_dist_train/
+                - text: "07 · When Failure Is Routine"
+                  href: vol2/lab_07_fault_tolerance/
+                - text: "08 · The Scheduling Trap"
+                  href: vol2/lab_08_fleet_orch/
+            - section: "III. Optimize"
+              contents:
+                - text: "09 · The Optimization Trap"
+                  href: vol2/lab_09_perf_engineering/
+                - text: "10 · The Inference Economy"
+                  href: vol2/lab_10_inference/
+                - text: "11 · Edge Thermodynamics"
+                  href: vol2/lab_11_edge_intelligence/
+            - section: "IV. Deploy"
+              contents:
+                - text: "12 · The Silent Fleet"
+                  href: vol2/lab_12_ops_scale/
+                - text: "13 · The Price of Privacy"
+                  href: vol2/lab_13_security_privacy/
+                - text: "14 · The Robustness Budget"
+                  href: vol2/lab_14_robust_ai/
+                - text: "15 · The Carbon Budget"
+                  href: vol2/lab_15_sustainable_ai/
+            - section: "Capstone"
+              contents:
+                - text: "16 · The Fairness Budget"
+                  href: vol2/lab_16_responsible_ai/
+                - text: "17 · The Fleet Synthesis"
+                  href: vol2/lab_17_fleet_synthesis/
+        # unreleased:start (Volume IV, staging only)
+        - text: "---"
+        - section: "Volume IV: Physical AI"
+          contents:
+            - text: "Course Website · ETH Spring 2027"
+              href: https://mlsysbook.ai/courses/physical-ai/eth-spring-2027/
+            - text: "Studio Lab Instructions"
+              href: vol4/README.md
+            - text: "Competency Card"
+              href: vol4/curriculum/student-competencies.md
+            - text: "Station Reference"
+              href: vol4/labs/station-reference.md
+            - text: "Lab 1 · Forward Kinematics"
+              href: vol4/labs/lab1.md
+            - text: "Lab 2 · The Safety Governor"
+              href: vol4/labs/lab2.md
+            - text: "Lab 3 · Inverse Kinematics"
+              href: vol4/labs/lab3.md
+            - text: "Lab 4 · VLA Policies in Simulation"
+              href: vol4/labs/lab4.md
+            - text: "Lab 5 · The Sim2Real Gap"
+              href: vol4/labs/lab5.md
+            - text: "Lab 6 · Data Collection & Fine-Tuning"
+              href: vol4/labs/lab6.md
+            - text: "Lab 7 · Robustness Testing"
+              href: vol4/labs/lab7.md
+            - text: "Lab 8 · Capstone Project"
+              href: vol4/labs/capstone.md
+        # unreleased:end
+
+  # page-footer comes from shared/config/footer-common.yml (via metadata-files)
+
+format:
+  html:
+    theme:
+      light:
+        - default
+        - assets/styles/style.scss
+      dark:
+        - default
+        - assets/styles/style.scss
+        - assets/styles/dark-mode.scss
+    respect-user-color-scheme: true
+    toc: true
+    toc-depth: 3
+    number-sections: false
+    code-copy: true
+    code-overflow: wrap
+    highlight-style: github
+    link-external-icon: false
+    link-external-newwindow: true
+    anchor-sections: true
+    include-in-header:
+      - file: ../shared/config/site-head.html
+      - text: |
+          <link rel="manifest" href="/site.webmanifest">
+          <link rel="icon" href="/assets/images/favicon.svg" type="image/svg+xml">
+          <meta name="theme-color" content="#7D3C98">
+          <!-- Release identity (rendered into the footer pill below). -->
+          <meta name="release-manifest" content="/labs/release-manifest.json">
+    include-after-body:
+      - text: |
+          <script src="https://mlsysbook.ai/labs/assets/scripts/subscribe-modal.js" defer></script>
+      - file: ../shared/release/release-pill.html
+
+# Announcement bar configuration
+metadata-files:
+  - ../shared/config/navbar-common.yml
+  - ../shared/config/footer-common.yml
+  - config/announcement.yml

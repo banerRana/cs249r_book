@@ -1,0 +1,44 @@
+# Broken YouTube/DOI links
+https://www.youtube.com/watch?v=MK0SrxBC1xs
+https://doi.org/10.1145/3451349
+
+# Google Slides (unauthorized)
+https://docs.google.com/presentation/
+
+# Localhost and internal IPs
+http://localhost
+http://127.0.0.1
+http://192.168.
+
+# 2026-09-15: illustrative attack targets in a vol3 security chapter (cloud
+# metadata endpoint, cluster service IP, exfiltration host). They are examples
+# in code and prose, not links, and surfaced once the sweep globbed recursively.
+http://169.254.169.254/
+https://10.96.0.1/
+https://attacker-c2.org/
+
+# Known 404s and content gates
+https://www.reuters.com/
+https://www.st.com/en/mems-and-sensors/lsm6dsox.html
+https://blog.didomi.io/
+https://www.usgs.gov/
+
+# Incomplete TLS certificate chain: the server omits its intermediate cert, so
+# lychee rejects it while browsers load the page. The IEEE education viewpoint
+# paper linked from the volume landing pages. Verified live 2026-09-14.
+https://web.eng.fiu.edu/gaquan/Papers/ESWEEK24Papers/
+
+# Anti-bot false positives — sites that block lychee but are live in browser.
+# Verified live manually. See shared/config/.lycheeignore for cross-site versions.
+https://edgeaifoundation.org/
+https://www.edgeaifoundation.org/
+https://www.linkedin.com/
+https://twitter.com/
+https://x.com/
+https://www.forbes.com/
+https://www.wsj.com/
+https://towardsdatascience.com/
+
+# 2026-10-09: shell listings that split a long URL with a trailing backslash
+# are extracted as a fragment ending in "//". See .lycheeignore-nightly.
+^https?://\S+//$

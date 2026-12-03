@@ -1,0 +1,984 @@
+% =============================================================================
+% Lecture 7: Fault Tolerance
+% Scaling Machine Learning Systems (Volume II), Chapter 7
+% =============================================================================
+% Thesis: at fleet scale failure is the steady state, so a job is engineered to
+% lose a bounded amount of work per failure rather than to avoid failure.
+% Hook and synthesis: Llama 3 405B, 419 interruptions in 54 days on 16,384
+% H100s, over 90 percent effective training time (Dubey et al. 2024).
+% Running case: the chapter's 175B reference job (2.45 TB checkpoint) on its
+% 10,000-GPU cluster (full-system MTBF 3.87 h) and its 1,024-GPU cluster.
+% MTBF basis: every slide names one of GPU-only (50,000 h / N), full system
+% (GPU + PCIe + NIC, 3.87 h at 10,000), or measured (Meta RSC, Llama 3).
+%
+% Build: make deck V=2 D=07_fault_tolerance   (figures: images/make_figs.py)
+% Plan:  lecture_map.yml in this folder (storyboard included).
+% =============================================================================
+
+\documentclass[aspectratio=169, 12pt]{beamer}
+\usepackage{../../assets/beamerthememlsys}
+\mlsyssetup{
+  volume={Volume II},
+  chapter={Chapter 7},
+  chaptertitle={Fault Tolerance},
+  layer=reliability,
+  logo={../../assets/img/logo-mlsysbook.png},
+  instlogo={../../assets/img/logo-harvard.png},
+  dividerstack,
+}
+\usepackage[T1]{fontenc}
+\usepackage[scaled=0.9]{helvet}
+\usepackage{courier}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage{booktabs,amsmath}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\graphicspath{{images/}}
+\setcounter{mlsystotalsections}{6}
+
+\title{Fault Tolerance}
+\author{Vijay Janapa Reddi}
+\institute{Harvard University}
+\date{}
+
+% A large answer choice for predict and concept-question slides
+\newcommand{\choice}[2]{\textbf{\textcolor{mlsysaccent}{#1}}\enspace #2}
+% A monospaced line of a real log or config file
+\newcommand{\logline}[1]{{\ttfamily\footnotesize #1}\\}
+% A ragged-right, vertically centered table column (builds stay aligned)
+\newcolumntype{M}[1]{>{\raggedright\arraybackslash}m{#1}}
+
+% Golden thread (D4): the Fleet Law term and C3 axis this lecture acts on, once, on the goals slide
+\newcommand{\fleetterm}[2]{\par\vspace{0.08cm}{\small\textcolor{mlsysaccent}{\textbf{Fleet Law term:}}~#1\qquad\textcolor{mlsysaccent}{\textbf{C$^3$ axis:}}~#2\par}}
+
+\begin{document}
+
+% =============================================================================
+% TITLE
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Lecture 6 split one training run across a thousand or more accelerators. This lecture examines what happens when one of them fails, an event that occurs every few hours at fleet scale. Because failure is the steady state at fleet scale, jobs are engineered to bound the work lost per incident rather than to prevent failures altogether.
+
+  \notecue{Teach}{Full lecture notes total 70.5 minutes. Skipping the Optional slides (13.5 minutes) leaves a 57-minute Core lecture adaptable to a 50-minute class. Across two sessions, split cleanly after Checkpoints.}
+
+  \notecue{Next}{Section 1 opens with Meta's Llama 3 405B interruption record and derives the fleet failure clock.}
+}
+\mlsystitle{Fault Tolerance}{At fleet scale failure is the steady state, so a job is engineered to lose a bounded amount of work per failure.}{cover_fault_tolerance_blueprint.png}
+
+% =============================================================================
+% SECTION: FAILURE CLOCK
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Section 1 answers how often a large training job fails, moving from a production interruption record to series failure arithmetic, measured cluster rates, and correlated hazards. It opens with a frontier run that endured hundreds of unexpected stops and asks how it stayed on schedule.
+
+  \notecue{Next}{The next slide examines how frequently that run stopped and asks what fraction of its schedule it could keep.}
+}
+\mlsysdivider{How often does a large training job fail?}{Fault Tolerance, \S7.1 and \S7.2}
+\section{Failure Clock}
+
+\begin{frame}{Llama 3 405B was interrupted 419 times in 54 days}
+  \begin{columns}[c]
+    \begin{column}{0.44\textwidth}
+      \centering\mlsysphoto[width=\textwidth,height=4.6cm,keepaspectratio]{nvidia-h100-pcie.jpg}\\[0.1cm]
+      {\footnotesize\textcolor{midgray}{An H100 accelerator (PCIe card shown).}}
+    \end{column}
+    \begin{column}{0.53\textwidth}
+      \centering
+      {\normalsize 16,384 H100 GPUs, 54 days}\\[0.15cm]
+      {\fontsize{40}{44}\selectfont\bfseries\textcolor{RedLine}{419}}\\[0.05cm]
+      {\normalsize unexpected interruptions:\\one every 3.1 hours}\\[0.4cm]
+      \uncover<2->{{\normalsize Effective training time: \textbf{over 90\%}}\\[0.1cm]
+      {\normalsize Manual interventions: \textbf{3}}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Dubey et al. 2024, The Llama 3 Herd of Models, via Fault Tolerance, War Story 7.2. 3.1 h = 54 days $\times$ 24 / 419 (derived). Photo: Geekerwan, CC BY 3.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Recall Meta's 2024 Llama 3 405B run on 16,384 H100 GPUs from Lectures 0 and 6 (War Story 7.2; Dubey et al., 2024). Over a 54-day pretraining snapshot, the run recorded 419 unexpected interruptions, which works out to $54 \times 24 / 419 = 3.1\text{ hours}$ between stops (derived), or nearly eight times per day. Yet despite stopping every 3.1 hours, Meta kept over 90\% effective training time (Lecture 1's share of elapsed time spent on useful training), and only 3 interruptions required significant manual intervention. That paradox drives this lecture, which explains how a fleet fails constantly and still keeps nine-tenths of its schedule.
+
+    \notecue{Watch for}{Meta's GPUs were not unusually fragile. The coming failure-clock arithmetic shows that any 16,384-GPU synchronous job expects stops every few hours.}
+
+    \notecue{Next}{To see why one failed chip threatens an entire job, recall what the other 1,023 GPUs do when one halts during synchronous training.}
+  }
+\end{frame}
+
+\begin{frame}{Recall: what do the other 1,023 GPUs do?}
+  \mlsysactivity{Retrieval}{1.5 min}
+  \centering
+  {\Large\bfseries Question of the day}\\[0.2cm]
+  {\normalsize A synchronous data-parallel step runs on 1,024 GPUs. One GPU stops.\\What do the other 1,023 do, and which Fleet Law term grows?}\\[0.45cm]
+  \uncover<2->{%
+    {\large $T_{\text{step}}(N) = \dfrac{T_{\text{compute}}}{N} + T_{\text{comm}}(N) + \textcolor{RedLine}{\boldsymbol{T_{\text{sync}}(N)}} - T_{\text{overlap}}$}\\[0.3cm]
+    {\normalsize They wait at the AllReduce barrier. The wait lands in $T_{\text{sync}}$.}}
+  \mlsyscredit{Fleet Law: Introduction, equation 1.3. Barrier cost: Distributed Training. Fault Tolerance, \S7.9.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    Stopping one chip out of thousands threatens the whole schedule because synchronous training couples every worker. Connecting Lecture 6's synchronous barriers to Lecture 1's Fleet Law, suppose a synchronous data-parallel step runs on 1,024 GPUs and one GPU stops. Before reading on, decide what the other 1,023 GPUs do and which Fleet Law term grows.
+
+    \notecue{Check}{All 1,023 healthy GPUs wait at the AllReduce barrier, inflating $T_{\text{sync}}(N)$ on the Coordination axis. Because Lecture 5's AllReduce requires every rank's gradient tensor before any rank can proceed, a single dead GPU halts the entire 1,024-GPU job. Amortized detection, restart, reload, and rework all enter $T_{\text{sync}}(N)$. A tempting answer is that only 1/1,024 of throughput is lost, which holds for Lecture 1's independent MapReduce tasks rather than tightly coupled synchronous training.}
+
+    \notecue{Teach}{Give 45 seconds to answer before revealing the Fleet Law equation.}
+
+    \notecue{Next}{With that coupling in view, the next slide states this lecture's driving question, four goals, and the 175B running case.}
+  }
+\end{frame}
+
+\begin{frame}{How often does a large job fail, and how often should it save itself?}
+  \vspace*{-0.22cm}
+  \begin{columns}[c]
+    \begin{column}{0.66\textwidth}
+      \small
+      \begin{itemize}\setlength{\itemsep}{0.03cm}
+        \item Estimate a job's failure interval from component rates and basis.
+        \item Classify faults by persistence, manifestation, and scope.
+        \item Choose a checkpoint interval and price one failure's recovery.
+        \item Contrast training recovery with serving replicas and degradation.
+      \end{itemize}
+      \vspace{0.02cm}
+      {\scriptsize\textcolor{midgray}{Running case: 175B job, 2.45 TB checkpoint, on 10,000 (and 1,024) GPUs.}}
+    \end{column}
+    \begin{column}{0.31\textwidth}
+      \centering\mlsyskitfig[width=\textwidth,height=3.4cm,keepaspectratio]{stack_reliability}
+    \end{column}
+  \end{columns}
+  \fleetterm{$T_{\text{sync}}(N)$}{Coordination ($C_3$)}
+  \note{%
+    \mlsysnotemeta{1 min}{Core}%
+    Because one dead GPU stalls every peer in $T_{\text{sync}}(N)$ on the Coordination ($C_3$) axis, the Reliability and Control layer must answer two questions, how often a large job fails and how often it should save itself. The four goals map across the lecture, covering failure cadence, fault classification, checkpoint intervals and recovery budgets, and serving failover. The running case is the chapter's 175B dense model, whose resumable checkpoint is 2.45 TB at 14 B/param, paired with Llama 3 as measured evidence. Failure-rate and interval calculations use 10,000 GPUs, while recovery and straggler examples use 1,024 GPUs.
+
+    \notecue{Watch for}{This lecture uses three distinct mean time between failures (MTBF) bases, namely GPU-only, full-system cascade, and measured. Every slide explicitly names which basis it uses.}
+
+    \notecue{Next}{Starting with the first question, predict how often a 10,000-GPU job loses a GPU on the optimistic GPU-only basis.}
+  }
+\end{frame}
+
+\begin{frame}{Predict: how often does a 10,000-GPU job lose a GPU?}
+  \mlsysactivity{Predict}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.30\textwidth}
+      \centering\mlsysphoto[width=\textwidth,height=3.6cm,keepaspectratio]{nvidia-h100-pcie-four.jpg}\\[0.05cm]
+      {\footnotesize\textcolor{midgray}{Four H100 cards. The job needs 10,000.}}
+    \end{column}
+    \begin{column}{0.67\textwidth}
+      {\normalsize Each GPU has a mean time to failure (MTTF) of 50,000 hours, about 5.7 years. Failures are independent.}\\[0.4cm]
+      {\large\choice{A}{once a month}\qquad\choice{B}{once a week}}\\[0.25cm]
+      {\large\choice{C}{once a day}\qquad\choice{D}{every few hours}}\\[0.4cm]
+      {\normalsize\uncover<2->{\textbf{D.} 50,000 h $\div$ 10,000 $=$ \textbf{5 hours} between GPU failures.}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Fault Tolerance, \S7.2 and table 1; GPU-only basis, 50,000 h planning value. Photo: Geekerwan, CC BY 3.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    To build the optimistic GPU-only baseline, start with a per-GPU planning MTTF of 50,000 hours (about 5.7 years) and independent, constant-rate failures. Because a synchronous job stops whenever any single device fails, per-GPU failure rates $\lambda$ add linearly ($N\lambda$). Before reading on, choose how often a 10,000-GPU job loses a GPU from options A through D.
+
+    \notecue{Check}{The answer is D, every few hours. Dividing 50,000 hours by 10,000 GPUs in series gives $50{,}000\text{ h} / 10{,}000 = 5\text{ hours}$ between GPU failures on the GPU-only basis. A tempting answer is A (monthly) or B (weekly) because 5.7 years feels reliable for one chip, overlooking that series reliability divides MTTF by $N$.}
+
+    \notecue{Watch for}{The 50,000 h figure is a planning constant counting GPUs alone, which makes 5 hours the most optimistic of this lecture's three failure clocks. Real operators substitute measured rates.}
+
+    \notecue{Teach}{Poll choices A through D before revealing the answer.}
+
+    \notecue{Next}{The next slide plots this $1/N$ collapse from 8 GPUs up to 25,000 GPUs.}
+  }
+\end{frame}
+
+\begin{frame}{A 50,000-hour GPU fails every 5 hours in a 10,000-GPU job}
+  \centering
+  {\normalsize $R_{\text{sys}}(t) = e^{-N\lambda t}$ \qquad $\text{MTBF}_{\text{sys}} = \dfrac{1}{N\lambda} = \dfrac{\text{MTTF}}{N}$}\quad{\small MTBF: mean time between job failures}\\[0.1cm]
+  \mlsyssteps[width=0.95\textwidth,height=4.95cm,keepaspectratio]{mtbf_ladder_step}{3}
+  \mlsyscredit{Fault Tolerance, equations 3 and 4 and table 1. GPU-only basis: 50,000 h per GPU, independent, constant rate.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    That 5-hour result is one point on a $1/N$ collapse that turns rare hardware faults into routine stops as cluster size grows. Under a constant failure rate $\lambda = 1 / 50{,}000\text{ h}^{-1}$ and independent devices, survival probability decays exponentially as $R_{\text{sys}}(t) = e^{-N\lambda t}$, giving $\text{MTBF}_{\text{sys}} = \text{MTTF}/N$. Small jobs run for months between stops, dropping from 6,250 h (260 days) at 8 GPUs to 33 days at 64 GPUs. Past a few hundred devices, the interval falls below a week, reaching 4 days at 512 GPUs and 2 days at 1,000 GPUs. At frontier scale, it reaches 5 hours at 10,000 GPUs and 2 hours at 25,000 GPUs. A three-month run at that scale expects hundreds of stops, mirroring Lecture 1's $0.9999^{10{,}000} = 36.8\%$ joint-availability cliff.
+
+    \notecue{Watch for}{MTBF is a long-run planning mean rather than a fixed alarm schedule. Short jobs can finish cleanly while others hit clustered faults.}
+
+    \notecue{Next}{GPUs never run alone in a server, so next add PCIe links, NICs, and redundant power supplies to build the full-system failure cascade.}
+  }
+\end{frame}
+
+\begin{frame}{What do PCIe links and NICs add to the clock?}
+  \mlsysactivity{Estimate}{2.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.48\textwidth}
+      \centering\safeimg[width=0.72\textwidth,height=1.85cm,keepaspectratio]{nvidia-hgx-b200-baseboard.jpg}\\[0.04cm]
+      {\scriptsize\textcolor{midgray}{An 8-GPU baseboard (HGX B200).}}\\[0.12cm]
+      \begin{mlsyscard}{mlsysaccent}
+        \footnotesize\raggedright
+        \textbf{10,000 H100s (8/node)}; rates add in series:\\[0.06cm]
+        GPU: 50,000 h \quad PCIe/GPU: 200,000 h\\
+        NIC + cables/node: 150,000 h\\
+        6 PSUs in 4+2 redundancy (100,000 h each)
+      \end{mlsyscard}
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      \centering
+      {\normalsize Per GPU, per hour ($\times 10^{-5}$):}\\[0.15cm]
+      {\large\uncover<2->{GPU 2.0 $+$ PCIe 0.5 $+$ NIC 0.083}}\\[0.1cm]
+      {\large\uncover<2->{$=$ 2.583; power 0}}\\[0.25cm]
+      {\normalsize\uncover<2->{$\times$ 10,000 GPUs $=$ 0.258 per hour}}\\[0.25cm]
+      {\Large\uncover<2->{\textbf{\textcolor{RedLine}{MTBF 3.87 h}}}}\\[0.05cm]
+      {\normalsize\uncover<2->{about 6.2 failures a day}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Fault Tolerance, \S7.2.2 (the MTBF cascade). Full-system basis: GPU, PCIe, one eighth of each node's NIC and cables. Photo: Pokiiri, CC BY-SA 4.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Because GPUs sit inside multi-component nodes (Lecture 2), non-redundant rates add per GPU in series (\S7.2.2). Before reading on, convert the GPU, PCIe, shared node NIC and cables, and 4+2 power supply unit (PSU) MTTFs into hourly rates to find the 10,000-GPU MTBF.
+
+    \notecue{Check}{Per GPU, hourly rates ($\times 10^{-5}$) are $1/50{,}000 = 2.0$ for the GPU and $1/200{,}000 = 0.5$ for PCIe. One-eighth of the node NIC and cables adds $(1/8)(1/150{,}000) = 0.083$, while 4+2 PSUs (six supplies where four suffice, tolerating two losses) add 0 to this first-order series sum. Multiplying $2.583 \times 10^{-5}\text{ h}^{-1}$ by 10,000 GPUs gives 0.258 failures/hour, setting this lecture's default full-system MTBF to 3.87 hours (about 6.2 failures/day). A tempting error adds MTTFs instead of reciprocals ($1/\text{MTTF}$) or skips dividing the NIC rate by 8 GPUs per node.}
+
+    \notecue{Watch for}{Never add a measured whole-node rate onto GPU, PCIe, and NIC terms, which double-counts. Upstream power feeds return as correlated faults.}
+
+    \notecue{Teach}{Give pairs 90 seconds to convert MTTFs into rates and sum them before revealing the arithmetic.}
+
+    \notecue{Next}{The next slide tests both analytical clocks against measured failure rates from Meta's production clusters.}
+  }
+\end{frame}
+
+\begin{frame}{Measured clusters fail more often than the GPU-only line}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=6.0cm,keepaspectratio]{mttf_measured_step}{3}
+  \mlsyscredit{Fault Tolerance, figure 1. Kokolis et al. 2025 (HPCA), Meta Research SuperCluster; Dubey et al. 2024. Values from MLSysIM's Literature registry.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Both analytical clocks still assume only modeled hardware fails, so production measurements are the decisive check. Against the dashed GPU-only line ($50{,}000\text{ h} / N$), Kokolis et al. (HPCA 2025) measured job MTTFs (matching MTBF here, which excludes recovery downtime) across Meta's Research SuperCluster (RSC), a large production AI cluster, recording 1,145 hours at 8 GPUs and 7.9 hours at 1,024 GPUs. Those observations follow the $1/N$ slope while sitting $5.5\times$ to $6.2\times$ below the GPU-only line (derived), because hosts, network fabrics, storage, and software also interrupt jobs. At larger scale, the 10,000-GPU full-system cascade lands at 3.87 h, while at 16,384 GPUs Kokolis's 1.8 h projection and Llama 3's measured 3.1 h bracket a realistic 2 to 3 hour planning interval.
+
+    \notecue{Watch for}{Keep the three bases distinct. GPU-only compares scale, the cascade sizes an architecture, and measured telemetry should replace both whenever available.}
+
+    \notecue{Next}{Every clock so far assumed independent device failures. Next, examine correlated failures across shared domains.}
+  }
+\end{frame}
+
+\begin{frame}{Correlated failures take down a rack or a power domain at once}
+  \begin{columns}[c]
+    \begin{column}{0.40\textwidth}
+      \centering\mlsysphoto[width=\textwidth,height=4.6cm,keepaspectratio]{datacenter-server-racks.jpg}
+    \end{column}
+    \begin{column}{0.57\textwidth}
+      \footnotesize
+      \begin{tabular}{@{}lll@{}}
+        \toprule
+        Failure domain & GPUs lost & Mitigation \\
+        \midrule
+        Single GPU & 1 & hot spare \\
+        Node (power, OS) & 8 & checkpoint, replace \\
+        Rack (ToR switch) & 32--64 & cross-rack spread \\
+        Power domain & 100--500 & multiple feeds \\
+        Software version & all on it & staged rollout \\
+        \bottomrule
+      \end{tabular}\\[0.3cm]
+      \normalsize\uncover<2->{Three replicas on one power domain survive no power loss.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Fault Tolerance, \S7.3.4 and table 2. Photo: Carl Lender, CC BY 2.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Independence breaks down because real racks share top-of-rack (ToR) switches, power feeds, cooling loops, and software versions, expanding Lecture 2's physical hierarchy into nested failure domains. Blast radius climbs from 1 GPU (covered by a hot spare) and an 8-GPU node (checkpoint and replacement) to 32 to 64 GPUs per rack and 100 to 500 GPUs per power domain. A faulty CUDA driver cuts across physical boundaries to hit every updated machine, so operators rely on staged rollouts that test updates on a small slice first. Redundancy therefore protects a job only when it crosses the fault boundary, because three replicas on one power feed survive zero power outages. Google's TPU v4 supercomputer from Lecture 3 applies this rule in hardware, optically swapping 64-chip spare cubes around faulted machines (Zu et al., 2024; War Story 7.1).
+
+    \notecue{Next}{Section 1 showed how often failures arrive and how wide they spread. Section 2 asks how to classify each fault and why some faults stay silent.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: FAULT TYPES
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  The failure clock sets how often interruptions arrive, but choosing the right automated response requires knowing what kind of fault struck. Section 2 examines production root causes, classifies faults by persistence, manifestation, and scope, and explains how fleets catch silent corruption that standard liveness monitors (checks that a worker still responds) cannot see.
+
+  \notecue{Next}{First, examine the root-cause breakdown of Llama 3 405B's 419 interruptions.}
+}
+\mlsysdivider{What kind of failure arrived, and does anyone notice?}{Fault Tolerance, \S7.3 to \S7.5}
+\section{Fault Types}
+
+\begin{frame}{GPU parts caused 268 of Llama 3's 419 interruptions}
+  \begin{columns}[c]
+    \begin{column}{0.74\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.8cm,keepaspectratio]{llama3_causes.pdf}
+    \end{column}
+    \begin{column}{0.24\textwidth}
+      \centering\mlsysphoto[width=\textwidth,height=2.6cm,keepaspectratio]{nvidia-h100-pcie.jpg}\\[0.05cm]
+      {\footnotesize\textcolor{midgray}{The GPU and its HBM led the list.}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Dubey et al. 2024, Table 5 counts, via Fault Tolerance, figure 2 and MLSysIM. Other GPU parts: SRAM 19, system processor 17, thermal 6; software: bugs 54, dependency 2. Photo: Geekerwan, CC BY 3.0.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Production logs show which faults a frontier run actually meets. In Llama 3's 419 interruptions (Dubey et al., 2024, Table 5 counts), the GPU category caused 268 incidents, or 64\%, comprising 148 faulty GPUs, 72 HBM failures, 19 static random-access memory (SRAM) faults, 17 system processor faults, 6 thermal faults, and 6 detected GPU silent data corruption (SDC) incidents where wrong results raised no error. Outside the GPU, software bugs and dependencies caused 56 stops, network switches and cables caused 35, and unplanned host maintenance caused 32. Frequent fail-stop hardware faults, where a component stops responding outright, absorb most automation effort, whereas rare silent faults demand separate detection defenses because undetected corruption never enters this chart.
+
+    \notecue{Watch for}{One printed percentage in Meta's original Table 5 disagrees slightly with its raw count. This chart follows the verified raw counts.}
+
+    \notecue{Next}{Component labels alone do not pick the fix, so next organize fleet faults along three independent diagnostic axes.}
+  }
+\end{frame}
+
+\begin{frame}{Persistence chooses retry, quarantine, or replacement}
+  \centering
+  {\normalsize Three axes: \textbf{persistence} (recurs?), \textbf{manifestation} (crash, slow, wrong?), \textbf{scope} (blast radius).}\\[0.28cm]
+  \footnotesize
+  \begin{tabular}{@{}M{2.6cm}M{4.2cm}M{4.6cm}@{}}
+    \toprule
+    Persistence & Signature & Fleet response \\
+    \midrule
+    \textcolor{GreenLine}{\textbf{Transient}}\newline\tikz[baseline=-2pt]{\draw[GreenLine!35,line width=0.8pt] (0,0)--(1.1,0);\draw[GreenLine,line width=1.4pt] (0.55,0)--(0.55,0.24);} & Single flip or lost packet; retry passes & Retry; roll back if saved state changed \\
+    \uncover<2->{\textcolor{OrangeLine}{\textbf{Intermittent}}\newline\tikz[baseline=-2pt]{\draw[OrangeLine!35,line width=0.8pt] (0,0)--(1.1,0);\draw[OrangeLine,line width=1.4pt] (0.2,0)--(0.2,0.24) (0.55,0)--(0.55,0.24) (0.9,0)--(0.9,0.24);}} & \uncover<2->{Recurs under heat, load, or voltage} & \uncover<2->{Drain, quarantine, stress-test under load} \\
+    \uncover<3->{\textcolor{RedLine}{\textbf{Permanent}}\newline\tikz[baseline=-2pt]{\draw[RedLine,line width=1.6pt] (0,0.22)--(1.1,0.22);\fill[RedLine!15] (0,0) rectangle (1.1,0.22);}} & \uncover<3->{Repeats at same device, address, or link} & \uncover<3->{Replace hardware; restore prior checkpoint} \\
+    \bottomrule
+  \end{tabular}
+  \mlsyscredit{Fault Tolerance, \S7.3 and \S7.4.1, table 3; fault, error, failure: Avizienis et al. 2004.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Retrying dead silicon wastes cluster time, while replacing a GPU after a one-time bit flip discards healthy hardware. In the standard reliability taxonomy of Avizienis et al. (2004), a fault is the underlying defect, an error is corrupted internal state, and a failure is externally visible misbehavior. Choosing the response rests on three orthogonal (independent) axes, namely persistence, manifestation (crash, slow, or wrong), and scope (blast radius). Transient faults, such as a bit flip or dropped packet, clear on retry, rolling back only if corrupted state escaped. Intermittent faults, such as a cracked solder joint that returns under heat or load, pass cold reboots, so the fleet drains, quarantines, and stress-tests the host under load. Permanent faults, such as stuck multiplier bits, repeat on every attempt and require hardware replacement plus checkpoint restoration.
+
+    \notecue{Watch for}{The three axes are independent rather than mutually exclusive. A single transient fault can either crash a process loudly or corrupt a gradient silently.}
+
+    \notecue{Next}{Test this taxonomy on three production incidents to choose the right first action for each.}
+  }
+\end{frame}
+
+\begin{frame}{Diagnose: which axis, and which response?}
+  \mlsysactivity{Diagnose}{2.5 min}
+  \centering
+  \safeimg[width=0.96\textwidth,height=1.75cm,keepaspectratio]{fault_sigs.pdf}\\[0.1cm]
+  \footnotesize
+  \begin{columns}[T]
+    \begin{column}{0.32\textwidth}
+      \begin{mlsyscard}{BlueLine}
+        \textbf{A.} Passes cold boot; wrong matmuls under heat.\\[0.1cm]
+        \uncover<2->{\textbf{Intermittent.} Quarantine; stress-test hot.}
+      \end{mlsyscard}
+    \end{column}
+    \begin{column}{0.32\textwidth}
+      \begin{mlsyscard}{OrangeLine}
+        \textbf{B.} One rank stops heartbeats; collective times out.\\[0.1cm]
+        \uncover<2->{\textbf{Fail-stop, 1 node.} Replace; restore ckpt.}
+      \end{mlsyscard}
+    \end{column}
+    \begin{column}{0.32\textwidth}
+      \begin{mlsyscard}{RedLine}
+        \textbf{C.} Driver update crashes every node on it.\\[0.1cm]
+        \uncover<2->{\textbf{Correlated, software.} Roll back driver.}
+      \end{mlsyscard}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Fault Tolerance, \S7.3, \S7.4, and the \S7.4 self-check.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Consider the three incident cards across persistence, manifestation, and scope, and choose a first action for each before reading on. Card A passes a cold boot but produces wrong matrix multiplications (matmuls) under heat. Card B shows one rank stopping periodic liveness heartbeats until the collective times out. Card C has a driver rollout crashing every updated host.
+
+    \notecue{Check}{Card A is intermittent. Quarantine the host, stress-test it hot, and confirm hardware attribution by replaying on known-good silicon. A tempting label for A is transient because the cold boot passed, yet transient faults do not recur under load. Card B is fail-stop with single-node scope, so replace the node and restore from checkpoint. Card C is correlated with software scope, so roll back the driver rather than swapping healthy GPUs. Retrying on fresh nodes repeats the crash because the software version is the failure domain.}
+
+    \notecue{Teach}{Give pairs two minutes to classify A, B, and C and pick a first action before revealing the answers.}
+
+    \notecue{Next}{Card A produced wrong matrix multiplications without crashing. Next, see why heartbeats, ECC, and link checks miss silent arithmetic corruption.}
+  }
+\end{frame}
+
+\begin{frame}{Liveness checks cannot see a wrong value}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=4.2cm,keepaspectratio]{evidence_step}{2}\\[0.1cm]
+  \uncover<3->{%
+  \begin{columns}[c]
+    \begin{column}{0.30\textwidth}
+      \centering\safeimg[width=\textwidth,height=1.6cm,keepaspectratio]{micron-ecc-rdimm.jpg}
+    \end{column}
+    \begin{column}{0.66\textwidth}
+      {\normalsize ECC memory (left) and link CRCs protect bits stored and moved. No standard check verifies the arithmetic.}
+    \end{column}
+  \end{columns}}
+  \mlsyscredit{Fault Tolerance, \S7.3.2, \S7.3.3, \S7.4.3, figure 3; Lamport et al. 1982. Photo: a registered ECC DDR3 module, Mister rf, CC BY-SA 4.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Detecting a fault depends on what evidence the failure leaves (\S7.3.2 and \S7.3.3). In the fail-stop model, healthy workers emit periodic heartbeats, so when W2 goes silent a timeout flags it as suspect. In the Byzantine model, named after Lamport et al.'s 1982 Byzantine Generals Problem, a component can behave arbitrarily, including responding on schedule with incorrect or inconsistent values. Here W6 answers every heartbeat and delivers timely gradients with corrupted arithmetic. In ML fleets the usual culprit is faulty silicon, whereas Lecture 13 addresses deliberately malicious (adversarial) workers. Standard hardware checks leave a blind spot. Recall that error-correcting code (ECC) memory from Lecture 1 and link cyclic redundancy checks (CRCs) from Lecture 3 guard stored and transmitted bits, yet neither validates floating-point arithmetic. A miscomputed gradient passes every checksum, and AllReduce averages it into every replica.
+
+    \notecue{Next}{The next slide examines real Google training telemetry where silent corruption surfaced as a gradient-norm spike.}
+  }
+\end{frame}
+
+\begin{frame}{Google saw silent corruption as a sudden gradient-norm spike}
+  \begin{columns}[c]
+    \begin{column}{0.62\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.0cm,keepaspectratio]{sdc_trace.pdf}
+    \end{column}
+    \begin{column}{0.35\textwidth}
+      \centering\safeimg[width=\textwidth,height=2.4cm,keepaspectratio]{dean-mlsys2024-keynote.jpg}\\[0.2cm]
+      {\small A spike flags a suspect step.\\Replay on known-good hardware decides the cause.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Jeff Dean, MLSys 2024 keynote (slides: Google). Left: digitized from a photo of its slide (Fault Tolerance, figure 9), which has no axis values. Right: photo (figure 8).}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Optional}%
+    At the MLSys 2024 conference, Google's Jeff Dean presented production training telemetry showing that hardware bit flips occur routinely at fleet scale and can infect an entire run. This gradient-norm trace (tracking the magnitude of the gradient vector, digitized with axes unlabeled as in his keynote slide) stays inside a narrow band until silent corruption triggers spikes roughly $3\times$ higher. Because bad batches or optimizer instabilities can also spike norms, robust pipelines pause before committing the update, preserve the inputs, and replay the step on known-good hardware to implicate the chip. At an illustrative rate of 1 SDC per million GPU-hours, a 100,000-GPU fleet sees an event every 10 hours, or every 18,000 two-second steps (Napkin Math 7.1).
+
+    \notecue{Watch for}{Gradient clipping (capping large gradients) limits single-step damage without restoring the true gradient.}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide and note orally on the next slide that statistical gradient-norm monitors trigger selective replay.}
+
+    \notecue{Next}{Once monitoring flags a suspect step, the next slide shows how fleets swap bad silicon using hot spares rather than 2$\times$ or 3$\times$ replication.}
+  }
+\end{frame}
+
+\begin{frame}{A fleet keeps one idle spare and runs each step once}
+  \centering
+  {\normalsize Run every step twice: \textbf{+100\%} compute. Three times with a vote: \textbf{+200\%}.}\\[0.25cm]
+  \mlsyssteps[width=0.95\textwidth,height=3.9cm,keepaspectratio]{hotspare_step}{3}\\[0.15cm]
+  {\small\uncover<3->{The cost is one idle device per pool, plus screening, statistical checks, and selective replay.}}
+  \mlsyscredit{Fault Tolerance, \S7.5.2 and figure 10; hot-spare protocol: Dean 2024. Dual and triple modular redundancy: Sheaffer et al. 2007; Arifeen et al. 2020.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Catching silent corruption on every step via dual modular redundancy (DMR, +100\% compute) or triple modular redundancy (TMR, +200\% compute) fits safety-critical embedded controllers like automotive brakes, not 10,000-GPU clusters. Instead, Google's reactive hot-spare protocol combines lightweight monitoring, selective replay, and a standby pool (Dean, 2024). First, statistical monitoring flags an anomalous gradient and confirms suspect GPU G2 by replaying the step on another device. Next, the fleet drains G2 to hardware diagnostics and promotes standby spare S into active training. Finally, the pool refills the standby slot with healthy spare S prime. Hardware overhead drops to one idle device per pool, trading full coverage because subtle corruption on unreplayed steps can still escape.
+
+    \notecue{Watch for}{Taking a checksum after corrupted arithmetic validates the wrong bytes. Only recomputation, invariants, or model-level signals expose bad math.}
+
+    \notecue{Next}{Section 2 showed how fault axes and selective verification choose the response. Because a confirmed failure can discard unsaved work, Section 3 asks how often a job should checkpoint and what makes a save valid.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: CHECKPOINTS
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Checkpointing caps the work any single failure can erase, yet every save pauses or loads the cluster. Section 3 answers two questions, how to pick the checkpoint interval that minimizes total wasted time and what commit protocol guarantees a distributed save can actually be restored.
+
+  \notecue{Next}{First, balance checkpoint write overhead against expected rework to build the waste curve.}
+}
+\mlsysdivider{How often should a job save itself, and what counts as saved?}{Fault Tolerance, \S7.8}
+\section{Checkpoints}
+
+\begin{frame}{Saving often wastes write time; saving rarely wastes rework}
+  \centering
+  \begin{columns}[c]
+    \begin{column}{0.74\textwidth}
+      \centering
+      {\normalsize $W(\tau) \approx \dfrac{\delta}{\tau} + \dfrac{\tau}{2M}$}\\[0.05cm]
+      \mlsyssteps[width=\textwidth,height=5.0cm,keepaspectratio]{young_daly_step}{2}
+    \end{column}
+    \begin{column}{0.24\textwidth}
+      \small $\tau$: interval\\$\delta$: write time\\$M$: system MTBF\\[0.3cm]
+      \safeimg[width=\textwidth,height=1.4cm,keepaspectratio]{samsung-980pro-nvme.jpg}\\[0.05cm]
+      {\footnotesize\textcolor{midgray}{Local NVMe staging sets part of $\delta$.}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Fault Tolerance, equation 8 and figure 11. 175B job: 2.45 TB at 100 GB/s, $\delta = 24.5$ s; full-system $M = 3.87$ h. Photo: D-Kuru, CC BY-SA 4.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Saving too often spends cluster time writing storage; saving too rarely discards long stretches of progress on failure. Total waste $W(\tau) \approx \delta/\tau + \tau/(2M)$ balances both losses for interval $\tau$, write pause $\delta$, and system MTBF $M$ (\S7.8, Figure 11). Write overhead $\delta/\tau$ falls as saves spread apart. Each parameter of the 175B resumable checkpoint needs 14 B/param, namely 2 B of BF16 weights, 4 B of FP32 master copies for accurate updates and 8 B of Adam's two running-moment estimates (together 86\% optimizer state). Writing 2.45 TB takes $\delta = 24.5\text{ s}$ at 100 GB/s via Lecture 4's write path. Expected rework $\tau/(2M)$ rises linearly because a failure arriving during a short interval ($\tau \ll M$) is roughly equally likely at any point in it, losing half an interval on average every full-system $M = 3.87\text{ h}$.
+
+    \notecue{Watch for}{Per-failure restart delay (detection, launch, and reload) is a separate term that adds to total downtime without shifting the optimal interval $\tau^*$.}
+
+    \notecue{Teach}{Hold back the exact minimum for students to derive on the next slide.}
+
+    \notecue{Next}{The next slide differentiates $W(\tau)$ to find the optimal interval and prices hourly checkpoints.}
+  }
+\end{frame}
+
+\begin{frame}{Which interval wastes the least time?}
+  \mlsysactivity{Your turn}{2.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.39\textwidth}
+      \begin{mlsyscard}[top=0.14em,bottom=0.14em]{mlsysaccent}
+        \footnotesize
+        $\delta = 24.5$ s,\enspace $M = 13{,}932$ s\\[0.04cm]
+        Solve $dW/d\tau = 0$; price hourly.\\[0.08cm]
+        \uncover<2->{$\tau^* = \sqrt{2\delta M} = 826$ s $\approx$ \textbf{13.8 min}\\
+        Optimum waste: \textbf{5.9\%}\\[0.08cm]}
+        \uncover<3->{Hourly: $0.7\% + 12.9\% =$ \textbf{13.6\%}\\
+        {\scriptsize($24.5/3{,}600 + 3{,}600/27{,}864$)}\\[0.06cm]
+        Halve $M$: $\tau^*/\sqrt{2}$; waste $\propto \sqrt{N}$.}
+      \end{mlsyscard}
+    \end{column}
+    \begin{column}{0.58\textwidth}
+      \centering
+      \uncover<2->{\safeimg[width=\textwidth,height=4.5cm,keepaspectratio]{young_daly_step3.pdf}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Fault Tolerance, equation 7 (Young 1974; Daly 2006) and Napkin Math 7.2. Full-system MTBF 3.87 h on 10,000 GPUs.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Young (1974) derived the first-order optimal checkpoint interval, and Daly (2006) independently refined it with tighter second-order bounds. Applying this Young-Daly balance to $\delta = 24.5\text{ s}$ and full-system $M = 13{,}932\text{ s}$ (3.87 h on 10,000 GPUs; Napkin Math 7.2), solve $dW/d\tau = 0$ and compute the waste of hourly saves before reading on.
+
+    \notecue{Check}{Setting $dW/d\tau = 0$ yields $\tau^* = \sqrt{2\delta M} = 826\text{ s} \approx 13.8\text{ min}$, equalizing both terms at 2.97\% each for $W(\tau^*) = \sqrt{2\delta/M} = 5.9\%$ total waste in a shallow valley. Hourly saves ($3{,}600\text{ s}$) are tempting because writes cost only 0.7\%, yet 12.9\% rework pushes waste to 13.6\%, over double the optimum. Another slip mixes seconds ($24.5\text{ s}$) with hours ($3.87\text{ h}$). Halving $M$ tightens $\tau^*$ by $\sqrt{2}$, and substituting $M = \text{MTTF}/N$ into $\sqrt{2\delta/M}$ makes optimal waste scale as $\sqrt{N}$.}
+
+    \notecue{Watch for}{Young-Daly assumes exponential failures and constant $\delta$. Strict recovery point objective (RPO) limits, bounding maximum lost work, can demand shorter intervals.}
+
+    \notecue{Teach}{Give pairs two minutes to solve $dW/d\tau = 0$ and price hourly saves before revealing the curve.}
+
+    \notecue{Next}{Knowing how often to save leaves what counts as saved, which requires coordinated shards published atomically.}
+  }
+\end{frame}
+
+\begin{frame}{A checkpoint exists only when its manifest is published last}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=4.1cm,keepaspectratio]{cut_step}{2}\\[0.15cm]
+  \footnotesize
+  \uncover<3->{%
+  \begin{tabular}{@{}lP{10.2cm}@{}}
+    \textbf{Prepare} & Each rank writes its shard and digest, then confirms. \\
+    \textbf{Commit} & The coordinator then publishes the manifest naming every shard. \\
+  \end{tabular}}
+  \mlsyscredit{Fault Tolerance, \S7.8.5 (coordinated checkpointing, six-step protocol, two-phase commit: Gray 1978; domino effect: Elnozahy et al. 2002).}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Saving at the Young-Daly interval helps only if every worker's shard belongs to the same step. When workers save without coordinating, rolling failed worker W1 back invalidates W2 and W3 after they already consumed W1's later messages, triggering cascading rollbacks known as the domino effect (Elnozahy et al., 2002). Coordinated checkpointing avoids that cascade by saving at synchronous step boundaries to capture a consistent cut, which is required under Lecture 6's sharded ZeRO and FSDP training where no rank holds the full model. To make each cut all-or-nothing, distributed saves adapt two-phase commit, formalized by Gray (1978) so all participants either commit or abort together. In Prepare, every rank writes an immutable shard and cryptographic digest, then confirms. In Commit, the coordinator atomically publishes the manifest naming all shards. If the coordinator dies beforehand, restore ignores orphaned shards and reloads the prior generation.
+
+    \notecue{Watch for}{A directory full of valid-looking shard files without a committed manifest is never a valid checkpoint.}
+
+    \notecue{Next}{The next slide inspects PyTorch Distributed Checkpoint executing this Prepare and Commit ordering in code.}
+  }
+\end{frame}
+
+\begin{frame}{PyTorch writes every shard before the manifest}
+  \begin{columns}[c]
+    \begin{column}{0.60\textwidth}
+      \begin{mlsyscard}{VioletLine}
+        \logline{def finish(self, metadata, results):}
+        \logline{\ \ tmp = ".metadata.tmp"}
+        \logline{\ \ with create\_stream(tmp, "wb") as f:}
+        \logline{\ \ \ \ pickle.dump(metadata, f)}
+        \logline{\ \ \ \ os.fsync(f.fileno())}
+        \logline{\ \ rename(tmp, ".metadata")}
+      \end{mlsyscard}
+      {\footnotesize\textcolor{midgray}{DCP FileSystemWriter.finish (abridged).}}
+    \end{column}
+    \begin{column}{0.39\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.3cm,keepaspectratio]{dcp_trace.pdf}\\[0.05cm]
+      {\footnotesize\textcolor{midgray}{Shards 12.6 MB each; manifest 2,280 B.}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Code: PyTorch 2.11, torch/distributed/checkpoint/filesystem.py, abridged. Trace: dcp\_trace.py in this deck's images folder, 4 CPU ranks, gloo; file times relative to the first shard.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Optional}%
+    Production frameworks enforce that two-phase rule directly in the file system. In Lecture 4's PyTorch Distributed Checkpoint (DCP), \texttt{FileSystemWriter.finish} writes \texttt{.metadata.tmp}, calls \texttt{os.fsync} to flush bytes to durable storage, and only then executes a POSIX-atomic \texttt{rename} (an all-or-nothing operating-system rename) to \texttt{.metadata}. Readers therefore see either no manifest or a complete one. A measured four-rank CPU trace confirms that ordering, with all four 12.6 MB shard files finishing within 3.3 ms and the 2,280-byte \texttt{.metadata} manifest landing last at 24.4 ms. The trace coordinates those CPU ranks with \texttt{gloo}, PyTorch's CPU collective communication backend. Killing the job at 10 ms leaves four shard files without a manifest, so restore safely rejects the incomplete generation.
+
+    \notecue{Watch for}{This laptop trace proves ordering only. A real 2.45 TB fleet save is bounded by shared storage bandwidth.}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide, as the two-phase Prepare and Commit rule on the previous slide carries the mechanism.}
+
+    \notecue{Next}{Section 3 bounded rework and defined a valid checkpoint. Section 4 asks what one failure costs end to end and how recovery stays safe.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: RECOVERY
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Checkpoints cap lost rework, yet reloading them still stops the entire job. Section 4 counts the full recovery clock back to useful progress, protects storage with epoch fences (ownership-epoch checks enforced at storage), and decides how to handle slow or missing workers.
+
+  \notecue{Next}{First, break one cold restart (tearing down and reloading the full worker group) into four additive terms totaling 6.4 minutes.}
+}
+\mlsysdivider{What does one failure cost, and who may write afterward?}{Fault Tolerance, \S7.9 and \S7.10}
+\section{Recovery}
+
+\begin{frame}{One failure costs 6.4 minutes of recovery plus rework}
+  \centering
+  {\normalsize Recovery-time budget:\ $T_{\text{recovery}} = T_{\text{detect}} + T_{\text{restart}} + T_{\text{load}} + T_{\text{warmup}}$}\\[0.04cm]
+  \mlsyssteps[width=0.90\textwidth,height=2.6cm,keepaspectratio]{budget_step}{3}\\[0.04cm]
+  \footnotesize\renewcommand{\arraystretch}{1.02}
+  \uncover<4->{%
+  \begin{tabular}{@{}lrrr@{}}
+    \toprule
+    Cluster and failure basis & Failures/day & Recovery/day & Share \\
+    \midrule
+    1,024 GPUs (GPU-only, 48.8 h) & 0.49 & 3 min & 0.2\% \\
+    10,000 GPUs (GPU-only, 5.0 h) & 4.8 & 31 min & 2.1\% \\
+    10,000 GPUs (full-system, 3.87 h) & 6.2 & 40 min & 2.8\% \\
+    \bottomrule
+  \end{tabular}}
+  \mlsyscredit{Fault Tolerance, eq.\ 10, \S7.2.2, and Napkin Math 7.3 (175B, 2.45 TB at 100 GB/s; Explore: Checkpoint Recovery Timeline). Full-system row derived: $6.2 \times 6.41$ min $= 40$ min.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Every failure charges a recovery delay on top of the rework Young-Daly already priced. In Napkin Math 7.3 ($T_{\text{recovery}} = T_{\text{detect}} + T_{\text{restart}} + T_{\text{load}} + T_{\text{warmup}}$), one cold restart of the 175B job sums 60 s detection and 3 min restart (scheduler queue, container launch, Python imports, and NCCL setup). Loading 2.45 TB at 100 GB/s takes 24.5 s, and recovery warmup (kernel compilation and data-pipeline refill) adds 2 min, totaling 6.4 min before rework replays. Daily recovery climbs from 3 min/day (0.2\%) at 1,024 GPUs to 31 min/day (2.1\%, about 5,127 GPU-hours/day) at 10,000 GPUs on the GPU-only basis. On the 10,000-GPU full-system basis (6.2 restarts/day), loss reaches 40 min/day (2.8\%, derived). At \$2/GPU-hour across those 6.2 restarts/day, each minute saved per restart is worth about \$2,067/day, so an 8-GPU hot spare (\$384/day at that rate) pays off if it trims just 11 seconds per restart. Lecture 9 folds this downtime into runtime goodput (share of held allocation spent on retained steps).
+
+    \notecue{Next}{The next slide inspects a real cold restart log from PyTorch's \texttt{torchrun} launcher.}
+  }
+\end{frame}
+
+\begin{frame}{The launcher restarts the whole group for one crash}
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+      \begin{mlsyscard}{midgray}
+        {\ttfamily\scriptsize
+        \$ torchrun -{}-nproc-per-node=4 -{}-max-restarts=2 crash\_trace.py\\[0.06cm]
+        42.876 SIGTERM $\rightarrow$ pids 41997, 41999, 42000\\
+        42.885 \textcolor{RedLine}{failed (exitcode: 1) local\_rank: 1}\\
+        \uncover<2->{42.886 \textcolor{VioletLine}{Worker group FAILED; restarting (2/2)}\\
+        42.891 Rendezvous complete. restart\_count=1\\
+        \textcolor{GreenLine}{attempt 1: all 4 ranks passed the barrier}}}
+      \end{mlsyscard}
+    \end{column}
+    \begin{column}{0.41\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.4cm,keepaspectratio]{torchrun_lifecycle.pdf}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{PyTorch 2.11 torchrun (TorchElastic) log, abridged; timestamps in seconds after 14:55. Run on 4 CPU ranks with crash\_trace.py in this deck's images folder.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Optional}%
+    Why does a single crashed GPU force a full-group restart? PyTorch's distributed elastic launcher, \texttt{torchrun} (TorchElastic), uses worker agents and a rendezvous protocol to manage group membership (\S7.9.2). When rank 1 exits with code 1, the agent immediately sends \texttt{SIGTERM} (a termination signal) to the three healthy ranks because their live communicators, the collective objects tracking group membership, still include the dead rank. The launcher then restarts all four ranks through a fresh rendezvous (\texttt{restart\_count=1}) so they rediscover one another and pass the barrier together. Cold restarts restore a clean slate from the checkpoint while paying the full 3-minute fleet-scale container and communicator setup cost.
+
+    \notecue{Watch for}{Millisecond laptop restarts hide fleet-scale container launch, scheduling, and NCCL setup delays.}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide. The next optional vote checks RPO and RTO contracts.}
+
+    \notecue{Next}{Both the checkpoint interval and this multi-minute recovery delay must meet hard service contracts; the next slide tests a 30-minute asynchronous checkpoint policy against them.}
+  }
+\end{frame}
+
+\begin{frame}{Which recovery promise breaks?}
+  \mlsysactivity{Vote}{2 min}
+  \centering
+  {\small Async checkpoints every 30 min; reload takes 12 min. Targets: RPO $\leq 15$ min, RTO $\leq 10$ min.}\\[0.12cm]
+  \mlsyssteps[width=0.90\textwidth,height=2.35cm,keepaspectratio]{rpo_rto_step}{2}\\[0.14cm]
+  {\normalsize\choice{A}{both hold}\qquad\choice{B}{RPO holds, RTO fails}\qquad\choice{C}{RTO holds, RPO fails}\qquad\choice{D}{both fail}}\\[0.14cm]
+  {\small\uncover<2->{\textbf{D.} A 30-min interval can lose up to 30 min; 12 min of reload already exceeds 10.}}
+  \mlsyscredit{Fault Tolerance, \S7.8 (recovery objectives) and its self-check.}
+  \note{%
+    \mlsysnotemeta{2 min}{Optional}%
+    Section 3's Young-Daly interval minimizes expected save-plus-rework waste and the recovery budget priced per-failure recovery delay, whereas service contracts set hard bounds on both. Recovery Point Objective (RPO) caps lost work, and Recovery Time Objective (RTO) caps delay until useful work resumes. Here asynchronous (background) checkpoints run every 30 minutes and reload takes 12 minutes, against $\text{RPO} \le 15\text{ min}$ and $\text{RTO} \le 10\text{ min}$. Choose which promise breaks from A through D.
+
+    \notecue{Check}{The answer is D, both fail. Because RPO tracks the age of the last durable commit, saving every 30 minutes can lose up to 30 min and breaks $\text{RPO} \le 15\text{ min}$. A 12-minute reload already exceeds $\text{RTO} \le 10\text{ min}$ before detection, restart, or warmup. A tempting answer is B (RPO holds), assuming ``async'' makes checkpoints fresher, yet background flushing reduces write pauses while potentially widening the durability gap.}
+
+    \notecue{Teach}{Poll A through D before revealing D. For a 50-minute class, skip this slide and note that Young-Daly minimizes waste while RPO and RTO set hard bounds.}
+
+    \notecue{Next}{Meeting those bounds requires replacing unresponsive workers quickly, raising the question of who may still write to storage afterward.}
+  }
+\end{frame}
+
+\begin{frame}{An epoch fence stops a replaced worker from writing}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=4.5cm,keepaspectratio]{fencing_step}{3}\\[0.08cm]
+  {\small\uncover<3->{A lease decides ownership. The fence at the store enforces it.}}
+  \mlsyscredit{Fault Tolerance, \S7.9.2 and figure 15 (interactive Explore figure: Epoch Fencing); fencing tokens: Kleppmann 2016.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Replacing an unresponsive worker creates a split-brain hazard (two workers claiming ownership at once) if the old worker was merely paused rather than dead. As Kleppmann (2016) showed for distributed leases, expiring a lease (a time-bounded ownership grant) changes only the coordinator's decision, so storage must enforce monotonically increasing fencing tokens (\S7.9.2). In membership epoch 7 (a group counter distinct from a data epoch over the dataset), the old worker writes shards stamped with token 7 before pausing in a long garbage-collection (GC) stall or a network partition cutting it off from the cluster. When its lease expires, the coordinator starts epoch 8 and raises the storage server's fence to $\ge 8$ before allowing the replacement to write with token 8. When the old worker wakes and submits stale token 7, storage rejects it directly, pairing fencing with idempotent retries (repeating has the same effect as running once) under bounded deadlines.
+
+    \notecue{Next}{Not every troubled worker stops answering leases or heartbeats. Next, predict the cost of a single slow-but-alive GPU in a 1,024-GPU synchronous job.}
+  }
+\end{frame}
+
+\begin{frame}{What if one of 1,024 GPUs runs at half speed?}
+  \mlsysactivity{Predict}{2.5 min}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=3.45cm,keepaspectratio]{straggler_step}{2}\\[0.08cm]
+  {\normalsize\only<1|handout:0>{\choice{A}{99.9\%}\quad\choice{B}{90\%}\quad\choice{C}{50\%}\quad\choice{D}{0\%}}%
+  \uncover<2->{\textbf{C.} 1 step per 2 s: \textbf{50\%}, about \$1,024 per hour idle at \$2 per GPU-hour.}}\\[0.1cm]
+  {\small\uncover<3->{Replace when $n\,(T_{\text{slow}} - T_{\text{healthy}}) > T_{\text{restart}} + T_{\text{load}} + T_{\text{warmup}} + T_{\text{replay}}$ ($n$ slow steps).}}
+  \mlsyscredit{Fault Tolerance, Napkin Math 7.4 (1,024 GPUs, 1 s step, compute-bound) and \S7.9.5.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Recall from Lecture 3 that a gray failure is slow or erratic degradation escaping liveness checks. In Napkin Math 7.4, one GPU of 1,024 thermally throttles (cuts clock speed from heat) to half speed while still answering heartbeats. Predict the job's throughput from A through D.
+
+    \notecue{Check}{The answer is C, 50\% throughput. Because synchronous collectives wait for the slowest rank, each 1-second step takes 2 seconds as 1,023 healthy GPUs idle at AllReduce, burning about \$1,024/hour in idle compute at \$2/GPU-hour (Lecture 6's barrier math). A tempting answer is A (99.9\%) because one GPU is 0.1\% of the hardware, yet tight coupling turns a 2$\times$ local slowdown into a 2$\times$ fleet slowdown. Replace when $n(T_{\text{slow}} - T_{\text{healthy}})$ exceeds $T_{\text{restart}} + T_{\text{load}} + T_{\text{warmup}} + T_{\text{replay}}$, combining the post-detection terms of $T_{\text{recovery}}$ with checkpoint rework $T_{\text{replay}}$, avoiding premature restarts on brief stalls.}
+
+    \notecue{Watch for}{Heartbeats miss gray failures. Operators must monitor per-rank step progress alongside liveness.}
+
+    \notecue{Teach}{Poll A through D before revealing the answer and replacement rule.}
+
+    \notecue{Next}{Replacing a failed or slow node assumes a spare is ready. Next, see how elastic training continues on fewer nodes without one.}
+  }
+\end{frame}
+
+\begin{frame}{Elastic recovery continues on fewer workers if invariants hold}
+  \begin{columns}[c]
+    \begin{column}{0.74\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=3.45cm,keepaspectratio]{elastic_step}{3}
+    \end{column}
+    \begin{column}{0.24\textwidth}
+      \centering\mlsysphoto[width=\textwidth,height=2.2cm,keepaspectratio]{google-tpu-v4-board.jpg}\\[0.04cm]
+      {\scriptsize\textcolor{midgray}{TPU v4 pods swap 64-chip spare cubes optically.}\par}
+    \end{column}
+  \end{columns}
+  \vspace{0.08cm}\centering
+  {\ttfamily\footnotesize torchrun -{}-nnodes=127:128 -{}-nproc-per-node=8 train.py}\\[0.14cm]
+  \small
+  \uncover<4->{%
+  \begin{tabular}{@{}lll@{}}
+    \textbf{Batch:} same effective batch, & \textbf{Data:} every sample & \textbf{State:} every lost shard \\
+    or a validated learning rate & used exactly once & rebuilt before resuming \\
+  \end{tabular}}
+  \mlsyscredit{Fault Tolerance, \S7.10, definition 7.2, figure 16; 75\% assumes unchanged per-worker rate. Command: PyTorch torchrun docs. Photo: Norman P. Jouppi et al., CC BY 4.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    When a node fails with no spare available, elastic training shrinks the worker group and continues rather than idling in a queue (\S7.10, configured via PyTorch's elastic launcher \texttt{torchrun --nnodes=127:128}). When a four-node ring loses N3, survivors pause at rendezvous, reload the last consistent checkpoint, and form a three-node ring at 75\% throughput, or 99.2\% when losing one 8-GPU node out of 1,024 (contrasting with TPU v4's hardware optical cube swaps). Continuing safely requires three correctness invariants. The job must preserve effective global batch size (total samples per update) via gradient accumulation or revalidate the learning rate using Lecture 6's scaling rules, process every sample exactly once, and rebuild every lost state shard from replicas or checkpoints. Lecture 8 covers scheduler-driven preemption, where a scheduler reclaims nodes.
+
+    \notecue{Watch for}{Elasticity does not eliminate checkpointing. Resizing still reloads consistent state and requires a feasible tensor- and pipeline-parallel (TP/PP) partition.}
+
+    \notecue{Next}{Section 4 priced training recovery in minutes, fenced stale writers, and handled slow or missing nodes. Section 5 shifts to millisecond-scale online serving.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: SERVING
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Training absorbs multi-minute cold restarts, whereas user-facing serving operates under millisecond latency budgets. This section inverts series reliability into parallel replicas, stateful failover (shifting traffic while preserving or rebuilding session state), and graceful degradation.
+
+  \notecue{Next}{The next slide applies parallel availability $1 - (1 - a)^r$ to serving replicas and contrasts stateless failover with stateful key-value (KV) cache failover.}
+}
+\mlsysdivider{What changes when a user is waiting?}{Fault Tolerance, \S7.11 to \S7.13}
+\section{Serving}
+
+\begin{frame}{Replicas buy availability, and state decides the failover}
+  \centering
+  {\normalsize $A = 1 - (1 - a)^{r}$ \quad {\small $a$: one replica's availability,\ $r$: replicas, independent}}\\[0.1cm]
+  \begin{columns}[c]
+    \begin{column}{0.74\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=4.0cm,keepaspectratio]{serving_state_step}{2}
+    \end{column}
+    \begin{column}{0.24\textwidth}
+      \centering\mlsysphoto[width=\textwidth,height=2.6cm,keepaspectratio]{datacenters-ashburn-aerial.jpg}\\[0.04cm]
+      {\scriptsize\textcolor{midgray}{Independent failure zones (Ashburn, VA).}\par}
+    \end{column}
+  \end{columns}
+  \vspace{0.05cm}
+  {\footnotesize\uncover<2->{43 GB: the KV cache, a conversation's attention keys and values.}}
+  \mlsyscredit{Fault Tolerance, equation 12, \S7.11, footnote 19 (Llama-family 70B, 128K context, BF16). Photo: Theodore Christopher, CC0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Because a live user cannot wait minutes for a checkpoint reload, serving inverts Section 1's series math by composing replicas in parallel, staying up if any replica lives so $A = 1 - (1 - a)^r$ (equation 12). Independent 99\% replicas cut annual downtime from 3.65 days at $r=1$ to 52.6 minutes at $r=2$ and 31.5 seconds at $r=3$, provided replicas span separate power and switch domains such as distinct availability zones in Ashburn, Virginia. Failover speed then hinges on request state. Stateless classifiers retry immediately on another replica, whereas an LLM conversation holds a derived KV cache of about 43 GB for a 70B model at a 128K-token context length in BF16 (Lecture 10 derives this KV-cache sizing). Losing that replica forces either seconds to minutes of recomputation from the durable transcript or advance replication to hold the latency budget.
+
+    \notecue{Watch for}{Independence matters just as much here. Three replicas sharing one ToR switch or a bad release fail simultaneously.}
+
+    \notecue{Next}{Replicas help only once traffic stops hitting a failed server. Next, see how readiness probes set that detection window.}
+  }
+\end{frame}
+
+\begin{frame}{Probe settings decide how long a dead replica gets traffic}
+  \begin{columns}[c]
+    \begin{column}{0.46\textwidth}
+      \begin{mlsyscard}{midgray}
+        \logline{readinessProbe:}
+        \logline{\ \ httpGet:}
+        \logline{\ \ \ \ path: /v2/health/ready}
+        \logline{\ \ \ \ port: 8000}
+        \logline{\ \ \textcolor{RedLine}{periodSeconds: 5}}
+        \logline{\ \ \textcolor{RedLine}{timeoutSeconds: 2}}
+        \logline{\ \ \textcolor{RedLine}{failureThreshold: 3}}
+        \logline{\ \ successThreshold: 2}
+      \end{mlsyscard}
+    \end{column}
+    \begin{column}{0.50\textwidth}
+      \centering
+      {\normalsize A crashed replica leaves rotation after}\\[0.1cm]
+      {\fontsize{32}{36}\selectfont\bfseries\textcolor{RedLine}{12--17 s}}\\[0.25cm]
+      {\small Shorter settings fail over faster and pull healthy replicas during brief stalls.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Kubernetes readiness probe format; path and port of NVIDIA Triton's readiness endpoint. Probe values and the 12--17 s window: Fault Tolerance, \S7.11.3.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Optional}%
+    Removing a failed replica from traffic balances fast failover against flapping, where healthy replicas are repeatedly pulled and restored (\S7.11.3). Kubernetes, the container orchestration system, governs that window with a \texttt{readinessProbe}, shown targeting the NVIDIA Triton inference server's \texttt{/v2/health/ready} endpoint. Probing every 5 s with a 2 s timeout and a threshold of 3 failures removes a crashed replica after 12 to 17 seconds (two 5 s intervals plus the third probe's 2 s timeout for a crash just before a probe, or one extra 5 s wait right after a healthy probe), leaving requests in that window to fail or retry. Tightening to a 1 s period and threshold 1 pulls healthy replicas during brief load spikes or GC pauses, while \texttt{successThreshold: 2} delays readmission until stability returns.
+
+    \notecue{Watch for}{An HTTP 200 (OK) readiness response does not check model correctness. Add synthetic canary inference checks on known inputs.}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide and summarize graceful degradation orally before moving to the Wrap-Up.}
+
+    \notecue{Next}{When outages or traffic surges exhaust healthy replicas, a graceful degradation ladder trades accuracy for availability in validated steps.}
+  }
+\end{frame}
+
+\begin{frame}{A degradation ladder trades accuracy for availability in steps}
+  \begin{columns}[c]
+    \begin{column}{0.60\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=4.55cm,keepaspectratio]{degrade_step}{3}
+    \end{column}
+    \begin{column}{0.38\textwidth}
+      \begin{mlsyscard}{midgray}
+        {\ttfamily\scriptsize
+        torchvision 0.26 weights\\
+        ViT\_L\_16 SWAG\_E2E\_V1\\
+        \ \ acc@1 88.064, 305.2M\\
+        EfficientNet\_B4 V1\\
+        \ \ acc@1 83.384, 19.3M\\
+        MobileNet\_V3\_Large V2\\
+        \ \ acc@1 75.274, 5.5M}
+      \end{mlsyscard}
+      {\footnotesize Each rung is loaded and validated before the incident.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Fault Tolerance, \S7.12.2 (fallback cascade). Model card values: torchvision 0.26 weights metadata (ImageNet-1K acc@1, parameter counts), read with torch 2.11.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Optional}%
+    Rather than failing outright when replica capacity saturates, serving fleets step down pre-loaded, validated models, illustrated with image classifiers from PyTorch's \texttt{torchvision} 0.26 library (\S7.12.2). At the top rung, a Vision Transformer, ViT-Large, uses 305.2M parameters for 88.1\% ImageNet top-1 accuracy. The middle rung steps down to EfficientNet-B4 at 19.3M parameters and 83.4\% accuracy, and the lower rung drops to MobileNet-V3-Large at 5.5M parameters and 75.3\% accuracy (rounded to 307, 19, and 5.4M in the chapter). Below that sit cached labels or clean load shedding (deliberately dropping excess requests before overload spreads) with hysteresis, which delays stepping back up until load stays safely low. Monitoring must track both rung mix and quality drop, because raw uptime stays green during degradation.
+
+    \notecue{Watch for}{An untested fallback model or feature default is a plan on paper, not a production safeguard.}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide and state orally that saturated serving fleets step down a pre-validated degradation ladder trading accuracy for availability.}
+
+    \notecue{Next}{Choosing the right fallback requires knowing which component failed. Next, diagnose a serving cascade using metrics, traces, and logs.}
+  }
+\end{frame}
+
+\begin{frame}{Diagnose: which component failed at 14:32?}
+  \mlsysactivity{Diagnose}{2.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.34\textwidth}
+      \begin{mlsyscard}{RedLine}
+        \small
+        \textbf{Metrics:} p99 latency 45 $\rightarrow$ 800 ms; errors 0.1 $\rightarrow$ 15\%.\\[0.1cm]
+        GPU replicas report healthy.\\[0.15cm]
+        \uncover<3->{\textbf{Logs, 14:31:} timeouts to the user-embedding cache; requests go to the database.}
+      \end{mlsyscard}
+    \end{column}
+    \begin{column}{0.63\textwidth}
+      \centering
+      \only<2|handout:0>{\safeimg[width=\textwidth,height=3.6cm,keepaspectratio]{cascade_step1.pdf}}%
+      \only<3-|handout:1>{\safeimg[width=\textwidth,height=3.6cm,keepaspectratio]{cascade_step2.pdf}}\\[0.2cm]
+      {\small\uncover<3->{Cache loss moved load to the database. Trip the breaker, serve validated default embeddings, then find the cause.}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Fault Tolerance, Example 7.1 and \S7.13; chaos testing: Basiri et al. 2016.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Optional}%
+    Serving outages often start outside the GPU, so observability triage combines metrics (when), traces (where), and logs (what), which Lecture 12 scales across fleets (Example 7.1). At 14:32, p99 tail latency jumps from 45 ms to 800 ms and errors hit 15\% while GPUs look healthy. Propose a suspect first.
+
+    \notecue{Check}{The culprit is user-embedding cache failure cascading onto the database, not the GPUs. The trace shows inference at 40 ms while the feature-service span (the timed call fetching user and item features) grows from 12 ms to 700 ms, clearing the GPUs. Logs at 14:31 show cache timeouts flooding the database. Trip a circuit breaker (cutting off the failing dependency), serve validated default embeddings, and find the cache fault, rehearsed via chaos testing (Netflix's deliberate fault injection; Basiri et al., 2016). A tempting error is restarting healthy GPU replicas.}
+
+    \notecue{Teach}{Have pairs propose a suspect from metrics, then revise as trace and logs appear. For a 50-minute class, skip this slide and open the Wrap-Up.}
+
+    \notecue{Next}{Section 5 protected serving with replicas, state-aware failover, degradation, and triage. Section 6 brings these training and serving pieces together to answer the lecture's opening question.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: WRAP-UP
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Every mechanism is now in place to answer the opening paradox. This closing section checks four common reliability fallacies before explaining how Llama 3 405B kept over 90\% effective training time across 419 stops.
+
+  \notecue{Next}{First, test intuition against measurement on four common reliability claims.}
+}
+\mlsysdivider{How did Llama 3 keep most of its time?}{Fault Tolerance, \S7.16 and \S7.17}
+\section{Wrap-Up}
+
+\begin{frame}{Vote: true or false?}
+  \mlsysactivity{Vote}{2.5 min}
+  \small
+  \renewcommand{\arraystretch}{1.2}
+  \begin{tabular}{@{}M{0.46\textwidth}M{0.48\textwidth}@{}}
+    \toprule
+    \textbf{Claim} & \uncover<2->{\textbf{Verdict}} \\
+    \midrule
+    ECC makes silent data corruption negligible. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} ECC guards stored bits; arithmetic goes unchecked.} \\
+    MTTF over $N$ is a safe planning number. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} Measured jobs fail 5.5 to 6.2$\times$ sooner.} \\
+    Elastic training lets a job checkpoint less. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} A resize still reloads consistent state.} \\
+    Saving every hour is the safe choice. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} 13.6\% waste against 5.9\% at 13.8 min.} \\
+    \bottomrule
+  \end{tabular}
+  \mlsyscredit{Fault Tolerance, \S7.16. Measured ratio derived from Kokolis et al. 2025 (8 and 1,024 GPUs) against 50,000 h / N.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Before reading on, mark each of the four claims from \S7.16 true or false, checking which assumption each one hides.
+
+    \notecue{Check}{All four statements are false, because each substitutes an optimistic rule of thumb for measured rates or quantitative waste curves. (1) ECC and link CRCs guard stored and transmitted bits while leaving arithmetic unchecked, so Llama 3 still logged 6 detected SDC incidents. (2) $\text{MTTF}/N$ ignores non-GPU faults and correlated blast radii, and Meta's measured jobs fail $5.5$ to $6.2\times$ faster than the GPU-only line (derived). (3) Elastic resizing still reloads consistent checkpoints and needs Young-Daly sizing. (4) On the 10,000-GPU full-system basis, hourly saves waste 13.6\% versus 5.9\% at 13.8 minutes. Conversely, on a 1,000-GPU cluster with 5-min writes and 50-h MTBF, $\tau^* = 173\text{ min}$, making hourly saves too frequent. Each claim is tempting when intuition replaces measurement.}
+
+    \notecue{Teach}{Have students mark T or F on all four before revealing the verdicts. If many mark claim (4) true, revisit the Young-Daly U-curve.}
+
+    \notecue{Next}{With those misconceptions cleared, the next slide resolves the opening Llama 3 405B paradox.}
+  }
+\end{frame}
+
+\begin{frame}{Llama 3 kept over 90\% of its time by planning for failure}
+  \begin{columns}[c]
+    \begin{column}{0.30\textwidth}
+      \centering\mlsysphoto[width=\textwidth,height=3.6cm,keepaspectratio]{nvidia-h100-pcie.jpg}\\[0.05cm]
+      {\footnotesize\textcolor{midgray}{16,384 of these, 54 days.}}
+    \end{column}
+    \begin{column}{0.67\textwidth}
+      \small
+      \begin{tabular}{@{}M{3.0cm}M{6.6cm}@{}}
+        \toprule
+        Question & What the run shows \\
+        \midrule
+        How often? & every 3.1 h, close to the 1.8 h projection \\
+        What kind? & 64\% GPU parts, mostly detectable \\
+        \uncover<2->{How much lost?} & \uncover<2->{Meta cut startup and checkpoint time} \\
+        \uncover<2->{Who recovers?} & \uncover<2->{automation; 3 manual interventions in 419} \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Dubey et al. 2024 via Fault Tolerance, War Story 7.2; Kokolis et al. 2025. Photo: Geekerwan, CC BY 3.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Returning to the opening paradox, Llama 3 405B's 54-day run answers this lecture's driving questions across every layer (Dubey et al., 2024; Kokolis et al., 2025). First, its failure clock matched fleet arithmetic, stopping every 3.1 hours (near Kokolis's 1.8-hour projection), with 64\% of incidents coming from mostly detectable GPU components. Second, Meta kept over 90\% effective training time through recovery engineering. Shortening startup and checkpoint write times shrank both Young-Daly waste and per-failure $T_{\text{recovery}}$, collective tracing exposed gray-failure stragglers, and automated diagnosis and restart kept manual intervention to 3 of 419 stops. Had startup and saves taken an hour each, failing every 3 hours would have stalled the run. At fleet scale, reliability belongs to recovery software more than silicon.
+
+    \notecue{Watch for}{Meta's $>90\%$ effective training time differs from end-to-end ML productivity goodput, which Lecture 9 composes across scheduling, runtime, and program efficiency.}
+
+    \notecue{Next}{The next slide distills these results into five takeaways.}
+  }
+\end{frame}
+
+\begin{frame}{Takeaways}
+  \normalsize
+  \begin{itemize}\setlength{\itemsep}{0.18cm}
+    \item A job's failure interval is MTTF over $N$ at best; name the basis, and expect measured clusters to fail sooner.
+    \item Persistence, manifestation, and scope choose the response; liveness checks miss slow and wrong.
+    \item Save every $\sqrt{2\delta M}$, and count only a manifest-published, consistent cut as saved.
+    \item Each failure costs detection, restart, load, and warmup; fencing and elastic invariants keep recovery correct.
+    \item Serving buys availability with replicas, sizes failover by state, and degrades by a validated ladder.
+  \end{itemize}
+  \note{%
+    \mlsysnotemeta{1 min}{Core}%
+    Five principles capture fault tolerance at fleet scale. Name the MTBF basis and expect measured clusters to fail faster than $\text{MTTF}/N$, classify faults by persistence, manifestation, and scope because liveness misses slow and wrong, and save at $\sqrt{2\delta M}$ with manifest-last commits. Budget full recovery with epoch fences and elastic invariants, and protect serving through replicas, state-sized failover, and validated degradation ladders.
+
+    \notecue{Next}{The next slide poses three open reliability questions for next-generation fleets.}
+  }
+\end{frame}
+
+\begin{frame}{Open questions}
+  \normalsize
+  \begin{itemize}\setlength{\itemsep}{0.35cm}
+    \item At 100,000 GPUs the optimized waste $\sqrt{2\delta/M}$ reaches about 19\%. Would you cut $\delta$, raise $M$, or shorten recovery first?
+    \item Six of 419 interruptions were detected silent corruption. How much compute should a run spend checking for the ones nobody detected?
+    \item For a chat service, which state would you replicate, and which would you rebuild?
+  \end{itemize}
+  \note{%
+    \mlsysnotemeta{0.5 min}{Optional}%
+    Each prompt pushes this lecture's formulas to future clusters. At 100,000 GPUs, full-system $M \approx 0.39\text{ h} = 1{,}394\text{ s}$ (derived), so optimal Young-Daly waste $\sqrt{2 \times 24.5 / 1{,}394}$ climbs to about 19\%, forcing trade-offs among faster $\delta$, higher $M$, or shorter recovery. The remaining questions ask how much compute to budget against undetected SDC and which chat KV cache state to replicate rather than rebuild.
+
+    \notecue{Teach}{For a 50-minute class, skip this slide or assign one prompt as a brief written reflection.}
+
+    \notecue{Next}{The next slide lists Chapter 7 reading and primary papers.}
+  }
+\end{frame}
+
+\begin{frame}{Read and explore}
+  \footnotesize
+  \begin{itemize}\setlength{\itemsep}{0.08cm}
+    \item \textbf{Read:} Fault Tolerance, \S7.2, \S7.3 to \S7.5, \S7.8 to \S7.12; the self-checks; redo Napkin Math 7.2 for 20,000 GPUs.
+    \item \textbf{Explore:} \emph{Checkpoint Recovery Timeline} (\S7.8.1) and \emph{Epoch Fencing} (\S7.9.2) on mlsysbook.ai/vol2/.
+    \item Young, ``A First Order Approximation to the Optimum Checkpoint Interval,'' CACM 1974; Daly, FGCS 2006.
+    \item Dubey et al., ``The Llama 3 Herd of Models,'' 2024 (reliability section and Table 5).
+    \item Kokolis et al., ``Revisiting Reliability in Large-Scale ML Research Clusters,'' HPCA 2025.
+    \item Hochschild et al., ``Cores That Don't Count,'' HotOS 2021; Zu et al., ``Resiliency at Scale: Google's TPUv4,'' NSDI 2024.
+  \end{itemize}
+  \note{%
+    \mlsysnotemeta{0.5 min}{Core}%
+    Read Chapter 7 (\S7.2, \S7.3 to \S7.5, and \S7.8 to \S7.12), work the self-checks, redo Napkin Math 7.2 at 20,000 GPUs, and explore the online interactive figures \emph{Checkpoint Recovery Timeline} and \emph{Epoch Fencing}. The listed papers cover Young-Daly, Llama 3 Table 5 (Dubey et al.), RSC failure measurements (Kokolis et al.), silent CPU corruption (Hochschild et al.), and TPU v4 optical spares (Zu et al., alongside Kleppmann for leases and fences).
+
+    \notecue{Next}{The closing slide asks who supplies the spare nodes and allocates the fleet in Lecture 8.}
+  }
+\end{frame}
+
+\begin{frame}[c]
+  \centering
+  {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} FLEET ORCHESTRATION}}\\[0.5cm]
+  {\LARGE\bfseries Who gets which accelerators, when, and where?}\\[0.3cm]
+  \mlsysphoto[width=0.5\textwidth,height=3.0cm,keepaspectratio]{azure-datacenter-wenatchee-aerial.jpg}\\[0.2cm]
+  {\normalsize\textcolor{midgray}{Today assumed a spare node was always free to take a failed one's place.}}
+  \mlsyscredit{Photo: Azure data centers, Wenatchee, Washington; Tedder, CC BY 4.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{0.5 min}{Core}%
+    Every recovery mechanism in this lecture assumed a spare node was ready, hot spares were budgeted, and replicas spanned distinct failure domains. Lecture 8 asks who makes those allocation decisions when dozens of competing jobs share one fleet.
+
+    \notecue{Next}{Lecture 8 opens with a heterogeneous (mixed-hardware) 1,024-GPU cluster sitting at 60\% utilization while over 50 jobs wait in queue.}
+  }
+\end{frame}
+
+\end{document}

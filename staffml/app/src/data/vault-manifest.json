@@ -1,0 +1,27 @@
+{
+  "releaseId": "0.1.5",
+  "releaseHash": "ecedd76918745b699561d9442b2ad6011984cd526578fb021e82e3c6c0e86509",
+  "schemaVersion": "1",
+  "policyVersion": "1",
+  "buildDate": "2026-11-25T10:32:18Z",
+  "questionCount": 9530,
+  "chainCount": 843,
+  "conceptCount": 87,
+  "trackDistribution": {
+    "cloud": 4085,
+    "edge": 2093,
+    "global": 317,
+    "mobile": 1827,
+    "tinyml": 1208
+  },
+  "levelDistribution": {
+    "L4": 2594,
+    "L1": 543,
+    "L2": 1053,
+    "L3": 2363,
+    "L5": 2159,
+    "L6+": 818
+  },
+  "areaCount": 13,
+  "taxonomyVersion": "87-topics"
+}

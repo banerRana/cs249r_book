@@ -8,33 +8,38 @@ The proof was devastating: no matter how much you train, a single layer cannot l
 
 ## What You're Building
 
-A demonstration of perceptron limitations and the multi-layer solution:
-1. **The Crisis** - Watch a perceptron fail to learn XOR despite training
-2. **The Solution** - See how adding a hidden layer solves the "impossible" problem
+A demonstration of perceptron limitations:
+1. **The Crisis** - Watch a single-layer network fail on XOR
+2. **The Bridge** - The multi-layer solution is run as Part 1 of Milestone 03, after the training stack exists
 
 ## Required Modules
 
-**Run after Module 08** (Training capability)
+**Run after Module 03** (Tensor, activations, and layers)
 
-| Module | Component | What It Provides |
-|--------|-----------|------------------|
-| Module 01 | Tensor | YOUR data structure |
-| Module 02 | Activations | YOUR sigmoid/ReLU activations |
-| Module 03 | Layers | YOUR Linear layers |
-| Module 04 | Losses | YOUR loss functions |
-| Module 06 | Autograd | YOUR automatic differentiation |
-| Module 07 | Optimizers | YOUR SGD optimizer |
-| Module 08 | Training | YOUR end-to-end training loop |
+<table width="100%">
+  <thead>
+<tr>
+<th width="25%"><b>Module</b></th>
+<th width="25%">Component</th>
+<th width="50%">What It Provides</th>
+</tr>
+</thead>
+<tbody>
+<tr><td><b>Module 01</b></td><td>Tensor</td><td>YOUR data structure</td></tr>
+<tr><td><b>Module 02</b></td><td>Activations</td><td>YOUR sigmoid/ReLU activations</td></tr>
+<tr><td><b>Module 03</b></td><td>Layers</td><td>YOUR Linear layers</td></tr>
+</tbody>
+</table>
 
 ## Milestone Structure
 
-This milestone uses **crisis → solution** narrative with 2 scripts:
+This folder contains the crisis script plus the later solution script:
 
 ### 01_xor_crisis.py
 **Purpose:** Demonstrate the fundamental limitation
 
-- Train a single-layer perceptron on XOR
-- Watch loss stay high (~0.69) and accuracy stuck at 50%
+- Run a single-layer perceptron on XOR
+- Watch accuracy stay capped because the boundary is linear
 - No matter how long you train, it CANNOT learn
 - **Key Learning:** "Minsky was right - single layers can't solve XOR"
 
@@ -51,12 +56,14 @@ x1  x2    XOR
 These 4 points CANNOT be separated by a single line!
 
 ### 02_xor_solved.py
-**Purpose:** Show how multi-layer networks solve it
+**Purpose:** Show how multi-layer networks solve it once Modules 04, 06, and 07 are complete
 
 - Add ONE hidden layer (2-layer network)
 - Same XOR problem, now solvable
 - Watch accuracy reach 100%
 - **Key Learning:** "Hidden layers unlock non-linear problems!"
+
+This script is run by `tito milestone run 03 --part 1`, not by `tito milestone run 02`. That command records Part 1 only; Milestone 03 completes once Part 2 (TinyDigits) has also passed, and `tito milestone run 03` runs both.
 
 **The Solution:**
 ```
@@ -68,10 +75,23 @@ The hidden layer learns to transform the space so XOR becomes linearly separable
 
 ## Expected Results
 
-| Script | Layers | Loss | Accuracy | What It Shows |
-|--------|--------|------|----------|---------------|
-| 01 (Single Layer) | 1 | ~0.69 (stuck!) | ~50% | Cannot learn XOR (Minsky was right) |
-| 02 (Multi-Layer) | 2 | → 0.0 | 100% | Hidden layers solve the problem! |
+<table width="100%">
+  <thead>
+<tr>
+<th width="25%"><b>Script</b></th>
+<th width="10%">Layers</th>
+<th width="20%">Loss</th>
+<th width="15%">Accuracy</th>
+<th width="30%">What It Shows</th>
+</tr>
+</thead>
+<tbody>
+<tr><td><b>01 (Single Layer)</b></td><td>1</td><td>N/A</td><td>≤75%</td><td>Cannot solve XOR (Minsky was right)</td></tr>
+<tr><td><b>02 (Multi-Layer)</b></td><td>2</td><td>0.7468 → 0.0060</td><td>100%</td><td>Hidden layers solve the problem in Milestone 03</td></tr>
+</tbody>
+</table>
+
+**Pass conditions.** `01_xor_crisis.py` checks every forward pass against sigmoid(XW + b) computed in NumPy, and exits 1 on a mismatch or if any single-layer line scores 100% (only broken code can). `02_xor_solved.py` first checks YOUR `BinaryCrossEntropyLoss` on the untrained outputs against a NumPy computation and exits 1 if they disagree. With the default seed 11, it then passes only when all four truth-table rows are right after training, the hidden layer received a non-zero gradient, and the hidden weights moved at least 0.25× their initial norm. With the default seed a failure means the code needs fixing; about 1 seed in 6 chosen with `--seed` stalls at 75% even with correct code.
 
 ## Key Learning: The Power of Depth
 
@@ -87,11 +107,14 @@ The XOR crisis wasn't about perceptrons being broken - it was about needing **de
 ```bash
 cd milestones/02_1969_xor
 
-# Step 1: Experience the crisis (run after Module 08)
+# Experience the crisis (run after Module 03)
 python 01_xor_crisis.py
 
-# Step 2: See the solution (run after Module 08)
-python 02_xor_solved.py
+# Or from the TinyTorch project root:
+tito milestone run 02
+
+# See the solution later, after Module 07:
+tito milestone run 03 --part 1
 ```
 
 ## Further Reading

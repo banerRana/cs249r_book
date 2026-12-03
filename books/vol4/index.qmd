@@ -1,0 +1,69 @@
+---
+format:
+  html:
+    number-sections: false
+    title-block-style: default
+    title: "Physical AI"
+    subtitle: "Machine Learning Systems That Sense and Act"
+    pagetitle: "Physical AI (Volume IV) | MLSysBook"
+    description-meta: "Volume IV of Machine Learning Systems. How to build machines whose learned models act in the physical world under real-time and physical limits."
+    date: today
+    date-format: long
+    doi: "v0.1.0-draft"
+    doi-title: "Version"
+    author:
+      name: Vijay Janapa Reddi
+      email: vj@eecs.harvard.edu
+      url: https://vijay.seas.harvard.edu
+      affiliation: Harvard University
+---
+
+::: {.content-visible when-format="html:js"}
+
+```{=html}
+<div class="abstract-section">
+  <div class="abstract-content">
+    <p><strong>This is an active draft.</strong> Physical AI systems are machine learning systems that sense the world and act on it through robots, vehicles, and other machines that move mass. Engineering them means treating every action as irreversible and time-bound, because motion, heat, and contact cannot be rolled back, and every millisecond of computation is distance the machine travels before it responds. Learned models propose what the machine should do, and deterministic software decides which proposals may reach the actuators.</p>
+    <p>This book develops the principles for building such machines. It begins with their anatomy, covering the physical limits of the body, the learned models that propose actions, and the timing paths that connect inference measured in milliseconds to motor control measured in microseconds. It then covers how the machines are taught, through data collected in the physical world, training, and evaluation that must predict behavior outside the lab. It follows the machine at run time, from perception, memory, intent, and planning to the enforcement layer that checks every command and the placement of workloads on shared onboard hardware. It closes with governance, including human intervention, verification, staged release, and responsibility for machines that share space with people.</p>
+  </div>
+
+  <div class="book-card">
+    <img src="vol4/covers/cover-hardcover-book-vol4.webp" alt="Physical AI book cover" class="book-image" />
+    <p class="book-title">Physical AI</p>
+    <p class="book-subtitle">Machine Learning Systems That Sense and Act</p>
+    <p class="book-subtitle">Vijay Janapa Reddi</p>
+  </div>
+</div>
+
+<h2>What You Will Learn</h2>
+
+<p>The book opens with an introduction that prices delay at the causal boundary, defines the five levels of an embodied machine, and establishes four governing laws: irreversibility, endogenous data, proposal is not permission, and permission must be earned. Four parts then build the system in order.</p>
+<ul>
+  <li><strong>Part I: The Machine Anatomy.</strong> Turns physical limits into computational budgets, measuring what the body can endure, what learned proposers can provide, and how the permission path coordinates them.</li>
+  <li><strong>Part II: Teaching the Machine.</strong> Collects demonstrations, trains closed-loop sensorimotor policies, and evaluates behavior where actions choose subsequent observations.</li>
+  <li><strong>Part III: Running the Machine.</strong> Follows dated sensor measurements through perception, state estimation, intent, and planning to runtime enforcement on real-time hardware.</li>
+  <li><strong>Part IV: Governing the Machine.</strong> Designs human intervention, tests resilience under injected faults, constructs the assurance case that justifies physical operation, and names who answers for each decision behind it and for the people the machine affects.</li>
+</ul>
+
+<h2>Prerequisites</h2>
+
+<p>This book assumes:</p>
+<ul>
+  <li><strong>Programming proficiency</strong> in Python</li>
+  <li><strong>Machine learning</strong>: an intuitive understanding of training and inference</li>
+  <li><strong>Mathematics and physics foundations</strong>: elementary Newtonian mechanics, linear algebra, and basic probability</li>
+  <li>No earlier volume of this series; the book develops the control, estimation, and real-time systems concepts it needs from first principles</li>
+</ul>
+```
+
+{{< audio-overview vol4 >}}
+
+```{=html}
+<h2>Learn by Doing</h2>
+
+<p>Beyond the chapters, this volume carries the series into machines that move in the physical world. To review a chapter, use its two-page <a href="vol4/backmatter/studysheets.qmd">study sheet</a>, one at a time or all together. Instructors can follow the volume as it develops through <a href="https://mlsysbook.ai/instructors/">Instructor Hub</a>.</p>
+```
+
+{{< volume-closing >}}
+
+:::

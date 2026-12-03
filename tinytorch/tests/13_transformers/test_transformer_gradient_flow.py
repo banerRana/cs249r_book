@@ -6,6 +6,7 @@ LayerNorm, MLP) properly propagate gradients during backpropagation.
 """
 
 import numpy as np
+rng = np.random.default_rng(7)
 import sys
 from pathlib import Path
 
@@ -13,8 +14,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from tinytorch.core.tensor import Tensor
-from tinytorch.core.autograd import enable_autograd
-from tinytorch.core.transformers import GPT, MultiHeadAttention, LayerNorm, MLP
+import tinytorch.core.autograd  # completes every operation with its backward half
+from tinytorch.core.attention import MultiHeadAttention
+from tinytorch.core.transformers import LayerNorm, MLP
+from tinytorch.models.transformer import GPT
 from tinytorch.core.losses import CrossEntropyLoss
 
 
@@ -28,12 +31,8 @@ def test_multihead_attention_gradient_flow():
     # Create attention module
     mha = MultiHeadAttention(embed_dim, num_heads)
 
-    # Enable gradient tracking on all parameters
-    for param in mha.parameters():
-        param.requires_grad = True
-
     # Forward pass
-    x = Tensor(np.random.randn(batch_size, seq_len, embed_dim))
+    x = Tensor(rng.standard_normal((batch_size, seq_len, embed_dim)))
     output = mha.forward(x)
 
     # Backward pass
@@ -66,12 +65,8 @@ def test_layernorm_gradient_flow():
     # Create LayerNorm
     ln = LayerNorm(embed_dim)
 
-    # Enable gradient tracking on parameters
-    for param in ln.parameters():
-        param.requires_grad = True
-
     # Forward pass
-    x = Tensor(np.random.randn(batch_size, seq_len, embed_dim))
+    x = Tensor(rng.standard_normal((batch_size, seq_len, embed_dim)))
     output = ln.forward(x)
 
     # Backward pass
@@ -98,12 +93,8 @@ def test_mlp_gradient_flow():
     # Create MLP
     mlp = MLP(embed_dim)
 
-    # Enable gradient tracking on parameters
-    for param in mlp.parameters():
-        param.requires_grad = True
-
     # Forward pass
-    x = Tensor(np.random.randn(batch_size, seq_len, embed_dim))
+    x = Tensor(rng.standard_normal((batch_size, seq_len, embed_dim)))
     output = mlp.forward(x)
 
     # Backward pass
@@ -138,15 +129,11 @@ def test_full_gpt_gradient_flow():
         max_seq_len=max_seq_len
     )
 
-    # Enable gradient tracking on all parameters
-    for param in model.parameters():
-        param.requires_grad = True
-
     # Create input and targets
     batch_size = 2
     seq_len = 8
-    tokens = Tensor(np.random.randint(0, vocab_size, (batch_size, seq_len)))
-    targets = Tensor(np.random.randint(0, vocab_size, (batch_size, seq_len)))
+    tokens = Tensor(rng.integers(0, vocab_size, (batch_size, seq_len)))
+    targets = Tensor(rng.integers(0, vocab_size, (batch_size, seq_len)))
 
     # Forward pass
     logits = model.forward(tokens)
@@ -162,49 +149,22 @@ def test_full_gpt_gradient_flow():
     # Backward pass
     loss.backward()
 
-    # Check gradient flow to all parameters
+    # Every parameter must remain connected, including key biases whose
+    # gradients may legitimately be zero because softmax ignores a constant
+    # shift of all keys. Presence, shape, and finiteness test that connection.
     params = model.parameters()
-    params_with_grad = 0
-    params_without_grad = []
-
+    key_biases = {id(block.attention.k_proj.bias) for block in model.blocks}
     for i, param in enumerate(params):
-        if param.grad is not None and np.abs(param.grad).max() > 1e-10:
-            params_with_grad += 1
-        else:
-            params_without_grad.append(i)
+        assert param.grad is not None, f"GPT parameter {i} is disconnected"
+        assert param.grad.shape == param.shape
+        assert np.isfinite(param.grad).all(), f"GPT parameter {i} has nonfinite gradients"
+        if id(param) not in key_biases:
+            assert np.max(np.abs(param.grad)) > 1e-10, f"GPT parameter {i} has no training signal"
 
-    # Report detailed results
-    print(f"   Parameters with gradients: {params_with_grad}/{len(params)}")
-
-    # Note: positional embeddings (index 1) may not receive gradients for positions
-    # beyond the actual sequence length. Allow 1 parameter without grad.
-    if len(params_without_grad) > 1:
-        print(f"   ⚠️  Parameters WITHOUT gradients: {params_without_grad}")
-
-        # Provide parameter mapping for debugging
-        print("\n   Parameter breakdown:")
-        param_idx = 0
-        print(f"     {param_idx}: Token embedding weight")
-        param_idx += 1
-        print(f"     {param_idx}: Position embedding weight")
-        param_idx += 1
-
-        for block_idx in range(num_layers):
-            print(f"     Block {block_idx}:")
-            print(f"       {param_idx}-{param_idx+7}: Attention (Q/K/V/out + biases)")
-            param_idx += 8
-            print(f"       {param_idx}-{param_idx+1}: LayerNorm 1 (gamma, beta)")
-            param_idx += 2
-            print(f"       {param_idx}-{param_idx+1}: LayerNorm 2 (gamma, beta)")
-            param_idx += 2
-            print(f"       {param_idx}-{param_idx+3}: MLP (2 linears + biases)")
-            param_idx += 4
-
-        print(f"     {param_idx}-{param_idx+1}: Final LayerNorm (gamma, beta)")
-        param_idx += 2
-        print(f"     {param_idx}: LM head weight")
-
-        raise AssertionError(f"Expected at least {len(params)-1} parameters to have gradients, but {len(params_without_grad)} don't")
+    # Used positional rows must train; unused rows alone should be zero.
+    positions = model.embedding_layer.pos_encoding.position_embeddings
+    assert np.all(np.max(np.abs(positions.grad[:seq_len]), axis=1) > 1e-10)
+    np.testing.assert_array_equal(positions.grad[seq_len:], 0)
 
     print(f"✅ All {len(params)} GPT parameters receive gradients")
 
@@ -219,15 +179,11 @@ def test_attention_mask_gradient_flow():
     # Create attention module
     mha = MultiHeadAttention(embed_dim, num_heads)
 
-    # Enable gradient tracking on parameters
-    for param in mha.parameters():
-        param.requires_grad = True
-
     # Create causal mask
-    mask = Tensor(-1e9 * np.triu(np.ones((seq_len, seq_len)), k=1))
+    mask = Tensor(np.tril(np.ones((seq_len, seq_len))))
 
     # Forward pass
-    x = Tensor(np.random.randn(batch_size, seq_len, embed_dim))
+    x = Tensor(rng.standard_normal((batch_size, seq_len, embed_dim)))
     output = mha.forward(x, mask)
 
     # Backward pass

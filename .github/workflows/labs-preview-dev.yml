@@ -1,13 +1,38 @@
 name: '🔮 Labs · 👁️ Preview (Dev)'
 
-# Builds and deploys Labs site to dev preview
+# =============================================================================
+# Labs — Dev Preview Deploy
+# =============================================================================
+#
+# Exports all Marimo notebooks to WASM HTML, builds the Quarto portal site,
+# and deploys to the dev preview site via SSH. Gated on Validate (Dev) passing.
+#
+# Flow:
+#   1. BUILD_WHEEL  — Build mlsysim Python wheel for WASM
+#   2. EXPORT_WASM  — Export all lab notebooks as WASM HTML
+#   3. BUILD_SITE   — Quarto render + merge WASM exports into build
+#   4. DEPLOY       — Push to dev preview repo via SSH
+#
+# Triggers:
+#   - workflow_run: after Validate (Dev) succeeds on dev branch
+#   - workflow_dispatch: manual
+#
+# Deploys to: harvard-edge.github.io/{DEV_REPO}/{DEV_LABS_PATH}/
+# Secrets:    SSH_DEPLOY_KEY
+# Vars:       LABS_ROOT, BOOK_TOOLS, DEV_REPO, DEV_REPO_URL, DEV_LABS_PATH
+#
+# Related:
+#   - labs-validate-dev.yml — Gates this workflow (must pass first)
+#   - labs-publish-live.yml — Production deploy to mlsysbook.ai/labs/
+#
+# =============================================================================
 
 on:
   workflow_dispatch:
-  push:
+  workflow_run:
+    workflows: ['🔮 Labs · ✅ Validate (Dev)']
+    types: [completed]
     branches: [dev]
-    paths:
-      - 'labs/**'
 
 permissions:
   contents: read
@@ -20,20 +45,35 @@ concurrency:
 jobs:
   build-and-deploy:
     name: '🔮 Build & Deploy Labs (Dev)'
+    if: (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'dev') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
 
     steps:
       - name: 📥 Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
+
+      - name: 🐍 Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ vars.PYTHON_VERSION || '3.12' }}
+
+      - name: 📦 Install dependencies
+        run: |
+          # uv is required by marimo's html-wasm export to resolve local imports.
+          pip install build marimo uv
+          pip install -r labs/requirements.txt
+          pip install mlsysim/
 
       - name: 🔧 Setup Quarto
         uses: quarto-dev/quarto-actions/setup@v2
 
       - name: 🔨 Build Labs Site
-        working-directory: labs
-        run: |
-          quarto render
-          touch _build/.nojekyll
+        env:
+          LABS_ROOT: labs
+        run: bash labs/tools/build_site.sh
+
+      - name: 🔗 Rewrite URLs for dev site
+        run: bash .github/scripts/rewrite-dev-urls.sh labs labs/_build
 
       - name: 🔧 Modify announcement for dev preview
         run: |
@@ -41,7 +81,7 @@ jobs:
           COMMIT_SHORT="${{ github.sha }}"
           COMMIT_SHORT="${COMMIT_SHORT:0:8}"
 
-          python3 book/tools/scripts/publish/modify_dev_announcement.py \
+          python3 binder/tools/scripts/publish/modify_dev_announcement.py \
             labs/_build \
             --verbose \
             --commit-hash "${{ github.sha }}" \
@@ -87,6 +127,15 @@ jobs:
           echo "🔮 Committing and pushing changes..."
           git add .
           git commit -m "🔮 Deploy Labs dev to /${{ vars.DEV_LABS_PATH }}/ from ${{ github.sha }}" --allow-empty || echo "🟡 Nothing to commit"
-          git push origin main
+
+          # Retry push with rebase to handle concurrent deploys
+          for i in 1 2 3; do
+            if git push origin main 2>/dev/null; then
+              echo "✅ Push succeeded on attempt $i"
+              break
+            fi
+            echo "⚠️ Push failed (attempt $i/3), pulling with rebase..."
+            git pull --rebase origin main || true
+          done
 
           echo "✅ Labs deployed to: https://harvard-edge.github.io/${{ vars.DEV_REPO }}/${{ vars.DEV_LABS_PATH }}/"

@@ -1,0 +1,867 @@
+% =============================================================================
+% Lecture 12: Benchmarking
+% Introduction to Machine Learning Systems (Volume I)
+% =============================================================================
+% A benchmark answers one question under stated conditions; production asks
+% another. A number means something only with its load and statistic, its
+% boundary, its scenario, and its power boundary and thermal state. Each
+% segment adds one of those conditions to a datasheet line. Lecture 12b
+% (Benchmarking, Part 2) adds the noise and the quality held.
+%
+% Build: make -C slides build-12_benchmarking   (figures: images/make_figs.py)
+% Plan:  lecture_map.yml and storyboard.md in this folder.
+% =============================================================================
+
+\documentclass[aspectratio=169, 12pt]{beamer}
+\usepackage{../../assets/beamerthememlsys}
+\mlsyssetup{
+  volume={Volume I},
+  chapter={Chapter 12},
+  chaptertitle={Benchmarking, Part 1},
+  logo={../../assets/img/logo-mlsysbook.png},
+  instlogo={../../assets/img/logo-harvard.png},
+  layer=hardware,
+  dividerstack,
+}
+\usepackage[T1]{fontenc}
+\usepackage[scaled=0.9]{helvet}
+\usepackage{courier}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage{booktabs,amsmath}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\graphicspath{{images/}}
+\setcounter{mlsystotalsections}{4}
+
+\title{Benchmarking, Part 1}
+\author{Vijay Janapa Reddi}
+\institute{Harvard University}
+\date{}
+
+% A large answer choice for predict and concept-question slides
+\newcommand{\choice}[2]{\textbf{\textcolor{mlsysaccent}{#1}}\enspace #2}
+% A highlighted answer choice from overlay #1 on
+\newcommand{\choicehl}[3]{\alt<#1->{\colorbox{mlsysaccent!15}{\choice{#2}{#3}}}{\choice{#2}{#3}}}
+% A goal or takeaway line with its thumbnail
+\newcommand{\thumbline}[2]{%
+  \begin{minipage}[c]{2.6cm}\centering\includegraphics[width=2.5cm,height=1.05cm,keepaspectratio]{#1}\end{minipage}%
+  \hspace{0.3cm}\begin{minipage}[c]{0.74\textwidth}\normalsize #2\end{minipage}}
+% A vendor phrase card with its hidden condition revealed on overlay 2
+\newcommand{\claimcard}[2]{%
+  \begin{mlsyscard}{mlsysaccent}
+    {\normalsize\textbf{#1}}\\[0.1cm]
+    \uncover<2->{\footnotesize\textcolor{RedLine}{Often:} #2}%
+  \end{mlsyscard}}
+% A condition tag on the synthesis slide
+\newcommand{\condtag}[2]{\colorbox{#1!12}{\parbox{3.9cm}{\centering\footnotesize\textbf{\textcolor{#1}{#2}}}}}
+
+
+\begin{document}
+
+% =============================================================================
+% TITLE AND HOOK
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  The central discipline of benchmarking asks whether a performance number handed to you will hold in your deployment. Part 1 builds the four measurement conditions that turn a bare headline into a valid test. Those conditions are load and statistic, system boundary, arrival scenario, and power and thermal state. Part 2 (Lecture 12b) then adds statistical noise and model quality.
+
+  \notecue{Teach}{Read the thesis aloud once. The full lecture totals 71.5 minutes, and skipping Optional slides leaves a complete 50-minute Core lecture.}
+
+  \notecue{Next}{Test a datasheet efficiency claim against sustained performance to see what bare peak numbers omit.}
+}
+\mlsystitle{Benchmarking, Part~1}{A benchmark answers one question under stated conditions; a number means something only with its load, its boundary, its scenario, and its power and thermal state.}{cover_benchmarking_blueprint.png}
+
+\begin{frame}{Predict: how far below its datasheet does the chip run?}
+  \mlsysactivity{Predict}{2 min}
+  \centering
+  \mlsyssteps[width=0.97\textwidth,height=4.5cm,keepaspectratio]{hook_step}{3}\\[0.2cm]
+  \uncover<2->{\large
+    \choice{A}{about 1.5$\times$}\qquad \choice{B}{about 3$\times$}\qquad
+    \choice{C}{about 7$\times$}\qquad \choicehl{3}{D}{about 13$\times$}}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    A bare datasheet claim often quotes peak throughput and low power from separate operating points. Here, an illustrative datasheet promises ``10 TOPS at 0.5 W,'' recalling TOPS (trillion operations per second) from Lecture 2, or 20 TOPS per watt. Under sustained inference load, the same chip yields 3 TOPS at 2 W, or 1.5 TOPS/W. Before reading on, predict how far sustained efficiency falls below the datasheet.
+
+    \notecue{Check}{The answer is D, about 13x, since efficiency drops 13.3 times. The 3.3x throughput drop and 4x power rise multiply. A tempting answer is B, which divides throughputs alone and ignores the quadrupled power. Each section today supplies one missing condition (load and statistic, boundary, scenario, and power and heat), and Part 2 adds noise and quality before the close returns here.}
+
+    \notecue{Watch for}{This comparison is illustrative and names no specific chip. Section 4 presents real smartphone throttling measurements.}
+
+    \notecue{Teach}{Have students vote A through D with fingers before revealing D, then collect two missing conditions (load, temperature, power boundary).}
+
+    \notecue{Next}{Recall two open commitments from Lectures 10b and 11 that now need empirical measurement.}
+  }
+\end{frame}
+
+\begin{frame}{Lectures 10b and 11 predicted; today we measure}
+  \mlsysactivity{Retrieval}{1 min}
+  \begin{columns}[c]
+    \begin{column}{0.48\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.0cm,keepaspectratio]{recall_roof_step1.pdf}\\[0.1cm]
+      {\footnotesize\textbf{Lecture 11:} ResNet-50 convolutions sit above the ridge, so training should be compute bound.}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{mlsyscard}{mlsysaccent}
+        \textbf{Lecture 10b: accept a compressed model only against preset criteria}\\[0.1cm]
+        Accuracy loss under 1 point\\
+        Calibration error: \textcolor{RedLine}{\textbf{how is it measured?}}\\
+        Latency on the target device
+      \end{mlsyscard}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Roofline position after Hardware Acceleration (H100 ridge about 295 FLOP/byte); point placed for illustration.}
+  \note{%
+    \mlsysnotemeta{1 min}{Core}%
+    That datasheet-to-sustained gap is not unique to vendor chips; analytical roofline predictions and compression release plans also remain untested until measured. Before checking the slide panels or reading on, recall what Lecture 11 predicted for ResNet-50 training on an H100 and which acceptance criterion Lecture 10b applied to a quantized checkpoint without yet giving a measurement formula.
+
+    \notecue{Check}{On the left, Lecture 11's roofline placed ResNet-50 convolutions above the H100's 295 FLOP/byte ridge, predicting compute-bound training; Section 2 tests that ceiling against MLPerf Training, part of the industry benchmark suite previewed in Lecture 0. On the right, Lecture 10b rejected a quantized checkpoint on confidence-calibration error (how far predicted confidence diverges from observed accuracy) without giving a formula, whereas accuracy loss and target-device latency are easy to assume as the only checks; Lecture 12b builds expected calibration error and release checks.}
+
+    \notecue{Teach}{Give 30 seconds of closed-note recall before discussing the two panels.}
+
+    \notecue{Next}{Review today's driving question and four learning outcomes.}
+  }
+\end{frame}
+
+\begin{frame}{Will this number hold where I deploy?}
+  \centering
+  {\normalsize When a vendor, a paper, or a colleague hands you a number,\\how do you know whether it will hold in your deployment?}\\[0.2cm]
+  \raggedright
+  \thumblinesm[\normalsize]{thumb_tail.pdf}{State the load and the statistic a latency claim needs.}\\[0.08cm]
+  \thumblinesm[\normalsize]{thumb_gran.pdf}{Choose the boundary and the scenario that match a decision.}\\[0.08cm]
+  \thumblinesm[\normalsize]{thumb_boundary.pdf}{Measure energy at a stated boundary and thermal state.}\\[0.08cm]
+  \thumblinesm[\normalsize]{thumb_ttq.pdf}{Read a training result as a time to quality, and its scaling.}\par\vspace{0.2cm}
+  \threadstrip{1}{1}{0}{0}{0}
+  \note{%
+    \mlsysnotemeta{1 min}{Core}%
+    Those unmeasured predictions frame today's driving question, asking how to judge whether any reported number will hold in your deployment. Four outcomes guide Part 1, covering latency tails, system boundaries, power boundaries, and training time to quality. At the close, the opening two bars return so you can list every missing condition from memory. The bottom strip fills both halves of the dual mandate (Lecture 0) because benchmarking verifies speed alongside whether model quality still holds.
+
+    \notecue{Next}{Enter Section 1 to examine what averages and naive load clients leave out.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: THE GAP
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Section 1 answers what a bare benchmark number leaves out, starting with the first missing condition, load and statistic. Latency is a distribution whose average hides slow user experiences, throughput headlines omit operating conditions, and careless test harnesses quietly erase stalls and kernel runtime.
+
+  \notecue{Next}{Compare single-server latency against full-request tail latency in a real Google production service.}
+}
+\mlsysdivider{What does a benchmark number leave out?}{Benchmarking, \S12.1, \S12.2, \S12.6.2}
+\section{The Gap}
+
+\begin{frame}{One server's p99 is 10 ms; the whole request's is 140 ms}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=5.9cm,keepaspectratio]{tail_step}{3}
+  \mlsyscredit{Measured: Dean and Barroso, ``The Tail at Scale,'' CACM 2013, Table 1 (a Google service). Lower panel: Benchmarking, \S12.10 (illustrative).}
+  \note{%
+    \mlsysnotemeta{3.5 min}{Core}%
+    Averages hide slow requests, so benchmarks report percentiles, with median (p50) met or beaten by half of requests and p99 by 99 percent. In ``The Tail at Scale'' (Dean and Barroso, 2013, Table 1), a Google root server fans each request out to many leaf servers and waits for every reply. One leaf answers in 1 ms median and 10 ms p99, whereas waiting for all leaves pushes the root median to 40 ms and root p99 to 140 ms, 14x higher. Below, the chapter's illustrative strip contrasts a 15 ms model-only mean against 150 to 200 ms production p99, hiding misses past a 33 ms camera deadline. A service-level objective (SLO, Lecture 4b) sets a target on a metric such as p99, while a service-level agreement (SLA) adds contractual penalties. Generative services split tails into time to first token (TTFT) and time per output token (TPOT), modeled with queues in Lecture 13.
+
+    \notecue{Watch for}{Do not dismiss p99 as rare. Across one million requests, p99 affects 10,000 users.}
+
+    \notecue{Next}{Derive by hand why fanning across 100 backend servers makes slow tails common.}
+  }
+\end{frame}
+
+\begin{frame}[t]{Estimate: how many requests hit a slow shard?}
+  \mlsysactivity{Estimate}{2 min}
+  \vspace{-0.1cm}
+  \begin{columns}[T]
+    \begin{column}{0.41\textwidth}
+      \vspace{0pt}\begin{mlsyscard}{mlsysaccent}
+        \footnotesize If each of 100 independent shards is slow 1\% of the time and a request waits for all 100, what fraction waits on a slow shard?
+      \end{mlsyscard}\par\vspace{0.12cm}
+      \uncover<2->{\small $P = 1 - 0.99^{100} = 1 - 0.366 = \mathbf{63\%}$}\\[0.14cm]
+      \begin{minipage}[c]{0.46\linewidth}\mlsysphoto[width=\linewidth,height=1.25cm,keepaspectratio]{datacenter-server-racks.jpg}\end{minipage}\hfill
+      \begin{minipage}[c]{0.51\linewidth}\raggedright\scriptsize\textcolor{midgray}{Fan-out across leaf server racks multiplies single-shard tails.}\end{minipage}
+    \end{column}
+    \begin{column}{0.57\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=4.75cm,keepaspectratio]{fanout_step}{2}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Benchmarking, footnote 20 (Dean and Barroso, ``The Tail at Scale,'' CACM 2013); curve $1 - 0.99^n$ computed. Photo: Carl Lender (CC BY 2.0), Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Why did fan-out reach a 140 ms tail? A shard is one leaf server holding a slice of data. Each of 100 independent shards is slow 1 percent of the time, and the root waits for all 100. Estimate the fraction waiting on a slow shard before reading on.
+
+    \notecue{Check}{The answer is $1 - 0.99^{100} = 63\text{\%}$. Each shard is fast 99 percent of the time, so all 100 finish fast with probability $0.99^{100} \approx 0.366$, leaving $1 - 0.366 = 63$ percent slow. Already at 10 shards, the curve hits 9.6 percent (chapter self-check). A tempting answer is 1 percent, treating fan-out like one leaf instead of the slowest of 100. One leaf's p99 sets the root median's scale (Google's 40 ms root median exceeds one leaf's 10 ms p99), and Lecture 13 uses the 36.6 percent complement for hedged backup requests.}
+
+    \notecue{Watch for}{This derivation assumes independent shards. Correlated slowdowns, such as a congested top-of-rack network switch serving one server cabinet, behave differently.}
+
+    \notecue{Teach}{Give one minute in pairs before revealing the curve.}
+
+    \notecue{Next}{Move from latency tails to the four conditions a bare throughput headline omits.}
+  }
+\end{frame}
+
+\begin{frame}{A throughput claim becomes a test only with its conditions}
+  \centering
+  \begin{tikzpicture}[font=\small, every node/.style={align=center}]
+    \node[font=\Large\bfseries, text=darktext] (claim) at (0,2.2) {``10,000 inferences/second on ResNet-50''};
+    \uncover<2->{
+      \node[draw=RedLine, line width=1.2pt, circle, inner sep=1pt, minimum size=1.6cm, text=RedLine, font=\footnotesize\bfseries] (b) at (-5.1,0) {Batch\\size};
+      \node[draw=RedLine, line width=1.2pt, circle, inner sep=1pt, minimum size=1.6cm, text=RedLine, font=\footnotesize\bfseries] (p) at (-1.7,0) {Precision};
+      \draw[-{Stealth}, RedLine, thick] (b) -- (claim.south west);
+      \draw[-{Stealth}, RedLine, thick] (p) -- ($(claim.south)+(-1.2,0)$);}
+    \uncover<3->{
+      \node[draw=RedLine, line width=1.2pt, circle, inner sep=1pt, minimum size=1.6cm, text=RedLine, font=\footnotesize\bfseries] (m) at (1.7,0) {What is\\timed};
+      \node[draw=RedLine, line width=1.2pt, circle, inner sep=1pt, minimum size=1.6cm, text=RedLine, font=\footnotesize\bfseries] (a) at (5.1,0) {Accuracy\\held};
+      \draw[-{Stealth}, RedLine, thick] (m) -- ($(claim.south)+(1.2,0)$);
+      \draw[-{Stealth}, RedLine, thick] (a) -- (claim.south east);}
+  \end{tikzpicture}\\[0.25cm]
+  \uncover<4->{\normalsize ``\ldots at batch 32, INT8, 76\% top-1, including JPEG decoding, on one H100 at 700 W.''\\[0.2cm]
+  \footnotesize\textcolor{midgray}{MLPerf's benchmark specification: a measurement is valid only at this accuracy (rules table row, quoted).}\\[0.05cm]
+  {\footnotesize\ttfamily |Resnet50-v1.5 |ImageNet (224x224) | 1024 | 99\% of FP32 (76.46\%)}}
+  \mlsyscredit{Claim and completion: Benchmarking, Systems Perspective 12.3. Rules row: github.com/mlcommons/inference\_policies, inference\_rules.adoc, line 302 (commit d3eba2f).}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Latency averages are not the only incomplete metric. A bare throughput headline such as ``10,000 inferences/second on ResNet-50'' cannot be reproduced until four operating conditions turn it into a test. First come batch size and precision. Large batches lift throughput while adding wait time (making batch size essential on single-image phones), and INT8 raises speed while requiring range calibration and accuracy verification. Next come the timed boundary, distinguishing a GPU kernel alone from JPEG decoding through postprocessing, and the accuracy held. In the quoted MLPerf rules row, a ResNet-50 v1.5 result is valid only if it holds 99 percent of the 76.46 percent FP32 reference accuracy. Its columns list the model, the dataset, the 1,024 minimum samples preloaded in memory for performance runs (the Query Sample Library size), and the accuracy target.
+
+    \notecue{Watch for}{Even a simple claim such as ``ResNet-50 is faster at INT8'' can reverse depending on where the timer starts and stops.}
+
+    \notecue{Next}{Practice spotting hidden operating conditions behind four common vendor benchmark phrases.}
+  }
+\end{frame}
+
+\begin{frame}{Diagnose: what condition hides behind each phrase?}
+  \mlsysactivity{Diagnose}{2 min}
+  \centering
+  \begin{tikzpicture}[font=\scriptsize,
+      tg/.style={rounded corners=2.5pt, minimum height=0.45cm, inner xsep=6pt, line width=0.85pt}]
+    \node[tg, draw=BlueLine, fill=BlueL, text=BlueLine] at (0,0) {\textbf{1.\ Batch \& precision}};
+    \node[tg, draw=OrangeLine, fill=OrangeL, text=OrangeLine] at (3.35,0) {\textbf{2.\ Timed boundary}};
+    \node[tg, draw=GreenLine, fill=GreenL, text=GreenLine] at (6.75,0) {\textbf{3.\ Power boundary}};
+    \node[tg, draw=VioletLine, fill=VioletL, text=VioletLine] at (10.25,0) {\textbf{4.\ Operator coverage}};
+  \end{tikzpicture}\\[0.22cm]
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \vspace{0pt}\claimcard{``Up to 10,000 images/sec''}{peak at the largest batch, INT8, no preprocessing.}\vspace{0.16cm}
+      \claimcard{``5$\times$ more efficient''}{counted per operation, without the rest of the system.}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \vspace{0pt}\claimcard{``Sub-millisecond latency''}{accelerator compute only, no data transfer.}\vspace{0.16cm}
+      \claimcard{``Optimized for AI''}{only some operators or precisions run fast.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Benchmarking, Table 5 and Checkpoint 12.1.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Vendor marketing compresses omitted conditions into short slogans. Before reading on, match each of the four phrases from Chapter Table 5 to one missing condition from the four tags above.
+
+    \notecue{Check}{The four missing conditions are batch and precision, timed boundary, power boundary, and operator coverage. ``Up to 10,000 images/sec'' typically assumes maximum batch, INT8, and no preprocessing. ``Sub-millisecond latency'' times accelerator compute without data transfers. ``5x more efficient'' counts per-operation energy while omitting host and memory. ``Optimized for AI'' accelerates only a subset of operators or precisions. A tempting mistake is treating any phrase as a full-system measurement when it names only an isolated peak.}
+
+    \notecue{Watch for}{The defect is not that ``vendors lie.'' Each phrase is usually true at one narrow operating point, and the problem is omitting that operating point.}
+
+    \notecue{Teach}{Give one minute solo and one minute in pairs to write one missing condition per phrase before revealing the cards. Accept any answer matching the top tags.}
+
+    \notecue{Next}{Test whether the measurement harness itself can distort a result even after every operating condition is stated.}
+  }
+\end{frame}
+
+\begin{frame}{A closed-loop client erases the stall it should measure}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=5.15cm,keepaspectratio]{loop_step}{3}
+  \mlsyscredit{Benchmarking, \S12.2.4 (interactive Explore figure: Coordinated Omission).}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Stating every operating condition still fails when the test client pauses alongside a stalled server, a trap called coordinated omission. A closed-loop client follows a naive ``send, wait, send'' loop, issuing the next request only after receiving a reply. When the server freezes for 500 ms, such as during a garbage-collection pause (when a runtime halts to reclaim unused memory), the client stops sending and logs only one slow request. An open-loop client instead sends on an independent schedule like real users, as in the Poisson arrivals (random independent arrivals at a constant average rate) that Section 3 revisits in MLPerf's Server scenario. Requests then queue behind the stall and record 14 slow responses, showing that the closed-loop harness hid 13 of 14 tail events. Lecture 13 models the resulting queues.
+
+    \notecue{Next}{Ask what goes wrong when a host clock times an accelerator running asynchronously behind a command queue.}
+  }
+\end{frame}
+
+\begin{frame}[fragile,t]{A host timer measures the launch and misses the kernel}
+  \vspace{-0.22cm}
+  \begin{columns}[T]
+    \begin{column}{0.61\textwidth}
+      {\scriptsize\textbf{timer\_demo.py} (8,192$\times$8,192 matmul on MPS after 5 warm-up runs)}
+\vspace{-0.3cm}
+\begin{semiverbatim}\fontsize{7.8}{8.9}\selectfont
+t0 = time.perf_counter(); y = x @ x
+t1 = time.perf_counter()            # no barrier
+print(f"host timer:       \{1e3*(t1-t0):.3f\} ms")
+torch.mps.synchronize()
+t0 = time.perf_counter(); y = x @ x
+torch.mps.synchronize()             # barrier
+t1 = time.perf_counter()
+print(f"with synchronize: \{1e3*(t1-t0):.3f\} ms")
+\end{semiverbatim}
+    \end{column}
+    \begin{column}{0.37\textwidth}
+      {\scriptsize\textbf{Printed (Apple M5 Max GPU)}}
+\vspace{-0.3cm}
+\begin{semiverbatim}\fontsize{8.0}{9.4}\selectfont
+host timer:       0.175 ms
+with synchronize: 76.525 ms
+\end{semiverbatim}
+      \vspace{-0.2cm}
+      \begin{mlsyscard}{RedLine}\scriptsize\textbf{Barrier:} sync before stop, or use device events.\\
+      \textbf{Warm-up:} discard cold iterations.\end{mlsyscard}
+    \end{column}
+  \end{columns}\vspace{-0.12cm}
+  \centering
+  \mlsyssteps[width=0.96\textwidth,height=2.82cm,keepaspectratio]{async_step}{3}
+  \mlsyscredit{Run here: python3 images/timer\_demo.py (torch 2.13.0, MPS, Apple M5 Max). Benchmarking, \S12.2.4 (interactive Explore figure: Asynchronous Accelerator Timing) and Systems Perspective 12.4.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Because Lecture 7's asynchronous kernel launches return control to Python as soon as work enters the GPU queue, an unsynchronized host timer in \texttt{timer\_demo.py} reports 0.175 ms for work that actually takes 76.525 ms, 437 times longer. The script runs an 8,192x8,192 matrix multiplication (matmul) after 5 warm-up runs in PyTorch 2.13.0 on an Apple M5 Max GPU through Metal Performance Shaders (MPS), Apple's GPU backend; NVIDIA GPUs use \texttt{torch.cuda.synchronize()} and \texttt{torch.cuda.Event}. The green call timer brackets only Python queuing, while the kernel runs on the device stream (the accelerator's command queue), where orange device events isolate execution without launch or host-wait overhead. Calling \texttt{synchronize()} inserts a barrier so the clock stops only after compute finishes, while warm-up runs discard cold memory allocation and just-in-time (JIT) compilation. Section 1 established that valid numbers need a stated load, tail statistic, operating conditions, and an accurate harness; next comes how much of the system to time.
+
+    \notecue{Next}{Enter Section 2 to test how widening the timed boundary shifts the bottleneck off the chip.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: GRANULARITY
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Section 2 answers how much of the system a benchmark should time, adding the second missing condition, the timed boundary. What sits inside the stopwatch decides which bottlenecks the test can observe, how far a model falls below its roofline ceiling, and how untouched stages dilute component speedups.
+
+  \notecue{Next}{Trace the four standard benchmark boundaries from one kernel out to an end-to-end service.}
+}
+\mlsysdivider{How much of the system should a benchmark time?}{Benchmarking, \S12.3}
+\section{Granularity}
+
+\begin{frame}{Each wider boundary moves the bottleneck out of the chip}
+  \centering
+  \only<1-3|handout:0>{\vspace{0.3cm}\mlsyssteps[width=0.95\textwidth,height=5.2cm,keepaspectratio]{granularity_step}{3}}%
+  \only<4-|handout:1>{%
+    \begin{columns}[c]
+      \begin{column}{0.62\textwidth}\centering\safeimg[width=\textwidth,height=4.0cm,keepaspectratio]{granularity_step4.pdf}\end{column}
+      \begin{column}{0.34\textwidth}\centering\safeimg[width=\textwidth,height=3.4cm,keepaspectratio]{book_margin_speedup.pdf}\\[0.05cm]
+        {\footnotesize 3$\times$ on a 10 ms model stage in a 50 ms request (illustrative)}\end{column}
+    \end{columns}}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Choosing a timed boundary means matching scope to the engineering decision across four benchmark granularities. Micro benchmarks time one kernel, such as a cuBLAS general matrix multiplication (GEMM) routine, to expose low-level inefficiency. Macro benchmarks widen to the full model forward pass, revealing inter-layer memory and launch costs. AI-task benchmarks add host preprocessing and postprocessing, including JPEG decoding and image resizing. End-to-end benchmarks add network, queues, and storage, making them the only tier that answers whether a faster GPU improves a live photo service. In the illustrative inset, speeding a 10 ms model stage by 3x inside a 50 ms request saves about 7 ms, yielding only a 1.2x end-to-end speedup.
+
+    \notecue{Next}{Test how close measured ResNet-50 training on an H100 comes to Lecture 11's roofline ceiling.}
+  }
+\end{frame}
+
+\begin{frame}[t]{Predict: how near its roofline does ResNet-50 train?}
+  \mlsysactivity{Predict}{2 min}
+  \centering
+  {\small\textbf{Given:} 24.6 GFLOP per training image (3 $\times$ 8.2 forward); H100 peak 989 TFLOP/s.}\\[0.15cm]
+  \mlsyssteps[width=0.95\textwidth,height=3.8cm,keepaspectratio]{mfu_step}{4}\\[0.15cm]
+  \only<1|handout:0>{\vspace{0.5cm}}%
+  \only<2-3|handout:0>{\normalsize \choice{A}{38,000}\qquad\choice{B}{20,000}\qquad\choicehl{3}{C}{5,000}\qquad\choice{D}{500}}%
+  \only<4-|handout:1>{\normalsize At the chapter's 5,000: MFU = 123 / 989 TFLOP/s = \textbf{12.4\%} of peak}
+  \mlsyscredit{Ceiling and 5,000 images/s (chapter estimate): Napkin Math 12.1. Per-GPU rates derived from MLPerf Training v4.0 closed, NVIDIA ResNet logs (Eos, Eos\_n8).}
+  \note{%
+    \mlsysnotemeta{3.5 min}{Core}%
+    Widening from one layer to a full ResNet-50 training step tests Lecture 11's roofline against MLPerf Training (Napkin Math 12.1). Each image takes 24.6 GFLOP, 3x the 8.2 GFLOP forward pass. An H100's 989 TFLOP/s dense FP16 peak caps training near 40,200 images/s. Predict the measured per-GPU rate before reading on.
+
+    \notecue{Check}{The answer is C, about 5,000 images/s per GPU (from NVIDIA's MLPerf Training v3.1 submission, the chapter's estimate), 8x below peak. A tempting choice is A, assuming compute-bound layers reach 100 percent of peak. Model FLOPs Utilization (MFU, Lecture 8) is $5{,}000\times 24.6\text{ GFLOP} = 123\text{ TFLOP/s}$, or 12.4 percent of peak. NVIDIA's MLPerf Training v4.0 closed logs yield about 7,040 images/s per H100 on 8 GPUs and about 4,660 images/s across 64 GPUs (a 5.7x to 8.6x gap). The roofline omitted batch normalization, host JPEG decoding, and launch overhead.}
+
+    \notecue{Watch for}{Prediction plus measurement shows time sits outside convolutions; a profiler attributes where it went.}
+
+    \notecue{Teach}{Have students vote A through D before revealing C.}
+
+    \notecue{Next}{Inspect a PyTorch profiler table attributing a ResNet-50 training step by operator.}
+  }
+\end{frame}
+
+\begin{frame}[fragile]{A profiler attributes a training step to its operators}
+  \mlsysactivity{Predict}{1 min}%
+  \centering
+  {\footnotesize\textbf{profile\_step.py}: one ResNet-50 training step under torch.profiler (excerpt)}
+\vspace{-0.2cm}
+\begin{semiverbatim}\fontsize{9.4}{10.6}\selectfont\color{black}
+                               Name    Self CPU %      Self CPU
+\textcolor{RedLine}{  aten::_nnpack_spatial_convolution        62.12%        1.004s}
+\textcolor{RedLine}{         aten::convolution_backward        29.89%     482.845ms}
+\textcolor{BlueLine}{            aten::native_batch_norm         3.31%      53.477ms}
+\textcolor{BlueLine}{   aten::native_batch_norm_backward         1.47%      23.779ms}
+                         aten::add_         0.78%      12.550ms
+           aten::threshold_backward         0.59%       9.573ms
+\end{semiverbatim}
+  \vspace{-0.2cm}
+  {\small On this CPU: \textcolor{RedLine}{\textbf{convolutions 92.0\%}}, \textcolor{BlueLine}{\textbf{batch norm 4.8\%}}, everything else 3.2\%.}\\[0.15cm]
+  \only<1|handout:0>{\begin{mlsyscard}{mlsysaccent}\footnotesize\textbf{Predict:} This profile ran on a CPU. On an H100, which rows grow in share, and what work outside this table joins the 8.0$\times$ gap?\end{mlsyscard}}%
+  \only<2-|handout:1>{\begin{mlsyscard}{mlsysaccent}\footnotesize\textbf{On an H100} tensor cores run the convolutions near the ceiling, so batch norm, elementwise layers, and host JPEG decoding take the 8.0$\times$ gap (Napkin Math 12.1).\end{mlsyscard}}
+  \mlsyscredit{Run here: python3 images/profile\_step.py (torch 2.13.0, torchvision 0.28.0; CPU of an Apple M5 Max; 3 warm-up steps). Shares (derived).}
+  \note{%
+    \mlsysnotemeta{2 min}{Optional}%
+    Extending Lecture 5's profiler reading, \texttt{profile\_step.py} attributes one step via \texttt{torch.profiler} (PyTorch 2.13.0, Apple M5 Max CPU, 3 warm-up steps), sorted by Self CPU time (time directly inside each operator, excluding child calls). Forward and backward convolutions take 92.0 percent of CPU time, batch normalization (batch norm) takes 4.8 percent, and remaining operations take 3.2 percent. Predict which rows grow in share on an H100 before reading on.
+
+    \notecue{Check}{In the printed table, batch norm and elementwise addition (\texttt{aten::add\_}) grow in share; full ImageNet training also adds off-table host JPEG decoding. On an H100, Tensor Cores compress convolutions near the roofline, expanding those untouched stages into the previous slide's 8.0x gap. A tempting error is assuming CPU shares transfer directly to an H100.}
+
+    \notecue{Watch for}{A profile belongs strictly to the hardware it ran on. Attributing the H100 gap requires profiling an H100 with \texttt{ProfilerActivity.CUDA}.}
+
+    \notecue{Teach}{Give one minute in pairs before revealing the answer card. In a 50-minute class, skip this printout; the MFU slide already separates convolutions from overhead.}
+
+    \notecue{Next}{See how a 7.5x edge-accelerator speedup shrinks to 3x once preprocessing and transfers enter the boundary.}
+  }
+\end{frame}
+
+\begin{frame}{A 7.5$\times$ accelerator becomes 3$\times$ at the frame}
+  \begin{columns}[c]
+    \begin{column}{0.70\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=6.0cm,keepaspectratio]{waterfall_step}{3}
+    \end{column}
+    \begin{column}{0.28\textwidth}
+      \centering
+      \safeimg[width=\textwidth,height=2.45cm,keepaspectratio]{camera_trap.jpg}\\[0.02cm]
+      {\scriptsize A commercial camera trap}\\[0.1cm]
+      \safeimg[width=\textwidth,height=1.95cm,keepaspectratio]{camera_trap_badger.jpg}\\[0.02cm]
+      {\scriptsize One night frame it must classify}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Chart: Benchmarking, Lighthouse 12.2 and Example 12.3 (illustrative composite). Photos: Hustvedt, CC BY-SA 3.0; Dodro (badger, r\'{\i}o Sar), CC BY 4.0; Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{3 min}{Optional}%
+    Widening the timed boundary dilutes edge speedups the same way. In this illustrative camera-trap composite, MobileNetV2 classifies night infrared (IR) frames, like the pictured badger, under a 33 ms budget. Model-only latency falls from 50 ms on an FP32 host CPU to 15 ms at INT8, then to 2 ms on an INT8 accelerator, a 7.5x gain over the INT8 CPU. Adding host decoding and link copies pushes end-to-end time to 18 ms on the host versus 6 ms on the accelerator, only 3x. Active inference energy drops from 1.8 mJ to 1 mJ as a 500 mW accelerator finishes faster than a 120 mW host. In the chapter's Amdahl case (Lecture 11), 8 ms of preprocessing plus 10 ms of inference turns a 5x faster model into 10 ms total (1.8x overall), while infinite speedup caps at $18/8 = 2.25\times$.
+
+    \notecue{Watch for}{Active energy excludes host preprocessing and idle power, so always check the power boundary alongside latency.}
+
+    \notecue{Teach}{In a 50-minute class, skip this camera-trap waterfall because the granularity inset already shows Amdahl dilution.}
+
+    \notecue{Next}{Check how much the software stack alone shifts latency on the same smartphone.}
+  }
+\end{frame}
+
+\begin{frame}{The same phone runs the same model 3$\times$ apart by software}
+  \centering
+  \mlsyssteps[width=0.9\textwidth,height=5.3cm,keepaspectratio]{lee_step}{2}
+  \mlsyscredit{Measured: Lee et al., ``On-Device Neural Net Inference with Mobile GPUs,'' 2019, Tables 4 and 5, Figure 7 (10 warm-up runs skipped, mean of 100).}
+  \note{%
+    \mlsysnotemeta{2 min}{Optional}%
+    Even at a fixed device boundary, the software stack shifts latency widely. Measuring MobileNet v1 on consumer smartphones after 10 warm-up runs and averaging 100, Lee et al. (2019) timed an Apple iPhone Xs GPU at 2.3 ms in TensorFlow Lite, 4.1 ms in Apple Metal, and 7.1 ms in Apple's Core ML framework, a 3.1x spread on identical silicon. A Google Pixel 3 phone took 51.7 ms on CPU versus 12.5 ms on GPU, a 4.1x gap, so latency claims must name both framework and backend. Likewise, the Clipper prediction-serving system (Crankshaw et al. 2017) found CPU-side JSON parsing and data copying outlasted lightweight models. Section 2 showed that predictions plus measurements locate bottlenecks, wider boundaries dilute speedups, and software belongs inside the boundary.
+
+    \notecue{Watch for}{These timings measure MobileNet v1, so compare software-stack spreads rather than absolute times against MobileNetV2.}
+
+    \notecue{Teach}{In a 50-minute class, skip this software-stack comparison and move directly to standardized benchmark suites.}
+
+    \notecue{Next}{Enter Section 3 to see how benchmark suites standardize scenarios and rules across vendors.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: SUITES
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Section 3 answers why one chip reports many different numbers, adding the third missing condition, the arrival scenario. Standardized suites make cross-vendor comparisons valid by fixing the model, quality target, run rules, and how queries arrive.
+
+  \notecue{Next}{Trace how five decades of benchmark suites closed successive loopholes leading up to MLPerf.}
+}
+\mlsysdivider{Why does one chip report many different numbers?}{Benchmarking, \S12.4, \S12.5, \S12.6.3}
+\section{Suites}
+
+\begin{frame}{Each benchmark era closed a loophole the last one left}
+  \centering
+  \begin{tikzpicture}[font=\footnotesize]
+    \draw[line width=1.5pt, color=vlightgray] (0,0) -- (14.2,0);
+    \foreach \x/\yr/\name/\what/\s in {0.9/1976/Whetstone/{synthetic loops, easy to game}/1,
+                                      3.7/1979/LINPACK/{one kernel misses the system}/1,
+                                      6.5/1989/SPEC CPU/{real application suites}/1,
+                                      9.6/2007/{SPEC Power, Green500}/{performance per watt}/2,
+                                      12.9/2018/MLPerf/{quality target, scenarios, run rules}/2} {
+      \uncover<\s->{
+      \fill[mlsysaccent] (\x,0) circle (0.12);
+      \node[above=0.18cm, font=\footnotesize\bfseries, text=mlsysaccent] at (\x,0) {\yr};
+      \node[below=0.15cm, font=\footnotesize\bfseries, text=darktext] at (\x,0) {\name};
+      \node[below=0.55cm, font=\scriptsize, text=midgray, align=center, text width=2.5cm] at (\x,0) {\what};}
+    }
+  \end{tikzpicture}\\[0.5cm]
+  \uncover<3->{%
+    \begin{columns}[T]
+      \begin{column}{0.46\textwidth}
+        \begin{mlsyscard}{BlueLine}
+          \textbf{Closed division}: same model, same quality target. Compares systems.
+        \end{mlsyscard}
+      \end{column}
+      \begin{column}{0.46\textwidth}
+        \begin{mlsyscard}{OrangeLine}
+          \textbf{Open division}: the model may change. Compares whole solutions.
+        \end{mlsyscard}
+      \end{column}
+    \end{columns}}
+  \mlsyscredit{Benchmarking, Table 9 and \S12.4.4, \S12.5.2.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Optional}%
+    Modern ML suites look strict because each benchmark era closed a loophole left by the last. Whetstone (1976) ran synthetic floating-point loops that compilers learned to game without speeding real programs, and LINPACK (1979) timed dense linear-algebra matrix solving, missing whole-system bottlenecks. SPEC CPU (1989) responded with complete real application suites covering irregular memory access and branching. In 2007, SPEC Power added server energy efficiency across load levels and Green500 ranked supercomputers by performance per watt. MLPerf (2018, previewed in Lecture 0), founded by an industry-academic consortium, combined those lessons for machine learning with fixed quality targets, strict run rules, and defined arrival scenarios. Its Closed division fixes the reference model and quality target so vendors compare systems fairly, whereas its Open division permits model changes to compare whole solutions.
+
+    \notecue{Teach}{In a 50-minute class, skip the timeline history and state only the Closed versus Open distinction.}
+
+    \notecue{Next}{Examine how MLPerf Training defines a valid training result through time to quality.}
+  }
+\end{frame}
+
+\begin{frame}{A training run counts only when it reaches 75.9 percent}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=4.8cm,keepaspectratio]{ttq_step}{2}\\[0.05cm]
+  {\small $T_{\text{train}} = \inf\{\,t \ge 0 : \text{Accuracy}_{\text{val}}(t) \ge \text{target}\,\}$}
+  \mlsyscredit{MLPerf Training v4.0, NVIDIA Eos (8$\times$ H100), ResNet-50 result\_0 (eval\_accuracy, every 4 epochs). Benchmarking, equation 1.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Speed per training step means nothing if a model never reaches usable accuracy, so MLPerf Training requires a fixed quality floor. Here, an MLPerf Training v4.0 ResNet-50 run (\texttt{result\_0}) on one 8-H100 node of NVIDIA's Eos cluster checks validation top-1 accuracy every four epochs. Accuracy climbs from 29 percent at 1.3 min to 64 percent at 7.3 min and 74.9 percent at 11.8 min, just shy of the 75.9 percent target, before crossing 75.9 percent at epoch 35 in 13.31 minutes. Equation 1 defines this earliest crossing as Time to Quality, so runs that fail to reach the target score nothing. For example, an optimizer 1.8x faster per step requiring 2.5x as many steps finishes $2.5/1.8 = 1.39\times$ slower to quality.
+
+    \notecue{Watch for}{Raw images/second rewards oversized batches or aggressive precision that slow convergence to the quality target, whereas time to quality charges directly for those extra steps.}
+
+    \notecue{Next}{Test what strong scaling from 8 to 64 H100s buys on this MLPerf Training workload.}
+  }
+\end{frame}
+
+\begin{frame}[t]{Predict: what do eight times the accelerators buy?}
+  \begin{columns}[T]
+    \begin{column}{0.34\textwidth}
+      \mlsysactivity{Predict}{2 min}%
+      \small One Eos node, 8 H100s: 13.33 min. Eight nodes, 64 H100s, same batch of 3,200 and 35 epochs?\\[0.2cm]
+      \choice{A}{about 1.7 min}\\[0.05cm]\choicehl{2}{B}{about 2.5 min}\\[0.05cm]\choice{C}{about 6.6 min}\\[0.25cm]
+      \uncover<2->{\footnotesize Efficiency: $13.33 / (8 \times 2.52) = 66\%$}
+    \end{column}
+    \begin{column}{0.64\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=4.4cm,keepaspectratio]{scale_step}{2}\\[0.0cm]
+      \begin{minipage}[c]{0.16\linewidth}\centering\safeimg[width=\linewidth,height=1.15cm,keepaspectratio]{hgx_board.jpg}\end{minipage}\hfill
+      \begin{minipage}[c]{0.81\linewidth}\raggedright\scriptsize An 8-GPU HGX board (B200 generation shown). An Eos node holds eight H100s on a board of this kind; the 64-GPU run joins eight nodes by a network.\end{minipage}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{MLPerf Training v4.0 closed, NVIDIA eos and eos\_n8 (ngc24.04\_mxnet), ResNet-50; published scores (middle three runs $\times$ 1.0042); derived. Photo: Pokiiri, CC BY-SA 4.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{3.5 min}{Optional}%
+    Adding accelerators tests strong scaling, holding total work fixed. Scaling the middle-three mean of five runs by 1.0042 (slightly above the prior slide's run), MLPerf publishes 13.33 minutes for 1 node of 8 H100s on ResNet-50 (3,200 global batch across all GPUs, 35 epochs). Predict 8 nodes of 64 H100s before reading on.
+
+    \notecue{Check}{The answer is B, about 2.5 min (published 2.52 minutes), 5.3x faster versus ideal 8x (1.67 min), giving $13.33 / (8\times 2.52) = 66$ percent scaling efficiency. Per-GPU throughput drops from about 7,040 to 4,660 images/s as per-GPU batch shrinks from 400 to 50 and inter-node gradient synchronization (averaging gradients across nodes) grows. A tempting choice is A, ignoring communication, while C assumes scaling nearly stalls. Teams buy 64 GPUs when wall-clock time beats GPU-hour cost; Lecture 12b treats that run-to-run noise.}
+
+    \notecue{Watch for}{Napkin Math 12.3 assumes an illustrative 75 percent scaling efficiency, whereas these measured MLPerf runs land at 66 percent.}
+
+    \notecue{Teach}{Have students vote A, B, or C before revealing B. In a 50-minute class, skip this slide and move to inference scenarios.}
+
+    \notecue{Next}{Shift from training to the four MLPerf Inference arrival scenarios on one chip.}
+  }
+\end{frame}
+
+\begin{frame}{Four scenarios ask four questions of the same chip}
+  \centering
+  \mlsyssteps[width=0.94\textwidth,height=5.4cm,keepaspectratio]{scen_step}{4}
+  \mlsyscredit{MLPerf Inference rules (mlcommons/inference\_policies); Benchmarking, \S12.4.4 and Table 10.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Training benchmarks fix convergence to a quality floor, whereas inference benchmarks must fix how queries arrive. MLPerf Inference, the suite behind the H100 results in Lectures 1 and 11, defines four arrival scenarios. SingleStream sends each query only after the previous one finishes and scores 90th-percentile latency, matching a camera trap or phone camera. MultiStream sends groups of 8 synchronized frames and scores group tail latency, as in multi-camera vehicles. Server sends random Poisson arrivals and scores maximum queries per second (QPS) while holding p99 latency under a bound, matching web APIs. Offline supplies the entire dataset at once and scores peak samples/second, matching overnight photo archives.
+
+    \notecue{Watch for}{MLPerf requires runs of at least 600 seconds so scores reflect sustained operation rather than brief thermal bursts.}
+
+    \notecue{Next}{Predict how far apart SingleStream and Offline scores sit on one consumer GPU.}
+  }
+\end{frame}
+
+\begin{frame}{Predict: one RTX 4090, two MLPerf scenarios}
+  \mlsysactivity{Predict}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.30\textwidth}
+      \begin{mlsyscard}{mlsysaccent}
+        One RTX 4090, ResNet-50, INT8.\\ SingleStream: \textbf{0.28 ms}.\\ Offline?
+      \end{mlsyscard}\vspace{0.1cm}
+      \small\choice{A}{about 3,500/s}\\ \choice{B}{about 7,000/s}\\ \choicehl{2}{C}{about 45,000/s}
+    \end{column}
+    \begin{column}{0.68\textwidth}
+      \centering
+      \only<1|handout:0>{\vspace{4.9cm}}%
+      \only<2|handout:0>{\safeimg[width=\textwidth,height=4.9cm,keepaspectratio]{mlperf_step1.pdf}}%
+      \only<3-|handout:1>{\safeimg[width=\textwidth,height=4.9cm,keepaspectratio]{mlperf_step2.pdf}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{MLCommons, MLPerf Inference v5.0, closed, ResNet-50, IDs 5.0-0032 (GATEOverflow), 5.0-0010 (Cisco), 5.0-0065 (Quanta); accuracy 76.06 to 76.08\%. 3,550/s = 1 / 0.2817 ms (derived).}
+  \note{%
+    \mlsysnotemeta{3.5 min}{Core}%
+    Changing only the arrival scenario moves one chip's score sharply. In MLPerf Inference v5.0 closed ResNet-50 INT8 runs (76.06 to 76.08 percent accuracy), a consumer NVIDIA RTX 4090 GPU answers SingleStream at 0.28 ms p90, capping one-at-a-time throughput near $1/0.2817\text{ ms} \approx 3{,}550$ samples/s (derived). Predict its Offline rate before reading on.
+
+    \notecue{Check}{The answer is C, about 45,000/s. Offline hits 44,411 samples/s, 12.5x higher as batching and overlap remove idle time. A tempting answer is A, taking the reciprocal of single-sample latency. Next, two 8-H100 servers from server vendors Cisco and Quanta nearly match Offline at 715,761 and 712,859/s, yet under Server's tail bound Cisco holds 652,002/s (a 9 percent drop) while Quanta falls 18 percent to 584,161/s. That 11.6 percent spread on identical GPUs reflects software and tuning; Lecture 13 covers batching policy.}
+
+    \notecue{Watch for}{Quoting an Offline score to size a latency-bound API overstates serving capacity.}
+
+    \notecue{Teach}{Have students vote A, B, or C for the RTX 4090 Offline rate before revealing the bars.}
+
+    \notecue{Next}{Inspect the MLPerf query-generator log behind Cisco's 652,002 samples/s Server score.}
+  }
+\end{frame}
+
+\begin{frame}[fragile]{An MLPerf result is a log with its bound and its verdict}
+  \begin{columns}[T]
+    \begin{column}{0.61\textwidth}
+      {\footnotesize\textbf{mlperf\_log\_summary.txt} (Cisco, 8$\times$ H100, ResNet-50)}
+\vspace{-0.25cm}
+\begin{semiverbatim}\fontsize{9}{10.3}\selectfont
+\textcolor{BlueLine}{Scenario : Server}
+\textcolor{OrangeLine}{Completed samples per second    : 652002.39}
+\textcolor{GreenLine}{Result is : VALID}
+  Performance constraints satisfied : Yes
+  Min duration satisfied : Yes
+\textcolor{midgray}{[...]}
+50.00 percentile latency (ns)   : 8428761
+\textcolor{RedLine}{99.00 percentile latency (ns)   : 10855027}
+99.90 percentile latency (ns)   : 14643572
+\textcolor{midgray}{[...]}
+target_qps : 651800
+\textcolor{RedLine}{target_latency (ns): 15000000}
+min_duration (ms): 600000
+\end{semiverbatim}
+    \end{column}
+    \begin{column}{0.37\textwidth}
+      \small
+      \uncover<2->{\textcolor{BlueLine}{\textbf{Scenario:}} random arrivals, one sample per query\\[0.2cm]}
+      \uncover<3->{\textcolor{OrangeLine}{\textbf{Rate:}} 652,002 per second, the bar on the last slide\\[0.2cm]}
+      \uncover<4->{\textcolor{RedLine}{\textbf{Statistic and bound:}} p99 10.86 ms against 15 ms (72\% of the bound)\\[0.2cm]}
+      \uncover<5->{\textcolor{GreenLine}{\textbf{Verdict:}} VALID, after at least 600 s}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{MLPerf Inference v5.0 closed, 5.0-0010: github.com/mlcommons/inference\_results\_v5.0, closed/Cisco/results/C885A\_H100\_SXMx8\_TRT/resnet50/Server/performance/run\_1.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Behind Cisco's v5.0 Server bar sits a verbatim summary from LoadGen, MLPerf Inference's open-source query generator that enforces arrival scenarios and run rules, with \texttt{[...]} marking omitted lines. Before reading the callouts, locate four fields. First is \texttt{Server}, confirming random arrivals. Second is the completed rate of 652,002.39 samples/s. Third is the latency bound, with p99 at 10.86 ms against the 15 ms target (72 percent of the bound) and p50 at 8.43 ms. Fourth is the verdict \texttt{VALID}, confirming performance constraints and the 600,000 ms minimum duration. Section 3 established that suites make scores comparable by fixing quality targets, run rules, and arrival scenarios; one condition from the opening datasheet remains, power and heat.
+
+    \notecue{Watch for}{Always check the validity line before citing any score, because a log marked ``Result is : INVALID'' disqualifies the number.}
+
+    \notecue{Teach}{Ask students to spot the four items in the log before revealing the callouts on the right.}
+
+    \notecue{Next}{Enter Section 4 to examine power boundaries, thermal throttling, and duty-cycled energy.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: POWER AND HEAT
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Section 4 answers what a watt measures, supplying the fourth missing condition, power boundary and thermal state. Energy is power integrated across an explicit physical boundary and time window, and efficiency depends on temperature, operating point, and duty cycle.
+
+  \notecue{Next}{Map the three physical power-measurement boundaries defined by MLPerf Power.}
+}
+\mlsysdivider{What does a watt measure?}{Benchmarking, \S12.7, \S12.6.4}
+\section{Power and Heat}
+
+\begin{frame}{MLPerf draws the power boundary in three places}
+  \centering
+  \mlsyssteps[width=0.98\textwidth,height=5.7cm,keepaspectratio]{powerbound_step}{4}
+  \mlsyscredit{Benchmarking, \S12.7.1 and Figure 8 (after Tschand et al., ``MLPerf Power,'' HPCA 2025).}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    A watt reading means nothing until the measurement perimeter is drawn. MLPerf Power (Tschand et al. 2025), MLCommons' cross-cutting energy track spanning milliwatt boards to training clusters, defines three physical boundaries. The Tiny tier measures an entire low-power SoC, including cores, on-chip SRAM, and power management, at its direct-current (DC) supply rail. The Inference tier widens to the whole server node, covering host CPUs, DRAM, accelerators, local storage, and fans while excluding remote storage, so quoting accelerator card power alone violates Inference rules. The Training tier spans compute nodes plus top-of-rack switches, excluding datacenter chillers, power distribution units (PDUs), and shared storage. Because none of the three tiers counts building overhead, true facility energy sits higher still.
+
+    \notecue{Next}{Ask how much a full production serving boundary adds to the energy of a single LLM prompt.}
+  }
+\end{frame}
+
+\begin{frame}{Counting the whole service raises a prompt's energy 2.4$\times$}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=3.75cm,keepaspectratio]{boundary_step}{2}\\[0.04cm]
+  \begin{columns}[c]
+    \begin{column}{0.13\textwidth}\centering\safeimg[width=\textwidth,height=1.8cm,keepaspectratio]{kill_a_watt.jpg}\end{column}
+    \begin{column}{0.36\textwidth}\raggedright\footnotesize A plug meter reads the wall: the whole-node boundary. A server-plug figure still leaves out the facility.\end{column}
+    \begin{column}{0.46\textwidth}
+      \uncover<2->{\begin{mlsyscard}{mlsysaccent}
+        \small $\text{PUE} = \dfrac{\text{Total facility energy}}{\text{IT equipment energy}}$\\[0.05cm]
+        \footnotesize about 1.1 (hyperscale) to over 2.0 (legacy)
+      \end{mlsyscard}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Measured: Elsworth et al. 2025 (Google, median Gemini text prompt), as reported in Benchmarking, \S12.7.1. PUE: Benchmarking, \S12.7.1 (Barroso et al. 2019). Photo: Porkrind, CC BY-SA 3.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Optional}%
+    Recall from Lecture 0 that Google's study (Elsworth et al. 2025) measured 0.24 Wh for a median Gemini text prompt across its full production serving stack. Counting active accelerators alone on prompts served by Google's most efficient data centers yields only 0.10 Wh, making the full fleet boundary 2.4x higher. Within that 0.24 Wh fleet-wide total, active accelerators draw 58 percent (exceeding 0.10 Wh because fleet-wide utilization is lower than in the most efficient centers), host CPU and DRAM take 25 percent, and idle reserve capacity plus cooling and power conversion take 17 percent. The plug meter illustrates whole-node wall measurement, the boundary a rack actually pays rather than chip-only power. Power Usage Effectiveness (PUE) captures the building multiplier, dividing total facility energy by information technology (IT) equipment energy, from about 1.1 in large cloud-provider (hyperscale) centers to over 2.0 in legacy facilities. Numbers from different boundaries cannot be compared.
+
+    \notecue{Teach}{In a 50-minute class, skip this Gemini breakdown because MLPerf Power's tiers already establish boundary mismatch.}
+
+    \notecue{Next}{Examine how thermal throttling cuts sustained mobile performance after burst windows end.}
+  }
+\end{frame}
+
+\begin{frame}{Predict: what does sustained load do to a phone?}
+  \only<1|handout:0>{\mlsysactivity{Predict}{1 min}}
+  \begin{columns}[c]
+    \begin{column}{0.70\textwidth}
+      \centering
+      \only<1|handout:0>{\safeimg[width=0.62\textwidth,height=3.2cm,keepaspectratio]{book_margin_throttle.pdf}\\[0.1cm]
+        {\small An iPhone runs MobileNet continuously for 200 s.\\ Its GPU latency:}\\[0.05cm]
+        {\small\choice{A}{stays flat}\quad\choice{B}{rises about 10\%}\quad\choice{C}{rises about 60\%}}}%
+      \only<2|handout:0>{\safeimg[width=\textwidth,height=5.6cm,keepaspectratio]{throttle_step1.pdf}}%
+      \only<3-|handout:1>{\safeimg[width=\textwidth,height=5.6cm,keepaspectratio]{throttle_step2.pdf}}
+    \end{column}
+    \begin{column}{0.28\textwidth}
+      \centering
+      \safeimg[width=\textwidth,height=2.3cm,keepaspectratio]{iphone_xs.jpg}\\[0.02cm]
+      {\scriptsize iPhone Xs, the phone measured}\\[0.1cm]
+      \safeimg[width=\textwidth,height=1.7cm,keepaspectratio]{phone_thermal.png}\\[0.02cm]
+      {\scriptsize Another phone in infrared}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Chart: Lee et al. 2019, Fig.~8 (read from the plot); Tummalapalli et al. 2026, arXiv 2603.23640 (preprint). Photos: Cullen Steber; Srnec media; CC BY-SA 4.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Even at a fixed boundary, sustained load heats a fanless chip until its governor cuts voltage and clock (DVFS, Lecture 11), as when a ``1 W AI'' edge chip (Example 12.2) holds its claim in bursts before heat slows steady-state speed. Predict iPhone GPU latency over 200 s of continuous MobileNet v1 before reading on.
+
+    \notecue{Check}{The answer is C, rising about 60 percent. A tempting choice is A, mistaking burst for sustained speed. In Lee et al. (2019, Fig. 8, read from plot), iPhone Xs latency rises 30 percent on CPU (about 20 to 26 ms) and 62.5 percent on GPU (about 2.4 to 3.9 ms), while Pixel 3 GPU stays flat near 12.8 ms. Tummalapalli et al. (2026, preprint) add iPhone 16 Pro LLM decoding falling from 40.5 tokens per second (tok/s) cold to 25.0 warm and 23.7 hot (41.5 percent loss), explaining the opening 3 versus 10 TOPS.}
+
+    \notecue{Watch for}{A 30-second run captures burst speed; run past 30 seconds at steady temperature before logging sustained numbers.}
+
+    \notecue{Teach}{Have students vote A, B, or C before revealing the charts.}
+
+    \notecue{Next}{Inspect how clock frequency and voltage shift energy per inference on microcontrollers.}
+  }
+\end{frame}
+
+\begin{frame}{Energy per inference belongs to one operating point of a chip}
+  \begin{columns}[c]
+    \begin{column}{0.70\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=5.6cm,keepaspectratio]{tiny_step}{2}
+    \end{column}
+    \begin{column}{0.28\textwidth}
+      \centering
+      \safeimg[width=\textwidth,height=3.4cm,keepaspectratio]{stm32_nucleo.jpg}\\[0.05cm]
+      {\scriptsize STM32 Nucleo-64 board; the entries ran on Nucleo-144 boards}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{MLCommons, MLPerf Tiny v1.2, closed, visual wake words (MobileNetV1 0.25$\times$ reference, accuracy 84.8 to 85.2\%), summary.csv; ratios (derived). Photo: Ordercrazy, CC0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Optional}%
+    Even without thermal throttling, clock and voltage move energy per inference on identical silicon. Recalling MLPerf Tiny v1.2 and the dedicated Syntiant NDP9120 neural chip from Lecture 2, these closed entries run the visual wake words vision benchmark (a compact MobileNetV1 0.25x reference) at 84.8 to 85.2 percent accuracy. At 30.7 MHz (megahertz) and 0.9 V (volts), the NDP9120 uses 72 $\mu$J (microjoules) per inference. Raising the clock to 98.7 MHz at 1.1 V runs 3.1x faster yet increases energy 1.35x to 97 $\mu$J, because higher clocks require higher voltage and dynamic power scales with $V^2$ (Lecture 11). Three general-purpose STM32 Nucleo-144 microcontroller boards (-L4R5ZI, -H7A3ZI-Q, -U575ZI-Q, shown beside a Nucleo-64 sibling) draw 1,355 to 3,895 $\mu$J, up to 54x Syntiant's low-voltage point. Every energy report must therefore state its clock and voltage.
+
+    \notecue{Teach}{In a 50-minute class, skip the STM32 bars or the whole slide; if keeping it briefly, show only the Syntiant pair.}
+
+    \notecue{Next}{Estimate whether active inference or idle power dominates battery life on a wake-word device.}
+  }
+\end{frame}
+
+\begin{frame}[t]{Estimate: what sets a wake-word detector's battery life?}
+  \mlsysactivity{Estimate}{2 min}
+  \vspace{-0.15cm}
+  \begin{columns}[T]
+    \begin{column}{0.40\textwidth}
+      \vspace{0pt}\begin{mlsyscard}[top=0.18em, bottom=0.18em]{mlsysaccent}
+        \textbf{Given:} one inference per second, 8.3 ms at 0.4 W; idle 50 mW.\\[0.05cm]
+        Average power? Share idle?
+      \end{mlsyscard}
+    \end{column}
+    \begin{column}{0.56\textwidth}
+      \uncover<2->{\normalsize $P_{\text{avg}} = d\,P_{\text{active}} + (1-d)\,P_{\text{idle}}$\\[0.08cm]}
+      \uncover<3->{\small $= 0.0083 \times 400 + 0.9917 \times 50 = 3.3 + 49.6$ mW\\[0.08cm]}
+      \uncover<4->{\small Active energy matches idle only above $d \approx 11\%$.}\\[0.06cm]
+      \begin{minipage}[c]{0.24\linewidth}\safeimg[width=\linewidth,height=1.15cm,keepaspectratio]{esp32_s3.jpg}\end{minipage}\hspace{0.15cm}%
+      \begin{minipage}[c]{0.68\linewidth}\raggedright\footnotesize An ESP32-S3 board, the class of device the estimate assumes\end{minipage}
+    \end{column}
+  \end{columns}\vspace{0.04cm}
+  \centering
+  \uncover<4->{\safeimg[width=0.98\textwidth,height=1.50cm,keepaspectratio]{duty.pdf}}
+  \mlsyscredit{Benchmarking, \S12.7.2 (DS-CNN keyword spotting on an ESP32-S3-class board); arithmetic (derived). Photo: VectorVoyager, CC BY-SA 4.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Per-inference energy misses the main drain when a device mostly waits. Keyword spotting on an ESP32-S3-class board (\S12.7.2) runs one 8.3 ms inference per second at 0.4 W active and 50 mW idle. Estimate average power and idle share before reading on.
+
+    \notecue{Check}{Average power is 52.9 mW, 94 percent idle. Duty cycle (active fraction) is $d = 8.3\text{ ms}/1\text{ s} = 0.0083$, so $P_{\text{avg}} = d P_{\text{active}} + (1 - d) P_{\text{idle}} = 0.0083\times 400 + 0.9917\times 50 = 3.3 + 49.6 = 52.9$ mW. A tempting error is cutting per-inference millijoules without checking duty cycle, targeting 6 percent of drain; halving inference energy saves 1.67 mW (about 3 percent). Active energy matches idle only above $d \approx 50/450 = 11$ percent, whereas continuous video ($d \approx 1$) flips the balance.}
+
+    \notecue{Watch for}{State duty cycle beside battery benchmarks; Section 4 ties efficiency to power boundary, heat, operating point, and duty cycle.}
+
+    \notecue{Teach}{Give one minute in pairs for average power and idle share before revealing answers.}
+
+    \notecue{Next}{Return to the opening datasheet bars to retrieve all four missing measurement conditions.}
+  }
+\end{frame}
+
+% =============================================================================
+% CLOSE
+% =============================================================================
+\begin{frame}[t]{The datasheet line left out four conditions}
+  \mlsysactivity{Retrieval}{2 min}
+  \centering
+  \safeimg[width=0.7\textwidth,height=3.1cm,keepaspectratio]{hook_recall.pdf}\\[0.25cm]
+  \only<1|handout:0>{\normalsize List what ``10 TOPS at 0.5 W'' did not say.}%
+  \only<2-|handout:1>{%
+    \condtag{BlueLine}{Load and statistic}\hspace{0.15cm}%
+    \condtag{BlueLine}{Boundary: what is timed}\hspace{0.15cm}%
+    \condtag{OrangeLine}{Scenario: arrivals}\\[0.15cm]
+    \condtag{OrangeLine}{Power boundary and heat}\hspace{0.15cm}%
+    \condtag{midgray}{Next lecture: the noise}\hspace{0.15cm}%
+    \condtag{midgray}{Next lecture: quality held}}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    With all four conditions in place, return to the opening ``10 TOPS at 0.5 W'' versus 1.5 TOPS/W bars and today's driving question of whether a number will hold in deployment. From memory, list the four conditions that datasheet line left out.
+
+    \notecue{Check}{The four missing conditions are load and statistic, timed boundary, arrival scenario, and power boundary with thermal state. Load and statistic separates Google's 10 ms leaf p99 from its 140 ms root p99. Timed boundary separates the H100's 40,200 img/s ceiling from the chapter's estimate of about 5,000 and MLPerf v4.0's 4,660 to 7,040 range. Arrival scenario separates an RTX 4090's 0.28 ms SingleStream from 44,411/s Offline. Power boundary and heat capture Gemini's 0.10 versus 0.24 Wh shift and the iPhone's 41.5 percent hot slowdown. It is easy to stop after naming load and boundary while forgetting arrivals or heat. Two gray tags point ahead to Lecture 12b for statistical noise and quality held.}
+
+    \notecue{Teach}{Give two minutes of closed-note recall before revealing the condition tags.}
+
+    \notecue{Next}{Consolidate the five core takeaways from Part 1.}
+  }
+\end{frame}
+
+\begin{frame}{Takeaways}
+  \thumbline{thumb_tail.pdf}{Report the tail under real arrivals, because the mean and a closed-loop client both hide it.}\\[0.12cm]
+  \thumbline{thumb_mfu.pdf}{A prediction and a measurement together locate a bottleneck; each wider boundary dilutes a component speedup.}\\[0.12cm]
+  \thumbline{thumb_scen.pdf}{The scenario is part of the claim; one GPU reports 0.28 ms or 44,411 images/s.}\\[0.12cm]
+  \thumbline{thumb_throttle.pdf}{Energy and speed belong to a boundary, a clock, a temperature, and a duty cycle.}\\[0.12cm]
+  \thumbline{thumb_ttq.pdf}{A training result is a time to quality; more accelerators buy less than their count.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    Together, these five rules answer the driving question by pairing each measurement condition from Part 1 with its anchor figure, from tail latency and roofline gaps through arrival scenarios, power boundaries, and training time to quality. Mark the single rule you would have missed before studying this lecture.
+
+    \notecue{Teach}{Invite students to star the single rule they would have missed before class.}
+
+    \notecue{Next}{Examine three open questions on voluntary suites, strong-scaling economics, and missing Server submissions.}
+  }
+\end{frame}
+
+\begin{frame}{Open questions}
+  \normalsize
+  \begin{itemize}\setlength{\itemsep}{0.4cm}
+    \item MLPerf lets vendors choose which systems and workloads to submit. Is a voluntary benchmark evidence, or advertising with rules?
+    \item Sixty-four H100s trained ResNet-50 5.3 times faster than eight, at 66 percent efficiency. When is the faster, less efficient system the right purchase?
+    \item If a vendor leads MLPerf Offline without submitting Server, what would you ask before buying it for a public API?
+  \end{itemize}
+  \note{%
+    \mlsysnotemeta{2 min}{Optional}%
+    Applying those rules to real procurement raises three open design questions. First, voluntary MLPerf submissions are audited yet selective, so what a vendor chooses not to submit is information too. Second, 64 H100s at 66 percent efficiency pay off on that ResNet-50 run only when saving 10.8 minutes of wall-clock time beats the added GPU cost (or, on longer jobs, when faster turnaround justifies paying more total GPU-hours). Third, an Offline-only vendor should supply Server tail distributions under random arrivals before you buy its hardware for a public API.
+
+    \notecue{Teach}{Discuss up to three prompts if time allows. In a 50-minute class, skip live discussion and assign one prompt as a brief written reflection.}
+
+    \notecue{Next}{Review Chapter 12's reading, interactive figures, timing lab, and MLCommons logs.}
+  }
+\end{frame}
+
+\begin{frame}[fragile]{Read and explore}
+  \vspace{-0.12cm}
+  \footnotesize
+  \begin{itemize}\setlength{\itemsep}{0.0cm}
+    \item \textbf{Read:} Benchmarking, \S12.1 to \S12.3, \S12.4.4, \S12.5, \S12.6.4 to \S12.6.5, \S12.7, \S12.10; Napkin Math 12.1 to 12.4.
+    \item \textbf{Explore:} \textit{Coordinated Omission} and \textit{Asynchronous Accelerator Timing} (\S12.2.4) on mlsysbook.ai/vol1/.
+    \item \textbf{Practice:} time one model twice (no warm-up/barrier vs.\ warm-up, synchronize, 30 runs, p50 and p99).
+    \item Reddi et al., ``MLPerf Inference Benchmark,'' ISCA 2020; Mattson et al., ``MLPerf Training,'' MLSys 2020.
+    \item Dean and Barroso, ``The Tail at Scale,'' CACM 2013; Tschand et al., ``MLPerf Power,'' HPCA 2025.
+    \item MLCommons logs (e.g.\ github.com/mlcommons/inference\_results\_v5.0):
+  \end{itemize}
+\vspace{-0.3cm}
+\begin{semiverbatim}\scriptsize
+closed/Cisco/results/C885A_H100_SXMx8_TRT/resnet50/Server/performance/run_1/
+    mlperf_log_accuracy.json   mlperf_log_detail.txt   mlperf_log_summary.txt
+\end{semiverbatim}
+  \note{%
+    \mlsysnotemeta{1 min}{Optional}%
+    To practice these measurements directly, read Chapter 12 (including Checkpoint 12.1 and Napkin Math 12.1 to 12.4) and run the 20-minute timing exercise contrasting a bare host timer against warm-up runs and a synchronize barrier. Four primary papers ground today's rules and data, with Reddi et al. on MLPerf Inference scenarios and LoadGen, Mattson et al. on MLPerf Training time to quality, Dean and Barroso on fan-out tail latency, and Tschand et al. on MLPerf Power boundaries. You can also inspect the MLCommons GitHub log folder holding Cisco's three output files.
+
+    \notecue{Teach}{In a 50-minute class, mention the timing exercise briefly and move on to the Lecture 12b bridge.}
+
+    \notecue{Next}{Preview Lecture 12b on deciding between two noisy system measurements.}
+  }
+\end{frame}
+
+\begin{frame}[c]
+  \begin{columns}[c]
+    \begin{column}{0.48\textwidth}
+      {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} BENCHMARKING, PART 2}}\\[0.5cm]
+      {\Large\bfseries When two eight-H100 servers train ResNet-50 0.8\% apart, how can we tell whether one is faster?}
+    \end{column}
+    \begin{column}{0.50\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{thumb_next.pdf}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Pictogram of Lecture 12b's comparison (MLPerf Training v4.0 closed, ResNet-50: Dell XE9680 and NVIDIA Eos, five runs each); dots schematic.}
+  \note{%
+    \mlsysnotemeta{0.5 min}{Core}%
+    Part 1 defined the four conditions required to measure one system validly. Part 2 addresses what to do when two measured systems disagree by a small margin.
+
+    \notecue{Next}{Lecture 12b (Benchmarking, Part 2) introduces run-to-run noise, confidence intervals, single-variable attribution, Goodhart's law, and pre-registered quality checks.}
+  }
+\end{frame}
+
+\end{document}

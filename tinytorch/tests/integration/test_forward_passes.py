@@ -9,65 +9,18 @@ This validates the "plumbing" - data flows through without errors.
 import sys
 import os
 import numpy as np
+rng = np.random.default_rng(7)
 
 # Add project root to path
 project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '../..'))
 sys.path.insert(0, project_root)
 
 from tinytorch.core.tensor import Tensor
-from tinytorch.core.layers import Linear
+from tinytorch.core.layers import Linear, Sequential
 from tinytorch.core.activations import ReLU, Sigmoid, Tanh, Softmax
-from tinytorch.core.spatial import Conv2d
+from tinytorch.core.spatial import Conv2d, MaxPool2d, AvgPool2d
 from tinytorch.core.transformers import TransformerBlock, LayerNorm
 from tinytorch.core.embeddings import Embedding, PositionalEncoding
-
-class Sequential:
-    """Simple sequential container for testing."""
-    def __init__(self, layers):
-        self.layers = layers
-    def __call__(self, x):
-        for layer in self.layers:
-            x = layer(x)
-        return x
-    def parameters(self):
-        params = []
-        for layer in self.layers:
-            if hasattr(layer, 'parameters'):
-                params.extend(layer.parameters())
-        return params
-
-class F:
-    """Functional interface for testing."""
-    @staticmethod
-    def relu(x):
-        from tinytorch.core.activations import ReLU
-        return ReLU()(x)
-    @staticmethod
-    def sigmoid(x):
-        from tinytorch.core.activations import Sigmoid
-        return Sigmoid()(x)
-    @staticmethod
-    def tanh(x):
-        from tinytorch.core.activations import Tanh
-        return Tanh()(x)
-    @staticmethod
-    def softmax(x, dim=-1):
-        from tinytorch.core.activations import Softmax
-        return Softmax()(x)
-    @staticmethod
-    def max_pool2d(x, kernel_size):
-        from tinytorch.core.spatial import MaxPool2d
-        return MaxPool2d(kernel_size)(x)
-    @staticmethod
-    def avg_pool2d(x, kernel_size):
-        from tinytorch.core.spatial import AvgPool2d
-        return AvgPool2d(kernel_size)(x)
-    @staticmethod
-    def flatten(x, start_dim=1):
-        import numpy as np
-        shape = x.shape
-        new_shape = shape[:start_dim] + (np.prod(shape[start_dim:]),)
-        return x.reshape(*new_shape)
 
 
 class ForwardPassTester:
@@ -105,7 +58,7 @@ class ForwardPassTester:
 def test_linear_forward():
     """Test Linear layer forward pass."""
     layer = Linear(10, 5)
-    x = Tensor(np.random.randn(3, 10))
+    x = Tensor(rng.standard_normal((3, 10)))
     y = layer(x)
     assert y.shape == (3, 5)
 
@@ -113,7 +66,7 @@ def test_linear_forward():
 def test_conv2d_forward():
     """Test Conv2d forward pass."""
     layer = Conv2d(3, 16, kernel_size=3)
-    x = Tensor(np.random.randn(2, 3, 32, 32))
+    x = Tensor(rng.standard_normal((2, 3, 32, 32)))
     y = layer(x)
     assert y.shape == (2, 16, 30, 30)
 
@@ -121,7 +74,7 @@ def test_conv2d_forward():
 def test_conv2d_with_padding():
     """Test Conv2d with padding."""
     layer = Conv2d(3, 16, kernel_size=3, padding=1)
-    x = Tensor(np.random.randn(2, 3, 32, 32))
+    x = Tensor(rng.standard_normal((2, 3, 32, 32)))
     y = layer(x)
     assert y.shape == (2, 16, 32, 32)  # Same size with padding=1
 
@@ -129,7 +82,7 @@ def test_conv2d_with_padding():
 def test_conv2d_with_stride():
     """Test Conv2d with stride."""
     layer = Conv2d(3, 16, kernel_size=3, stride=2)
-    x = Tensor(np.random.randn(2, 3, 32, 32))
+    x = Tensor(rng.standard_normal((2, 3, 32, 32)))
     y = layer(x)
     assert y.shape == (2, 16, 15, 15)  # (32-3)/2 + 1 = 15
 
@@ -138,14 +91,14 @@ def test_conv2d_with_stride():
 def test_relu_forward():
     """Test ReLU activation."""
     x = Tensor(np.array([[-1, 0, 1], [2, -3, 4]]))
-    y = F.relu(x)
+    y = ReLU()(x)
     assert y.shape == x.shape
 
 
 def test_sigmoid_forward():
     """Test Sigmoid activation."""
-    x = Tensor(np.random.randn(2, 3))
-    y = F.sigmoid(x)
+    x = Tensor(rng.standard_normal((2, 3)))
+    y = Sigmoid()(x)
     assert y.shape == x.shape
     # Check sigmoid bounds
     assert np.all(y.data >= 0) and np.all(y.data <= 1)
@@ -153,8 +106,8 @@ def test_sigmoid_forward():
 
 def test_tanh_forward():
     """Test Tanh activation."""
-    x = Tensor(np.random.randn(2, 3))
-    y = F.tanh(x)
+    x = Tensor(rng.standard_normal((2, 3)))
+    y = Tanh()(x)
     assert y.shape == x.shape
     # Check tanh bounds
     assert np.all(y.data >= -1) and np.all(y.data <= 1)
@@ -162,8 +115,8 @@ def test_tanh_forward():
 
 def test_softmax_forward():
     """Test Softmax activation."""
-    x = Tensor(np.random.randn(2, 10))
-    y = F.softmax(x, dim=-1)
+    x = Tensor(rng.standard_normal((2, 10)))
+    y = Softmax()(x)
     assert y.shape == x.shape
     # Check softmax sums to 1
     sums = np.sum(y.data, axis=-1)
@@ -173,29 +126,29 @@ def test_softmax_forward():
 # Test pooling operations
 def test_maxpool2d_forward():
     """Test MaxPool2d."""
-    x = Tensor(np.random.randn(2, 16, 32, 32))
-    y = F.max_pool2d(x, kernel_size=2)
+    x = Tensor(rng.standard_normal((2, 16, 32, 32)))
+    y = MaxPool2d(kernel_size=2)(x)
     assert y.shape == (2, 16, 16, 16)
 
 
 def test_avgpool2d_forward():
     """Test AvgPool2d."""
-    x = Tensor(np.random.randn(2, 16, 32, 32))
-    y = F.avg_pool2d(x, kernel_size=2)
+    x = Tensor(rng.standard_normal((2, 16, 32, 32)))
+    y = AvgPool2d(kernel_size=2)(x)
     assert y.shape == (2, 16, 16, 16)
 
 
 # Test reshape operations
 def test_flatten_forward():
     """Test flatten operation."""
-    x = Tensor(np.random.randn(2, 3, 4, 5))
-    y = F.flatten(x, start_dim=1)
+    x = Tensor(rng.standard_normal((2, 3, 4, 5)))
+    y = x.reshape(x.shape[0], -1)
     assert y.shape == (2, 60)  # 3*4*5 = 60
 
 
 def test_reshape_forward():
     """Test reshape operation."""
-    x = Tensor(np.random.randn(2, 3, 4))
+    x = Tensor(rng.standard_normal((2, 3, 4)))
     y = x.reshape(6, 4)
     assert y.shape == (6, 4)
 
@@ -204,22 +157,37 @@ def test_reshape_forward():
 def test_layernorm_forward():
     """Test LayerNorm."""
     layer = LayerNorm(128)
-    x = Tensor(np.random.randn(2, 10, 128))
+    x = Tensor(rng.standard_normal((2, 10, 128)))
     y = layer(x)
     assert y.shape == x.shape
 
 
 def test_batchnorm_forward():
-    """Test BatchNorm (if implemented)."""
-    # Skip if not implemented
-    try:
-        from tinytorch.nn import BatchNorm1d
-        layer = BatchNorm1d(128)
-        x = Tensor(np.random.randn(32, 128))
-        y = layer(x)
-        assert y.shape == x.shape
-    except ImportError:
-        pass  # BatchNorm not implemented yet
+    """BatchNorm2d normalizes per channel in training and uses running stats in eval."""
+    from tinytorch.core.spatial import BatchNorm2d
+
+    layer = BatchNorm2d(4, eps=1e-5, momentum=0.1)
+    data = rng.standard_normal((8, 4, 5, 5)) * 3.0 + 2.0
+    y = layer(Tensor(data))
+    assert y.shape == data.shape
+
+    # Training mode: gamma=1, beta=0, so each channel is standardized with
+    # its own batch statistics.
+    mean = data.mean(axis=(0, 2, 3), keepdims=True)
+    var = data.var(axis=(0, 2, 3), keepdims=True)
+    expected = (data - mean) / np.sqrt(var + 1e-5)
+    np.testing.assert_allclose(y.data, expected, rtol=1e-5, atol=1e-5)
+
+    # Running statistics moved one momentum step from (0, 1) toward the batch.
+    np.testing.assert_allclose(layer.running_mean, 0.1 * mean.ravel(), rtol=1e-6, atol=1e-8)
+    np.testing.assert_allclose(layer.running_var, 0.9 + 0.1 * var.ravel(), rtol=1e-6, atol=1e-8)
+
+    # Eval mode: normalize with the frozen running statistics, not the batch.
+    layer.eval()
+    y_eval = layer(Tensor(data))
+    rm = layer.running_mean.reshape(1, 4, 1, 1)
+    rv = layer.running_var.reshape(1, 4, 1, 1)
+    np.testing.assert_allclose(y_eval.data, (data - rm) / np.sqrt(rv + 1e-5), rtol=1e-5, atol=1e-5)
 
 
 # Test complex architectures
@@ -232,7 +200,7 @@ def test_sequential_forward():
         ReLU(),
         Linear(30, 5)
     ])
-    x = Tensor(np.random.randn(4, 10))
+    x = Tensor(rng.standard_normal((4, 10)))
     y = model(x)
     assert y.shape == (4, 5)
 
@@ -244,14 +212,15 @@ def test_mlp_forward():
             self.fc1 = Linear(784, 256)
             self.fc2 = Linear(256, 128)
             self.fc3 = Linear(128, 10)
+            self.relu = ReLU()
 
         def forward(self, x):
-            x = F.relu(self.fc1(x))
-            x = F.relu(self.fc2(x))
+            x = self.relu(self.fc1(x))
+            x = self.relu(self.fc2(x))
             return self.fc3(x)
 
     model = MLP()
-    x = Tensor(np.random.randn(32, 784))  # MNIST batch
+    x = Tensor(rng.standard_normal((32, 784)))  # MNIST batch
     y = model.forward(x)
     assert y.shape == (32, 10)
 
@@ -262,20 +231,22 @@ def test_cnn_forward():
         def __init__(self):
             self.conv1 = Conv2d(1, 32, 3)
             self.conv2 = Conv2d(32, 64, 3)
+            self.pool = MaxPool2d(2)
+            self.relu = ReLU()
             self.fc1 = Linear(64 * 5 * 5, 128)
             self.fc2 = Linear(128, 10)
 
         def forward(self, x):
-            x = F.relu(self.conv1(x))
-            x = F.max_pool2d(x, 2)
-            x = F.relu(self.conv2(x))
-            x = F.max_pool2d(x, 2)
-            x = F.flatten(x, start_dim=1)
-            x = F.relu(self.fc1(x))
+            x = self.relu(self.conv1(x))
+            x = self.pool(x)
+            x = self.relu(self.conv2(x))
+            x = self.pool(x)
+            x = x.reshape(x.shape[0], -1)
+            x = self.relu(self.fc1(x))
             return self.fc2(x)
 
     model = CNN()
-    x = Tensor(np.random.randn(16, 1, 28, 28))  # MNIST batch
+    x = Tensor(rng.standard_normal((16, 1, 28, 28)))  # MNIST batch
     y = model.forward(x)
     assert y.shape == (16, 10)
 
@@ -302,7 +273,7 @@ def test_transformer_forward():
             return x.reshape(batch, seq, 1000)
 
     model = SimpleTransformer()
-    x = Tensor(np.random.randint(0, 1000, (4, 20)))  # Token batch
+    x = Tensor(rng.integers(0, 1000, (4, 20)))  # Token batch
     y = model.forward(x)
     assert y.shape == (4, 20, 1000)
 
@@ -313,16 +284,17 @@ def test_residual_block_forward():
         def __init__(self, channels):
             self.conv1 = Conv2d(channels, channels, 3, padding=1)
             self.conv2 = Conv2d(channels, channels, 3, padding=1)
+            self.relu = ReLU()
 
         def forward(self, x):
             identity = x
-            out = F.relu(self.conv1(x))
+            out = self.relu(self.conv1(x))
             out = self.conv2(out)
             out = out + identity  # Residual connection
-            return F.relu(out)
+            return self.relu(out)
 
     block = ResidualBlock(64)
-    x = Tensor(np.random.randn(2, 64, 16, 16))
+    x = Tensor(rng.standard_normal((2, 64, 16, 16)))
     y = block.forward(x)
     assert y.shape == x.shape
 

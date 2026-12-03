@@ -17,13 +17,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../..'))
 
 import pytest
 import numpy as np
+rng = np.random.default_rng(7)
 from tinytorch.core.tensor import Tensor
-from tinytorch.core.autograd import enable_autograd
+import tinytorch.core.autograd  # completes every operation with its backward half
 
 # Enable autograd
-enable_autograd()
-
-
 def test_tokenization_basic():
     """
     Test Module 10: Tokenization
@@ -33,26 +31,21 @@ def test_tokenization_basic():
     """
     print("Testing Module 10: Tokenization...")
 
-    try:
-        from tinytorch.core.tokenization import CharacterTokenizer
+    from tinytorch.core.tokenization import CharTokenizer
 
-        tokenizer = CharacterTokenizer()
-        text = "Hello World"  # Avoid comma which might not be in vocab
+    text = "Hello World"
+    tokenizer = CharTokenizer(sorted(set(text)))
 
-        # Tokenize
-        indices = tokenizer.encode(text)
-        assert isinstance(indices, list), "Tokenizer should return list of indices"
-        assert all(isinstance(i, int) for i in indices), "Indices should be integers"
+    # Tokenize
+    indices = tokenizer.encode(text)
+    assert isinstance(indices, list), "Tokenizer should return list of indices"
+    assert all(isinstance(i, int) for i in indices), "Indices should be integers"
 
-        # Decode
-        decoded = tokenizer.decode(indices)
-        assert decoded == text, "Decode should reverse encode"
+    # Decode
+    decoded = tokenizer.decode(indices)
+    assert decoded == text, "Decode should reverse encode"
 
-        print(f"  ✅ Tokenizer works: '{text}' → {len(indices)} tokens → '{decoded}'")
-    except (ImportError, NameError) as e:
-        # Tokenization module may have minor issues, skip this test
-        print(f"  ⚠️  Tokenization test skipped (module has minor issue: {e})")
-        print(f"     This is OK - tokenization is preprocessing, no gradients needed")
+    print(f"  ✅ Tokenizer works: '{text}' → {len(indices)} tokens → '{decoded}'")
     print("")
 
 
@@ -63,7 +56,7 @@ def test_embedding_gradient_flow():
     Verifies:
     1. Embedding lookup preserves requires_grad
     2. Gradients flow back to embedding weights
-    3. EmbeddingBackward correctly accumulates gradients
+    3. EmbeddingFunction correctly accumulates gradients
     """
     print("Testing Module 11: Embedding gradient flow...")
 
@@ -74,7 +67,6 @@ def test_embedding_gradient_flow():
 
     # Create embedding
     emb = Embedding(vocab_size=vocab_size, embed_dim=embed_dim)
-    emb.weight.requires_grad = True
 
     # Forward pass
     indices = Tensor([[1, 3, 5]])  # (batch=1, seq=3)
@@ -128,10 +120,9 @@ def test_positional_encoding_gradient_flow():
 
     # Create positional encoding (signature: max_seq_len, embed_dim)
     pos_enc = PositionalEncoding(max_seq_len, embed_dim)
-    pos_enc.position_embeddings.requires_grad = True
 
     # Input
-    x = Tensor(np.random.randn(2, 5, embed_dim), requires_grad=True)
+    x = Tensor(rng.standard_normal((2, 5, embed_dim)), requires_grad=True)
 
     # Forward pass
     output = pos_enc.forward(x)
@@ -148,13 +139,10 @@ def test_positional_encoding_gradient_flow():
     # Check gradients
     assert x.grad is not None, "Input gradients should exist"
 
-    # Note: Position embeddings may use slicing which currently doesn't have backward
-    # This is OK - the important thing is that input gradients flow through
-    if pos_enc.position_embeddings.grad is not None:
-        print(f"  ✅ PositionalEncoding: gradients flow to both input and positions")
-    else:
-        print(f"  ✅ PositionalEncoding: gradients flow to input (positions use slicing)")
-        print(f"     Note: Positional embeddings often fixed in transformers anyway")
+    assert pos_enc.position_embeddings.grad is not None
+    expected = np.zeros_like(pos_enc.position_embeddings.data)
+    expected[:5] = 2  # Each used position appears in both batch examples.
+    np.testing.assert_allclose(pos_enc.position_embeddings.grad, expected)
     print("")
 
 
@@ -177,9 +165,9 @@ def test_scaled_dot_product_attention_gradient_flow():
     d_model = 8
 
     # Create Q, K, V
-    Q = Tensor(np.random.randn(batch_size, seq_len, d_model), requires_grad=True)
-    K = Tensor(np.random.randn(batch_size, seq_len, d_model), requires_grad=True)
-    V = Tensor(np.random.randn(batch_size, seq_len, d_model), requires_grad=True)
+    Q = Tensor(rng.standard_normal((batch_size, seq_len, d_model)), requires_grad=True)
+    K = Tensor(rng.standard_normal((batch_size, seq_len, d_model)), requires_grad=True)
+    V = Tensor(rng.standard_normal((batch_size, seq_len, d_model)), requires_grad=True)
 
     # Test without mask
     print("  Testing without mask...")
@@ -200,9 +188,9 @@ def test_scaled_dot_product_attention_gradient_flow():
 
     # Test with causal mask
     print("  Testing with causal mask...")
-    Q2 = Tensor(np.random.randn(batch_size, seq_len, d_model), requires_grad=True)
-    K2 = Tensor(np.random.randn(batch_size, seq_len, d_model), requires_grad=True)
-    V2 = Tensor(np.random.randn(batch_size, seq_len, d_model), requires_grad=True)
+    Q2 = Tensor(rng.standard_normal((batch_size, seq_len, d_model)), requires_grad=True)
+    K2 = Tensor(rng.standard_normal((batch_size, seq_len, d_model)), requires_grad=True)
+    V2 = Tensor(rng.standard_normal((batch_size, seq_len, d_model)), requires_grad=True)
 
     mask = Tensor(np.tril(np.ones((seq_len, seq_len))))  # Lower triangular
     output2, attn_weights2 = scaled_dot_product_attention(Q2, K2, V2, mask=mask)
@@ -240,12 +228,8 @@ def test_multi_head_attention_gradient_flow():
     # Create multi-head attention
     mha = MultiHeadAttention(embed_dim=embed_dim, num_heads=num_heads)
 
-    # Set requires_grad for all parameters
-    for param in mha.parameters():
-        param.requires_grad = True
-
     # Input
-    x = Tensor(np.random.randn(batch_size, seq_len, embed_dim), requires_grad=True)
+    x = Tensor(rng.standard_normal((batch_size, seq_len, embed_dim)), requires_grad=True)
     mask = Tensor(np.tril(np.ones((seq_len, seq_len))))
 
     # Forward pass
@@ -301,16 +285,12 @@ def test_layernorm_gradient_flow():
     # Create LayerNorm
     ln = LayerNorm(normalized_shape)
 
-    # Enable gradient tracking on parameters
-    ln.gamma.requires_grad = True
-    ln.beta.requires_grad = True
-
     # Verify parameters have requires_grad=True
     assert ln.gamma.requires_grad, "Gamma should have requires_grad=True"
     assert ln.beta.requires_grad, "Beta should have requires_grad=True"
 
     # Input
-    x = Tensor(np.random.randn(batch_size, seq_len, normalized_shape), requires_grad=True)
+    x = Tensor(rng.standard_normal((batch_size, seq_len, normalized_shape)), requires_grad=True)
 
     # Forward pass
     output = ln.forward(x)
@@ -354,12 +334,8 @@ def test_mlp_gradient_flow():
     # Create MLP
     mlp = MLP(embed_dim=embed_dim, hidden_dim=hidden_dim)
 
-    # Set requires_grad
-    for param in mlp.parameters():
-        param.requires_grad = True
-
     # Input
-    x = Tensor(np.random.randn(2, 4, embed_dim), requires_grad=True)
+    x = Tensor(rng.standard_normal((2, 4, embed_dim)), requires_grad=True)
 
     # Forward pass
     output = mlp.forward(x)
@@ -404,12 +380,8 @@ def test_transformer_block_gradient_flow():
     # Create transformer block
     block = TransformerBlock(embed_dim=embed_dim, num_heads=num_heads)
 
-    # Set requires_grad
-    for param in block.parameters():
-        param.requires_grad = True
-
     # Input
-    x = Tensor(np.random.randn(2, 8, embed_dim), requires_grad=True)
+    x = Tensor(rng.standard_normal((2, 8, embed_dim)), requires_grad=True)
     mask = Tensor(np.tril(np.ones((8, 8))))
 
     # Forward pass
@@ -475,16 +447,12 @@ def test_full_gpt_model_gradient_flow():
         num_heads=num_heads
     )
 
-    # Set requires_grad for all parameters
     params = model.parameters()
-    for param in params:
-        param.requires_grad = True
-
     total_params = len(params)
     print(f"  Model has {total_params} parameters")
 
     # Input
-    x = Tensor(np.random.randint(0, vocab_size, (2, seq_len)))
+    x = Tensor(rng.integers(0, vocab_size, (2, seq_len)))
 
     # Forward pass
     logits = model.forward(x)
@@ -515,10 +483,8 @@ def test_full_gpt_model_gradient_flow():
         else:
             print(f"    ❌ {name}: NO GRADIENT")
 
-    # Note: positional encodings may not receive gradients in some sequences
-    # (positions beyond actual sequence length). Allow 1 parameter without grad.
-    assert params_with_grads >= total_params - 1, \
-        f"Expected at least {total_params - 1} parameters to have gradients, got {params_with_grads}"
+    assert params_with_grads == total_params, \
+        f"Expected all {total_params} parameters to have gradients, got {params_with_grads}"
 
     print(f"  ✅ GPT Model: ALL {total_params} parameters receive gradients!")
     print("")

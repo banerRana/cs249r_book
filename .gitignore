@@ -17,9 +17,13 @@ eggs/
 lib/
 lib64/
 parts/
+!books/*/parts/
 sdist/
 var/
-wheels/
+# Labs ship a pinned mlsysim wheel for Pyodide; ignore other wheel drops here.
+labs/wheels/*
+!labs/wheels/mlsysim-0.3.0-py3-none-any.whl
+!labs/wheels/mlsysbook_labs-0.1.0-py3-none-any.whl
 share/python-wheels/
 *.egg-info/
 .installed.cfg
@@ -64,6 +68,7 @@ ENV/
 env.bak/
 venv.bak/
 bin/
+!site/newsletter/bin/
 include/
 lib/
 lib64/
@@ -81,28 +86,33 @@ site/.venv/
 *.swp
 *.swo
 *~
-.DS_Store
 
 # Jupyter Book / Quarto build artifacts
-book/_build/
-book/quarto/_build/
-book/quarto/**/*.html
-book/quarto/**/._*_xref.json
-book/quarto/**/*_files/
-book/quarto/**/*.backup.*
-site/_build/
+books/_build/
+books/_output/
+books/_quarto.yml
+# The `binder` CLI writes books/_quarto.yml and books/index.qmd as per-build
+# copies of a config and the selected volume's canonical entry point.
+# Never commit index.qmd: a stale copy can put another volume's content
+# on the current volume's homepage.
+books/index.qmd
+books/**/*.html
+books/**/._*_xref.json
+books/**/*_files/
+books/**/*.backup.*
+books/*_figures.txt
+books/_build/tmp/
+# Quarto auxiliary figure dirs for the TinyTorch Quarto site — the
+# website project renders through the .qmd files once and leaves
+# `<stem>_files/` caches next to each source. They're regenerated on
+# demand and confuse the sibling PDF book project's cleanup step.
+tinytorch/guide/**/*_files/
+tinytorch/book/**/*_files/
 docs/_build/
-
-# NBGrader - assignments are dynamically generated via 'tito nbgrader generate'
-# Only ignore student submissions and grading outputs, not source/release (for now)
-assignments/autograded/
-assignments/feedback/
-assignments/submitted/
-# Note: assignments/source/ and assignments/release/ are kept in git for now
-# but should be regenerated with 'tito nbgrader generate' when modules change
 
 # Logs
 *.log
+binder/tools/scripts/testing/logs/
 
 # LaTeX build artifacts
 *.aux
@@ -115,7 +125,20 @@ assignments/submitted/
 *.toc
 *.lof
 *.lot
+# makeindex intermediates; kept on disk since latex-clean: false (2026-09-02)
+*.idx
+*.ilg
+*.ind
 *.pdf
+diagram-*.svg
+# Callout icon PDFs needed for PDF builds (and parallel worktree builds)
+!books/shared/assets/images/icons/callouts/*.pdf
+# MLSys·im docs: tutorial slide PDFs are committed; mlsysim-paper.pdf is built by
+# CI (mlsysim-publish-live.yml cp's pdf-artifacts/paper.pdf into place at deploy).
+!mlsysim/docs/tutorial_module*.pdf
+# StaffML paper: figure PDFs shipped from SVG / generate_figures (not the compiled paper)
+!staffml/paper/fig-*.pdf
+!staffml/paper/figures/fig-*.pdf
 
 # Database
 *.db
@@ -123,23 +146,41 @@ assignments/submitted/
 
 # OS
 .DS_Store
+._*
 Thumbs.db
+.envrc
 
 # Temporary files
 *.tmp
 *.temp
 
+# Binary design sources
+*.ai
+
 # Backup files
 *.bak
 *.backup
 
-# AI assistant configs (symlinks to external AIConfigs repo, not tracked)
+# Misc. configurations
 .claude
 .claude/
 .cursor
 .cursor/
 .cursor~HEAD
+.gemini
+.gemini/
 .ai/
+.codex
+.codex/
+AGENTS.md
+GEMINI.md
+CODEX.md
+
+# MLSysBook extension working directories (worktrees, reports, logs)
+.mlsysbook/
+
+# Binder layout diagnostics (PDF/table/figure contact sheets and generated QMD)
+binder/.layout/
 
 # Project specific
 tito-cli.log
@@ -149,47 +190,31 @@ COMMIT_LOG.txt
 .tito/
 
 # Downloaded datasets (not source-controlled, too large)
-data/
-datasets/
+/data/
+/datasets/
 milestones/datasets/
 
 # BUT: Include TinyTorch's curated educational datasets (tiny, ship-with-repo)
 !datasets/tinydigits/
+!datasets/tinypy/
 !datasets/tinytalks/
 !datasets/tinymnist/
+!datasets/tinyshakespeare/
+!tinytorch/datasets/tinyshakespeare/
 !datasets/README.md
+!datasets/DATASHEET.md
 !datasets/DATASET_ANALYSIS.md
+!mlsysim/mlsysim/datasets/
 
-# Temporary AI-generated reports (not permanent project docs)
-MODULE_REVIEW_REPORT_*.md
-MODULE_STATUS_SUMMARY.md
-**/*_SUMMARY.md
-**/*_REPORT*.md
-**/*_ANALYSIS.md
-**/*_VERIFICATION.md
-**/*_CHECKLIST.md
-**/*_FIXES*.md
-**/*_CHANGES*.md
-**/*_COMPLETE.md
-**/*_RECOMMENDATIONS.md
-**/*_BEFORE_AFTER.md
-**/*_OUTPUTS.md
-**/*_UPDATE.md
-**/*_STATUS.md
-**/*_MAP.md
-**/*_GUIDE.md
-**/*_FINDINGS.md
-**/*_PLAN.md
-**/*_COMPARISON.md
-**/*_REVIEW*.md
-**/*_MATRIX.md
-**/*_INVENTORY.md
-**/*_ASSESSMENT.md
+# BUT: Include StaffML app source directories
+!staffml/app/src/data/
+!staffml/app/src/lib/
+
+# Temporary generated files
+progress.json
 **/VERIFY_*.py
 **/NEW_CITATIONS.bib
 **/proposed_figures.tex
-progress.json
-modules/HASATTR_*.md
 
 # Generated notebooks (built from src/*.py source files)
 # The modules/ directory contains generated notebooks for learners
@@ -203,15 +228,297 @@ docs/chapters/modules/*
 
 # Site build artifacts
 site/_build/
-.envrc
 
 # Generated tinytorch package (auto-generated from src/ via nbdev_export)
 # Single source of truth: src/*/*.py files
-# Note: This pattern is for inside tinytorch/, not at repo root
 tinytorch/tinytorch/*
 !tinytorch/tinytorch/README.md
 
 # Generated benchmark outputs
 .tito/benchmarks/
 
+# Misc. generated files
 /.luarc.json
+books/index.idx
+books/index.ilg
+books/index.ind
+books/*.idx
+books/*.ilg
+books/*.ind
+CLAUDE.md
+
+# Newsletter drafts: tracked in git on feature branches, but `draft: true` in
+# frontmatter keeps them invisible in the rendered site listing. Drafts should
+# live on feature branches and only merge to dev when moved to posts/.
+
+/.quarto/
+# Quarto scratch dirs anywhere in the tree. Replaces the two per-chapter
+# .gitignore files removed 2026-09-07 (only 2 of ~50 chapter dirs had one).
+**/.quarto/
+**/*.quarto_ipynb*
+**/.quarto-studio.yml
+**/.reviews/
+# Review and gap-analysis working documents stay out of the repo
+/reviews/
+
+# Quarto / mlsysim rendered site output
+_build/
+mlsysim/docs/assets/*
+!mlsysim/docs/assets/images/
+mlsysim/docs/site_libs/
+mlsysim/docs/**/*.html
+
+# mlsysim scratch / test plans
+mlsysim/test_*.yaml
+mlsysim/check_*.py
+# Local uv lockfile; CI uses pip from pyproject.toml, not `uv sync --locked`
+mlsysim/uv.lock
+# Same for the repo root: CI installs requirements.txt with pip, so a root
+# uv.lock is only a byproduct of running `uv` locally. Tracking it made
+# Dependabot raise alerts against versions nothing installs.
+/uv.lock
+
+# Marimo session state (local to each user)
+**/__marimo__/session/
+
+# Slides Quarto build cache
+slides/.quarto/
+
+# Internal planning docs, review notes, and AI prompts (not public)
+labs/plans/
+site/newsletter/CONTENT_PLAN.md
+
+# Session handoff / resume artifacts. These capture local worktree paths,
+# branch state, and session scaffolding, none of which belongs in a
+# public repo. Keep working state out of the tree; durable design docs get a
+# real name and no session header.
+*_HANDOFF.md
+*_RESUME*.md
+CLAUDE_RESUME*.md
+*_TASKS.md
+*_todo.md
+
+# Release-review working tree: tracking docs, manifests, prompts, and
+# per-pass output dirs from the multi-pass release audit. Local-only.
+/review/
+
+# Auto-regenerated on every `news pull` / publish-live render. Tracking it
+# in git would create cherry-pick conflicts every time it drifts (subscriber
+# count, issue count) without adding any signal — pull.py rewrites it from
+# scratch each run.
+site/newsletter/_stats.yml
+mlsysim/mlsysim/core/optimization/PLAN.md
+books/vol1/REVIEW_NOTES.md
+books/vol2/context_notes.md
+binder/tools/review_prompts.md
+binder/tools/scripts/figure_narrative_audit.md
+binder/tools/scripts/tbl_lst_narrative_audit.md
+
+# One-off scripts in repo root
+/fix_*.py
+/apply_*.py
+/test_*.py
+/find_*.py
+/generate_*.py
+/check_*.py
+/cut_*.py
+/sharpen_*.py
+
+# Generation logs (from quiz/question generation scripts)
+generation_log*.txt
+
+# PID files
+flash_pid.txt
+*.pid
+
+# Resized image thumbnails (generated by build scripts)
+*.resized
+
+# Generated reports and state snapshots
+# Default output from binder/tools/audit/scan.py (repo root)
+/audit-ledger.json
+binder/tools/baseline_state.json
+binder/tools/scripts/reference_check_report.txt
+
+# Timestamped audit run output — regenerated on demand, never committed
+binder/tools/audit/out/
+# Audit-ledger output (regenerated by `binder check` runs)
+binder/tools/audit/audit-ledger-*.json
+
+# Stray patch.py files at repo root (from one-off bib fix runs)
+/patch.py
+
+# TinyTorch user-local config
+tinytorch/.tinytorch/
+
+# Next.js
+.next/
+node_modules/
+
+# LaTeX layout preview rasterizations (regenerate with pdftoppm)
+staffml/paper/layout-review/
+
+# Local PDF page exports for layout review (not part of the LaTeX source)
+staffml/paper/page-*.png
+
+# StaffML paper: LaTeX/BibTeX outputs (rebuild with make paper or pdflatex + bibtex)
+# (Global *.aux / *.log / *.pdf also apply; listed here so intent is obvious.)
+staffml/paper/paper.pdf
+staffml/paper/paper.aux
+staffml/paper/paper.log
+staffml/paper/paper.out
+staffml/paper/paper.bbl
+staffml/paper/paper.blg
+
+# Debug dump from SVG parsing experiments
+staffml/paper/svg_structure.txt
+
+# Output dirs from release-prep audit scripts and SVG audit artefacts (ephemeral, not committed)
+/.audit/
+/_audit/
+
+# Editorial audit reports (internal scratch; not committed to the book repo)
+books/shared/audits/
+
+# Math-rendering audit artifacts (binder/tools/audit/math_render/*.py); regenerated on demand
+/audit-math-report.json
+/audit-math-report.md
+/audit-pdf-report.json
+/audit-pdf-report.md
+/audit-pdf-spot-check.md
+/audit-pdf-output/
+
+# StaffML corpus.json — build artifact regenerated from YAML by
+# `vault build --local-json`. Kept locally for offline development
+# and static-export deploys; production uses the Cloudflare D1 worker.
+# Pre-commit / CI workflows generate it on demand; not tracked in repo.
+staffml/vault/corpus.json
+staffml/app/src/data/corpus.json
+
+# SocratiQ bundle — build artefact produced by `socratiq/` Vite build
+# (`npm --prefix socratiq run build:vite`), which copies the output into
+# `binder/tools/scripts/socratiQ/`, where the tracked bundle.js lives. The
+# bundle is ~7 MB and has accumulated ~57 MB across 7 historical versions.
+# Going forward, the bundle should be regenerated rather than re-committed.
+# (This rule does NOT untrack the existing tracked bundle.js — that cleanup
+# is a separate, coordinated change. It only stops *new* drops from being
+# added by accident.)
+books/tools/scripts/socratiQ/bundle.js
+binder/tools/scripts/socratiQ/bundle.js
+# Generic bundle.js anywhere under scripts/ai_menu/dist/ (legacy build path
+# from issue #1175 — no longer in HEAD but defensively excluded).
+scripts/ai_menu/dist/bundle.js
+scripts/ai_menu/dist/*.bundle.js
+
+# vault-cli check output — dump from `vault check` runs, regenerated on demand
+staffml/vault-cli/check_results.json
+
+# Math audit reports — ephemeral, not committed
+/audit/
+
+# Generated dataset CSV — not committed; regenerated locally during chapter work.
+# Has slipped into staging via `git add vol1/` multiple times; explicit ignore
+# prevents recurrence.
+all_ai_models.csv
+books/vol1/nn_computation/all_ai_models.csv
+books/all_ai_models.csv
+books/data/all_ai_models.csv
+
+# Fmt / notation audit scratch outputs (one-off queues; summarize in docs)
+binder/tools/audit/fmt/*_adjudication_queue.txt
+/build_log.txt
+/scripts/converge_precision.py
+/scripts/debug_precision.py
+/scripts/fix_ml_systems.py
+/scripts/refine_ml_systems.py
+/scripts/remove_allow_zero.py
+/scripts/remove_drop_zero_robust.py
+/scripts/restore_precision.py
+/scripts/surgical_fix_ml_systems.py
+/scripts/test_ml_systems_values.py
+/scripts/unblock_build.py
+/scripts/dashboard_server.py
+/scripts/orchestrate_chapter_drafting.py
+/drafts/
+/drafts_vol3_archive/
+/vol3_legacy_archive/
+/MASTER_TEXTBOOK_OUTLINE*.md
+
+# Campaign and audit ledgers do not belong at the repo root.
+AUDIT_FINDINGS.md
+
+# Ephemeral scratch directories
+scratch/
+**/scratch/
+books/*/scratch/
+
+# Quarto generated site_libs and html in docs
+site_libs/
+**/site_libs/
+mlsysim/docs/**/*_files/
+mlperf-edu/docs/**/*.html
+mlperf-edu/docs/**/*_files/
+
+# htmlbook xref build artifacts (regenerated per render)
+._htmlbook_xref.json
+**/._htmlbook_xref.json
+
+# Iterative chapter expander checkpoints
+.expander_checkpoints/
+**/.expander_checkpoints/
+
+# Chapter verification ledgers are regenerated working state, not source.
+binder/tools/audit/artifacts/chapter_html_audit.*
+binder/tools/audit/artifacts/chapter_pdf_audit.*
+
+# Tool caches and local review scratch
+.ruff_cache/
+**/_reviews/
+**/_pedagogical_seminar/
+
+# LEGO verify pipeline run reports (regenerated on every run)
+binder/tools/audit/artifacts/lego_cells_verify_report.json
+binder/tools/audit/artifacts/lego_prose_coherence_report.json
+
+# Per-checkout build lock written by `binder build`
+.binder-build.lock
+
+# Concept maps and taxonomy outputs are regenerated by `./binder/binder concepts build`.
+/site/taxonomy/
+/taxonomy/catalog.json
+/taxonomy/maps/
+/taxonomy/volumes/
+/taxonomy/concepts.json
+/taxonomy/concept-map.dot
+/taxonomy/concept-map.svg
+/books/vol*/*/concepts-generated/
+
+/taxonomy/atlas.html
+# field-preview.html was retired 2026-11-16; stale local copies stay ignored.
+/taxonomy/field-preview.html
+/taxonomy/field-data.json
+/taxonomy/field-all.svg
+/taxonomy/field-overview.svg
+/taxonomy/field-all.dot
+/taxonomy/field-overview.dot
+/taxonomy/field-focus/
+
+/taxonomy/taxonomy.ttl
+/taxonomy/concept/
+/taxonomy/relation/
+/taxonomy/scheme/
+/taxonomy/dataset/
+/taxonomy/taxonomy-reference.md
+
+/taxonomy/framework-data.json
+/taxonomy/framework-table.csv
+/taxonomy/framework-reference.md
+/taxonomy/framework-*.svg
+/taxonomy/downloads/
+
+# Local editorial review links and session notes
+/vol*_review.md
+/RESUME.md
+
+# Scratch output from figure drafting
+candidate_plots/

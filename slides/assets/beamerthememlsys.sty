@@ -1,0 +1,691 @@
+% =============================================================================
+% beamerthememlsys.sty — ML Systems Lecture Slide Theme
+% =============================================================================
+% Custom Beamer theme for the ML Systems textbook lecture series.
+% White background, crimson accents, section navigation dots,
+% branded footer with logos, chapter context throughout.
+%
+% Usage in .tex:
+%   \usepackage{beamerthememlsys}
+%   \mlsyssetup{
+%     volume = {Volume I},
+%     chapter = {Chapter 1},
+%     chaptertitle = {Introduction},
+%   }
+% =============================================================================
+
+\ProvidesPackage{beamerthememlsys}[2026/10/16 ML Systems Lecture Theme v2.0]
+
+\RequirePackage{tikz}
+\RequirePackage{graphicx}
+\RequirePackage{calc}
+\RequirePackage{setspace}
+\RequirePackage[most]{tcolorbox}
+% QR code on the title slide (the volume's free online book). Guarded so a TeX
+% install without qrcode still builds every deck, just without the code.
+\IfFileExists{qrcode.sty}{\RequirePackage{qrcode}}{}
+
+% =============================================================================
+% BASE THEME
+% =============================================================================
+% Use metropolis as the base, then override everything we need.
+\usetheme[
+  progressbar=none,          % We use our own frametitle underline
+  numbering=fraction,
+  block=fill,
+  sectionpage=none,          % We handle section pages ourselves (numbered)
+]{metropolis}
+
+% --- Notes for frames the theme builds (title, section, focus) ---
+% Beamer ignores a \note placed between frames, so a deck gives the note for
+% a theme-built frame first, with \mlsysnote{...}, and the theme puts it in.
+\newcommand{\mlsys@pendingnote}{}
+\newcommand{\mlsysnote}[1]{\gdef\mlsys@pendingnote{#1}}
+\newcommand{\mlsys@flushnote}{%
+  \ifx\mlsys@pendingnote\@empty\else
+    \expandafter\note\expandafter{\mlsys@pendingnote}%
+    \global\let\mlsys@pendingnote\@empty
+  \fi}
+
+% --- Section pages as numbered frames ---
+\AtBeginSection{%
+  \begin{frame}[c]
+    \sectionpage
+    \mlsys@flushnote
+  \end{frame}
+}
+
+% =============================================================================
+% COLORS
+% =============================================================================
+
+% --- Brand ---
+\definecolor{crimson}{HTML}{A51C30}          % Vol 1 primary (Harvard Crimson)
+\definecolor{darkcrimson}{HTML}{7A1020}
+\definecolor{lightcrimson}{HTML}{D83A56}
+\definecolor{ethblue}{HTML}{1F407A}          % Vol 2 primary (ETH Blue)
+\definecolor{amethyst}{HTML}{581C87}         % Vol 3 primary
+\definecolor{emeraldpine}{HTML}{1A4D3E}      % Vol 4 primary
+
+% --- Volume accent: the theme uses only these two names; \mlsyssetup{volume=}
+%     sets them, so a deck never hard-codes its volume's color. ---
+\colorlet{mlsysaccent}{crimson}
+\colorlet{mlsysaccentdark}{darkcrimson}
+
+% --- Semantic (matching SVG style guide) ---
+\definecolor{computeblue}{HTML}{CFE2F3}
+\definecolor{computestroke}{HTML}{4A90C4}
+\definecolor{datagreen}{HTML}{D4EDDA}
+\definecolor{datastroke}{HTML}{3D9E5A}
+\definecolor{routingorange}{HTML}{FDEBD0}
+\definecolor{routingstroke}{HTML}{C87B2A}
+\definecolor{errorfill}{HTML}{F9D6D5}
+\definecolor{errorstroke}{HTML}{CC4444}
+
+% --- Text ---
+\definecolor{darktext}{HTML}{1A1A2E}
+\definecolor{midgray}{HTML}{555555}
+\definecolor{lightgray}{HTML}{999999}
+\definecolor{vlightgray}{HTML}{CCCCCC}
+
+% --- Apply to Beamer elements ---
+\setbeamercolor{normal text}{fg=darktext, bg=white}
+\setbeamercolor{background canvas}{bg=white}
+\setbeamercolor{palette primary}{bg=mlsysaccent, fg=white}
+\setbeamercolor{frametitle}{bg=mlsysaccent, fg=white}
+\setbeamercolor{progress bar}{fg=mlsysaccent}
+\setbeamercolor{title separator}{fg=mlsysaccent}
+\setbeamercolor{alerted text}{fg=mlsysaccent}
+
+% Blocks
+\setbeamercolor{block title}{bg=mlsysaccent!12, fg=darktext}
+\setbeamercolor{block body}{bg=mlsysaccent!4, fg=darktext}
+\setbeamercolor{block title alerted}{bg=errorfill, fg=errorstroke}
+\setbeamercolor{block body alerted}{bg=errorfill!30, fg=darktext}
+\setbeamercolor{block title example}{bg=datagreen, fg=datastroke}
+\setbeamercolor{block body example}{bg=datagreen!30, fg=darktext}
+
+% Navigation
+\setbeamercolor{section in head/foot}{fg=white, bg=mlsysaccent}
+\setbeamercolor{subsection in head/foot}{fg=white, bg=mlsysaccentdark}
+\setbeamercolor{mini frame}{fg=mlsysaccent, bg=mlsysaccent!20}
+
+% =============================================================================
+% CONFIGURATION INTERFACE
+% =============================================================================
+
+\newcommand{\mlsysvolume}{Volume I}
+\newcommand{\mlsyschapter}{Chapter 1}
+\newcommand{\mlsyschaptertitle}{Introduction}
+\newcommand{\mlsyslogopath}{../assets/img/logo-mlsysbook.png}
+\newcommand{\mlsysinstlogo}{../assets/img/logo-harvard.png}
+
+\newcommand{\mlsyskit}{../../assets/kit/vol1}
+\newcommand{\mlsyslayer}{}
+\RequirePackage{keyval}
+\newcommand{\mlsysbookurl}{https://mlsysbook.ai/vol1/}
+\newcommand{\mlsys@setaccent}[2]{%
+  \colorlet{mlsysaccent}{#1}\colorlet{mlsysaccentdark}{#1!75!black}%
+  \renewcommand{\mlsyskit}{../../assets/kit/vol#2}%
+  \renewcommand{\mlsysbookurl}{https://mlsysbook.ai/vol#2/}}
+\newcommand{\mlsyssetup}[1]{%
+  \setkeys{mlsys}{#1}%
+  \mlsys@applyaccent
+}
+\def\mlsys@volI{Volume I}\def\mlsys@volII{Volume II}
+\def\mlsys@volIII{Volume III}\def\mlsys@volIV{Volume IV}
+\newcommand{\mlsys@applyaccent}{%
+  \ifx\mlsysvolume\mlsys@volI   \mlsys@setaccent{crimson}{1}\fi
+  \ifx\mlsysvolume\mlsys@volII  \mlsys@setaccent{ethblue}{2}\fi
+  \ifx\mlsysvolume\mlsys@volIII \mlsys@setaccent{amethyst}{3}\fi
+  \ifx\mlsysvolume\mlsys@volIV  \mlsys@setaccent{emeraldpine}{4}\fi
+}
+\define@key{mlsys}{volume}{\def\mlsysvolume{#1}}
+\define@key{mlsys}{chapter}{\renewcommand{\mlsyschapter}{#1}}
+\define@key{mlsys}{chaptertitle}{\renewcommand{\mlsyschaptertitle}{#1}}
+\define@key{mlsys}{logo}{\renewcommand{\mlsyslogopath}{#1}}
+\define@key{mlsys}{instlogo}{\renewcommand{\mlsysinstlogo}{#1}}
+% layer = the stack layer this lecture lives on (hardware, frameworks, models,
+% training, serving, operations, applications, data); empty for overview
+% lectures. Section dividers show the stack with this layer highlighted.
+\define@key{mlsys}{layer}{\renewcommand{\mlsyslayer}{#1}}
+% dividerstack = true | whole: section dividers put the stack in a right-hand
+% column, drawn for that slot so its labels stay legible (kit divstack_*).
+% true lights this lecture's layer (the whole stack if layer is empty);
+% whole lights every layer, for lectures that span the stack. Left out, the
+% divider keeps its classic look (small corner stack when layer is set).
+\newcommand{\mlsys@divstack}{}
+\define@key{mlsys}{dividerstack}[true]{\def\mlsys@divstack{#1}}
+
+% =============================================================================
+% NAVIGATION: Section name bar — no dots, just names
+% =============================================================================
+
+% Kill mini frames so only section names appear
+\setbeamertemplate{mini frame}{}
+\setbeamertemplate{mini frame in current section}{}
+\setbeamertemplate{mini frame in current subsection}{}
+
+% Section names stay (students need to know which topic they are on): the
+% current section is bold white, the others dimmed, at a readable 7 pt.
+% Under the bar, a thin progress line shows how far through the lecture we are.
+\setbeamerfont{section in head/foot}{size=\fontsize{7}{8}\selectfont}
+\setbeamertemplate{section in head/foot}{\textbf{\insertsectionhead}}
+\setbeamertemplate{section in head/foot shaded}{\color{white!62}\insertsectionhead}
+\setbeamertemplate{headline}{%
+  \begin{beamercolorbox}[wd=\paperwidth, ht=2.9ex, dp=1.1ex, center]{section in head/foot}%
+    {\usebeamerfont{section in head/foot}\strut\insertsectionnavigationhorizontal{0.96\paperwidth}{}{}}%
+  \end{beamercolorbox}%
+  \nointerlineskip
+  \begin{tikzpicture}[x=\paperwidth, y=1pt]
+    \fill[white] (0,2.2) rectangle (1,3.0);
+    \fill[vlightgray!60] (0,0) rectangle (1,2.2);
+    \pgfmathsetmacro{\mlsysprogress}{min(1,\insertframenumber/max(1,\inserttotalframenumber))}
+    \fill[mlsysaccent] (0,0) rectangle (\mlsysprogress,2.2);
+  \end{tikzpicture}%
+}
+
+% =============================================================================
+% FOOTER: Clean, minimal, branded (no navigation — that's in the header)
+% =============================================================================
+
+\setbeamertemplate{footline}{%
+  % Thin accent line
+  \begin{beamercolorbox}[wd=\paperwidth, ht=0.3pt]{palette primary}%
+  \end{beamercolorbox}%
+  \begin{beamercolorbox}[wd=\paperwidth, ht=2.8ex, dp=1.2ex, leftskip=0.7em, rightskip=0.7em]{normal text}%
+    % Left: book logo + title
+    \raisebox{-0.2ex}{\includegraphics[height=2ex]{\mlsyslogopath}}%
+    \hspace{0.3em}%
+    {\fontsize{6}{7}\selectfont\textcolor{lightgray}{Machine Learning Systems \textperiodcentered{} \mlsysvolume{} \textperiodcentered{} \mlsyschapter: \mlsyschaptertitle}}%
+    \hfill%
+    % Right: where the book lives, page number, institution logo
+    {\fontsize{6}{7}\selectfont\textcolor{lightgray}{mlsysbook.ai}}\hspace{0.6em}%
+    {\fontsize{7}{8}\selectfont\textcolor{midgray}{\insertframenumber\,/\,\inserttotalframenumber}}%
+    \hspace{0.3em}%
+    \raisebox{-0.3ex}{\includegraphics[height=2.2ex]{\mlsysinstlogo}}%
+  \end{beamercolorbox}%
+}
+
+% Disable bottom navigation symbols (the old-school Beamer icons)
+\setbeamertemplate{navigation symbols}{}
+
+% =============================================================================
+% SECTION PAGE (Vertically centered, modern, with progress)
+% =============================================================================
+
+% Counter for total sections (set manually or auto-count)
+\newcounter{mlsystotalsections}
+\setcounter{mlsystotalsections}{6}  % Override per deck
+
+% \mlsysdivider{question}{read line} before a \section sets the divider's
+% subtitle and the "Read" line for that one section page.
+\newcommand{\mlsys@divq}{}\newcommand{\mlsys@divread}{}
+\newcommand{\mlsysdivider}[2]{\renewcommand{\mlsys@divq}{#1}\renewcommand{\mlsys@divread}{#2}}
+
+% The divider's text block (classic: centered on the page, 0.8 paperwidth).
+\newcommand{\mlsys@divtext}[1]{%
+      \begin{minipage}{#1}
+        \centering
+        {\small\textcolor{lightgray}{\MakeUppercase{\mlsysvolume{} \textbar{} \mlsyschapter}}}\\[0.4cm]
+        {\fontsize{30}{36}\selectfont\bfseries\textcolor{mlsysaccent}{\insertsectionhead}}\\[0.5cm]
+        {\color{mlsysaccent}\rule{3cm}{1.2pt}}%
+        \ifx\mlsys@divq\@empty\else\\[0.45cm]{\large\textcolor{darktext}{\mlsys@divq}}\fi
+        \ifx\mlsys@divread\@empty\else\\[0.35cm]{\small\textcolor{midgray}{Read: \mlsys@divread}}\fi
+      \end{minipage}}
+% Which divider stack file to show, or empty for the classic divider.
+\def\mlsys@false{false}\def\mlsys@whole{whole}
+\newcommand{\mlsys@divfile}{}
+\newcommand{\mlsys@pickdivfile}{%
+  \gdef\mlsys@divfile{}%
+  \ifx\mlsys@divstack\@empty\else\ifx\mlsys@divstack\mlsys@false\else
+    \ifx\mlsys@divstack\mlsys@whole \gdef\mlsys@divfile{all}%
+    \else\ifx\mlsyslayer\@empty \gdef\mlsys@divfile{all}%
+    \else \xdef\mlsys@divfile{\mlsyslayer}\fi\fi
+    \IfFileExists{\mlsyskit/divstack_\mlsys@divfile.pdf}{}{\gdef\mlsys@divfile{}}%
+  \fi\fi}
+
+\setbeamertemplate{section page}{%
+  \mlsys@pickdivfile
+  \begin{tikzpicture}[remember picture, overlay]
+    % Large ghost section number for visual depth
+    \node[anchor=south east, xshift=-0.3cm, yshift=0.3cm, opacity=0.04]
+      at (current page.south east) {%
+      \fontsize{140}{140}\selectfont\bfseries\textcolor{darktext}{\thesection}%
+    };
+    \ifx\mlsys@divfile\@empty
+    \mlsys@classicdivider
+    \else
+    % Opted in: the stack in a right-hand column at a legible size, the
+    % text centered in the space to its left, so the two never collide.
+    \node[anchor=east, xshift=-0.7cm, yshift=-0.1cm] at (current page.east) {%
+      \includegraphics[height=5.0cm]{\mlsyskit/divstack_\mlsys@divfile.pdf}};
+    \node[anchor=center, xshift=-2.6cm] at (current page.center) {%
+      \mlsys@divtext{0.6\paperwidth}};
+    \fi
+  \end{tikzpicture}%
+  \global\let\mlsys@divq\@empty\global\let\mlsys@divread\@empty
+}
+\newcommand{\mlsys@classicdivider}{%
+    % The stack, with this lecture's layer highlighted
+    \ifx\mlsyslayer\@empty\else
+    \node[anchor=north east, xshift=-0.5cm, yshift=-0.9cm, opacity=0.9]
+      at (current page.north east) {%
+      \IfFileExists{\mlsyskit/stack_\mlsyslayer.pdf}{%
+        \includegraphics[height=2.2cm]{\mlsyskit/stack_\mlsyslayer.pdf}}{}};
+    \fi
+    % Centered content
+    \node[anchor=center] at (current page.center) {%
+      \mlsys@divtext{0.8\paperwidth}%
+    };}
+
+% =============================================================================
+% TYPOGRAPHY & SPACING
+% =============================================================================
+\setstretch{1.1}
+
+% =============================================================================
+% FRAME MARGINS (applied consistently to title + body)
+% =============================================================================
+\setbeamersize{text margin left=0.5cm, text margin right=0.5cm}
+
+% =============================================================================
+% FRAME TITLE (Floating style — white bg with thin underline)
+% =============================================================================
+\setbeamercolor{frametitle}{bg=white, fg=darktext}
+\setbeamertemplate{frametitle}{%
+  \vspace{0.3cm}%
+  \insertframetitle%
+  \par\vspace{-0.15cm}%
+  {\color{mlsysaccent!25}\rule{\textwidth}{0.5pt}}%
+}
+
+% =============================================================================
+% LIST STYLING (Modern squares and triangles)
+% =============================================================================
+\setbeamertemplate{itemize item}{\raisebox{0.15ex}{\color{mlsysaccent}\scriptsize$\blacksquare$}}
+\setbeamertemplate{itemize subitem}{\raisebox{0.2ex}{\color{mlsysaccent!60}\tiny$\blacktriangleright$}}
+\setbeamertemplate{enumerate item}{\small\bfseries\color{mlsysaccent}\insertenumlabel.}
+
+% =============================================================================
+% CARD-STYLE CALLOUTS (tcolorbox — modern replacement for blocks)
+% =============================================================================
+\newtcolorbox{mlsyscard}[2][]{%
+  enhanced,
+  sharp corners,
+  boxrule=0pt,
+  frame hidden,
+  borderline west={2.5pt}{0pt}{#2},
+  colback=#2!5,
+  left=0.8em, right=0.8em, top=0.4em, bottom=0.4em,
+  fontupper=\small\raggedright,
+  #1
+}
+
+% =============================================================================
+% FOCUS FRAME (Dark background for key equations — numbered)
+% =============================================================================
+\newcommand{\mlsysfocus}[2]{%
+  {%
+  \setbeamercolor{background canvas}{bg=mlsysaccentdark}%
+  \setbeamercolor{normal text}{fg=white}%
+  \setbeamercolor{section in head/foot}{fg=white!50, bg=mlsysaccentdark}%
+  \setbeamercolor{palette primary}{bg=white!20}%
+  \setbeamertemplate{footline}{%
+    \begin{beamercolorbox}[wd=\paperwidth, ht=2.8ex, dp=1.2ex, rightskip=0.7em]{normal text}%
+      \hfill{\fontsize{7}{8}\selectfont\textcolor{white!50}{\insertframenumber\,/\,\inserttotalframenumber}}%
+      \hspace{0.3em}%
+    \end{beamercolorbox}%
+  }%
+  \begin{frame}[c]
+    \centering
+    \begin{minipage}{0.8\paperwidth}
+      \centering
+      {\color{white!50}\rule{2cm}{0.8pt}}\\[0.5cm]
+      {\huge\bfseries\color{white} #1}\\[0.5cm]
+      {\large\color{white!85} #2}\\[0.5cm]
+      {\color{white!50}\rule{2cm}{0.8pt}}
+    \end{minipage}
+    \mlsys@flushnote
+  \end{frame}
+  }%
+}
+
+% =============================================================================
+% CUSTOM COMMANDS
+% =============================================================================
+
+% --- Math shortcuts ---
+\newcommand{\Dvol}{D_{\text{vol}}}
+\newcommand{\Rpeak}{R_{\text{peak}}}
+\newcommand{\Llat}{L_{\text{lat}}}
+\newcommand{\Ttotal}{T_{\text{total}}}
+
+% --- Title slide (numbered) ---
+\newcommand{\mlsystitle}[3]{%
+  % #1 = title, #2 = subtitle, #3 = cover image path
+  {
+  \setbeamertemplate{headline}{}
+  \setbeamertemplate{footline}{%
+    \begin{beamercolorbox}[wd=\paperwidth, ht=0.6pt]{palette primary}\end{beamercolorbox}%
+  }
+  \begin{frame}[c]
+    \begin{columns}[T]
+      \begin{column}{0.60\textwidth}
+        \vspace{0.5cm}
+        {\footnotesize\textcolor{lightgray}{\MakeUppercase{\mlsysvolume{} \; | \; \mlsyschapter}}}\\[0.3cm]
+        {\Huge\bfseries\textcolor{mlsysaccent}{#1}}\\[0.2cm]
+        {\color{mlsysaccent}\rule{5cm}{0.5pt}}\\[0.3cm]
+        {\large #2}\\[0.5cm]
+        {\normalsize\textbf{\insertauthor}}\\[0.1cm]
+        {\small\textcolor{lightgray}{\insertinstitute}}\\[0.2cm]
+        {\footnotesize\textcolor{vlightgray}{\insertdate}}
+      \end{column}
+      \begin{column}{0.37\textwidth}
+        \vspace{0.3cm}
+        \if\relax\detokenize{#3}\relax\else
+        \IfFileExists{images/#3}{%
+          \includegraphics[width=\textwidth]{images/#3}%
+        }{%
+          \IfFileExists{#3}{%
+            \includegraphics[width=\textwidth]{#3}%
+          }{}%
+        }%
+        \fi
+      \end{column}
+    \end{columns}
+    % Logos at bottom
+    \vfill
+    \begin{tikzpicture}[remember picture, overlay]
+      % Both logos sit bottom right, under the cover column, so a long
+      % thesis in the left column never runs into a logo.
+      \node[anchor=south east, xshift=-0.7cm, yshift=0.5cm] at (current page.south east) {%
+        \includegraphics[height=1.0cm]{\mlsyslogopath}\hspace{0.4cm}%
+        \includegraphics[height=1.0cm]{\mlsysinstlogo}%
+      };
+      % Above the logos, under the cover: the free book, for anyone in the room
+      % or holding a copy of the slides. The cover is width-limited, so this
+      % corner stays clear however long the title and thesis run.
+      \node[anchor=south east, xshift=-0.7cm, yshift=1.75cm, inner sep=0pt] at (current page.south east) {%
+        \parbox[b]{3.2cm}{\raggedleft\fontsize{6.5}{7.6}\selectfont
+          \textcolor{midgray}{Free book, slides and study sheets}\\
+          \href{\mlsysbookurl}{\textcolor{mlsysaccent}{\textbf{mlsysbook.ai}}}\\
+          \href{https://github.com/harvard-edge/cs249r_book}{\textcolor{midgray}{Star it on GitHub}}}%
+        \ifdefined\qrcode\hspace{0.22cm}\raisebox{\depth}{\href{\mlsysbookurl}{\qrcode[height=0.85cm, level=M, nolink]{\mlsysbookurl}}}\fi
+      };
+    \end{tikzpicture}
+    \mlsys@flushnote
+  \end{frame}
+  }
+}
+
+% --- Concept highlight (inline, no block padding) ---
+\newcommand{\mlsysconcept}[2]{%
+  % #1 = title, #2 = body
+  {\textcolor{mlsysaccent}{\textbf{#1}} \; #2}%
+}
+
+% --- Alert inline (for pitfalls/fallacies without block) ---
+\newcommand{\mlsysalert}[2]{%
+  % #1 = title, #2 = body
+  {\textcolor{errorstroke}{\textbf{#1}} \; #2}%
+}
+
+% --- Insight inline (for examples/tips without block) ---
+\newcommand{\mlsysinsight}[2]{%
+  % #1 = title, #2 = body
+  {\textcolor{datastroke}{\textbf{#1}} \; #2}%
+}
+
+% --- Footer citation (tiny, gray, right-aligned above footer) ---
+\newcommand{\mlsyscite}[1]{%
+  \begin{tikzpicture}[remember picture, overlay]
+    \node[anchor=south east, xshift=-3.5cm, yshift=0.45cm,
+          font=\fontsize{5}{6}\selectfont\color{vlightgray}]
+      at (current page.south east) {#1};
+  \end{tikzpicture}%
+}
+
+% --- Code listing box ---
+\newtcolorbox{mlsyscode}{%
+  enhanced,
+  sharp corners,
+  boxrule=0pt,
+  frame hidden,
+  borderline west={2pt}{0pt}{midgray},
+  colback=vlightgray!30,
+  left=0.6em, right=0.6em, top=0.3em, bottom=0.3em,
+  fontupper=\small\ttfamily
+}
+
+% --- References slide helper ---
+\newcommand{\mlsysref}[2]{%
+  % #1 = citation key, #2 = description
+  {\small\textcolor{mlsysaccent}{\textbf{[#1]}} #2}\\[0.2cm]%
+}
+
+% --- Backup/Appendix section divider ---
+\newcommand{\mlsysbackup}{%
+  {%
+  \setbeamertemplate{headline}{}%
+  \setbeamertemplate{footline}{%
+    \begin{beamercolorbox}[wd=\paperwidth, ht=0.3pt]{normal text}%
+      {\color{midgray}\rule{\paperwidth}{0.3pt}}%
+    \end{beamercolorbox}%
+    \begin{beamercolorbox}[wd=\paperwidth, ht=2.8ex, dp=1.2ex, leftskip=0.7em, rightskip=0.7em]{normal text}%
+      \raisebox{-0.2ex}{\includegraphics[height=2ex]{\mlsyslogopath}}%
+      \hspace{0.3em}%
+      {\fontsize{6}{7}\selectfont\textcolor{lightgray}{Machine Learning Systems \textperiodcentered{} \mlsysvolume{} \textperiodcentered{} \mlsyschapter: \mlsyschaptertitle{} \textperiodcentered{} \textit{Backup}}}%
+      \hfill%
+      {\fontsize{7}{8}\selectfont\textcolor{midgray}{\insertframenumber\,/\,\inserttotalframenumber}}%
+      \hspace{0.3em}%
+      \raisebox{-0.3ex}{\includegraphics[height=2.2ex]{\mlsysinstlogo}}%
+    \end{beamercolorbox}%
+  }%
+  \begin{frame}[c]
+    \centering
+    \begin{minipage}{0.8\paperwidth}
+      \centering
+      {\small\textcolor{lightgray}{\MakeUppercase{\mlsysvolume{} \textbar{} \mlsyschapter}}}\\[0.4cm]
+      {\fontsize{30}{36}\selectfont\bfseries\textcolor{midgray}{Backup Slides}}\\[0.5cm]
+      {\color{midgray}\rule{3cm}{1.2pt}}%
+    \end{minipage}
+  \end{frame}
+  }%
+  \setbeamertemplate{headline}{%
+    \begin{beamercolorbox}[wd=\paperwidth, ht=2.4ex, dp=1ex, center]{normal text}%
+      \colorbox{midgray!20}{\makebox[\dimexpr\paperwidth-2\fboxsep][c]{%
+        {\fontsize{5}{6}\selectfont\strut\textcolor{midgray}{%
+          \mlsysvolume{} \textbar{} \mlsyschapter: \mlsyschaptertitle{} \textbar{} Backup}}%
+      }}%
+    \end{beamercolorbox}%
+  }%
+  \setbeamertemplate{frametitle}{%
+    \vspace{0.3cm}%
+    \insertframetitle%
+    \par\vspace{-0.15cm}%
+    {\color{midgray!40}\rule{\textwidth}{0.5pt}}%
+  }%
+}
+
+% =============================================================================
+% SHARED HELPERS (every deck uses these; decks do not redefine them)
+% =============================================================================
+
+% --- Image with a placeholder if the file is missing. Provided at begin
+%     document, so older decks that define their own \safeimg still compile. ---
+\newcommand{\mlsys@safeimg}[2][width=\textwidth,keepaspectratio]{%
+  \IfFileExists{images/#2}{\includegraphics[#1]{#2}}{%
+    \IfFileExists{#2}{\includegraphics[#1]{#2}}{%
+      \fbox{\parbox[c][2.5cm][c]{0.85\linewidth}{%
+        \centering\footnotesize\textcolor{midgray}{[Missing image]}}}}}}
+\AtBeginDocument{\providecommand{\safeimg}{\mlsys@safeimg}}
+
+% --- Image credit: small gray line at the bottom left, above the footer ---
+\newcommand{\mlsyscredit}[1]{%
+  \begin{tikzpicture}[remember picture, overlay]
+    \node[anchor=south west, xshift=0.5cm, yshift=0.62cm, inner sep=0pt,
+          font=\fontsize{5}{6}\selectfont\color{lightgray}]
+      at (current page.south west) {#1};
+  \end{tikzpicture}%
+}
+
+% --- Step figure: shows <name><k>.pdf on overlay k; the handout shows the last ---
+%     \mlsyssteps[width=...]{\mlsyskit/machine_step}{4}
+\newcommand{\mlsyssteps}[3][width=\textwidth,keepaspectratio]{%
+  \foreach \mlsys@k in {1,...,#3}{%
+    \ifnum\mlsys@k<#3\relax
+      \only<\mlsys@k|handout:0>{\includegraphics[#1]{#2\mlsys@k}}%
+    \else
+      \only<\mlsys@k-|handout:1>{\includegraphics[#1]{#2\mlsys@k}}%
+    \fi}%
+}
+
+% --- Shared photo by name: \mlsysphoto[opts]{nvidia-h100-pcie.jpg} ---
+\newcommand{\mlsysphotos}{../../assets/photos}
+\newcommand{\mlsysphoto}[2][width=\textwidth,keepaspectratio]{%
+  \includegraphics[#1]{\mlsysphotos/#2}}
+
+% --- Kit figure by name: \mlsyskitfig[opts]{stack_training} ---
+\newcommand{\mlsyskitfig}[2][width=\textwidth,keepaspectratio]{%
+  \includegraphics[#1]{\mlsyskit/#2}}
+
+% --- The map slide: the stack with one layer highlighted, as a full frame ---
+\newcommand{\mlsysmap}[2]{%
+  % #1 = layer (or "roadmap"), #2 = frame title
+  \begin{frame}{#2}
+    \centering
+    \IfFileExists{\mlsyskit/stack_#1.pdf}{%
+      \includegraphics[height=5.6cm,keepaspectratio]{\mlsyskit/stack_#1.pdf}}{}%
+  \end{frame}%
+}
+
+% --- Book semantic colors by name (figure-visual-language.md) ---
+\definecolor{BlueLine}{HTML}{006395}\definecolor{BlueL}{HTML}{D1E6F3}
+\definecolor{OrangeLine}{HTML}{E67817}\definecolor{OrangeL}{HTML}{FCE4CC}
+\definecolor{GreenLine}{HTML}{008F45}\definecolor{GreenL}{HTML}{D4EFDF}
+\definecolor{VioletLine}{HTML}{7E317B}\definecolor{VioletL}{HTML}{E6D4E5}
+\definecolor{RedLine}{HTML}{CB202D}\definecolor{RedL}{HTML}{F5D2D5}
+\definecolor{BrownLine}{HTML}{78492A}\definecolor{BrownL}{HTML}{E3D3C8}
+
+% --- Presenter & study note helpers (defined globally so all build modes compile) ---
+% \mlsysnotemeta{2 min}{Core} or \mlsysnotemeta{2 min}{Optional --- cut for 50-min class}
+\newcommand{\mlsysnotemeta}[2]{%
+  {\fontsize{7.5}{9}\selectfont\bfseries\textcolor{mlsysaccent}{#1}}\hspace{0.45em}%
+  {\fontsize{7.5}{9}\selectfont\textcolor{midgray}{\textperiodcentered\ #2}}%
+  \par\vspace{0.15cm}%
+  {\color{mlsysaccent!40}\hrule height 0.5pt}%
+  \par\vspace{0.22cm}%
+}
+% Quiet italic margin cue inside \note{...}: \notecue{Check}{...}, \notecue{Watch for}{...}, \notecue{Next}{...}
+% \notecue{Teach}{...} holds instructor-only classroom mechanics (votes, pair
+% timing, what to say when the slide is skipped). The student notes build
+% (\def\mlsysstudentnotes{}) drops it; every other build shows it in gray.
+\def\mlsys@teachcue{Teach}
+\newcommand{\notecue}[2]{%
+  \def\mlsys@cuename{#1}%
+  \ifx\mlsys@cuename\mlsys@teachcue
+    \ifdefined\mlsysstudentnotes\else
+      \par\vspace{0.14cm}\noindent{\color{midgray}\textit{\textbf{In class:}}~#2}%
+    \fi
+  \else
+    \par\vspace{0.14cm}\noindent{\textit{\textbf{\textcolor{mlsysaccentdark}{#1:}}}}~#2%
+  \fi
+}
+
+% --- Study & Presenter Notes build (make notes): Portrait US Letter, slide on top, notes below ---
+\ifdefined\mlsysshownotes
+  \RequirePackage{pgfpages}
+  \pgfpagesdeclarelayout{mlsys printable notes}{
+    \edef\pgfpageoptionheight{27.94cm}
+    \edef\pgfpageoptionwidth{21.59cm}
+    \def\pgfpageoptionborder{0pt}
+  }{
+    \pgfpagesphysicalpageoptions{
+      logical pages=2,
+      physical height=\pgfpageoptionheight,
+      physical width=\pgfpageoptionwidth,
+      last logical shipout=1
+    }
+    % Logical page 1: 16:9 slide framed at top (19.0 cm x 10.69 cm; top margin 1.25 cm)
+    \pgfpageslogicalpageoptions{1}{
+      resized width=19.0cm,
+      resized height=10.69cm,
+      center=\pgfpoint{10.795cm}{21.345cm},
+      border code=\pgfsetlinewidth{0.6pt}\pgfsetstrokecolor{vlightgray}\pgfusepath{stroke}
+    }
+    % Logical page 2: Study & presenter notes aligned directly below (19.0 cm x 10.69 cm)
+    \pgfpageslogicalpageoptions{2}{
+      resized width=19.0cm,
+      resized height=10.69cm,
+      center=\pgfpoint{10.795cm}{9.85cm},
+      copy from=2
+    }
+  }
+  \setbeameroption{show notes on second screen=bottom}
+  \pgfpagesuselayout{mlsys printable notes}
+  % Align note text width (15.0 cm centered in 16.0 cm logical page) to the slide's 0.5 cm margins
+  \setbeamertemplate{note page}{%
+    \begin{tikzpicture}[remember picture, overlay]
+      \node[anchor=north west, xshift=0.5cm, yshift=-0.1cm, inner sep=0pt] at (current page.north west) {%
+        \begin{minipage}[t][8.65cm][t]{15.0cm}
+          \setlength{\parskip}{4.5pt}%
+          \setlength{\parindent}{0pt}%
+          \fontsize{8.4}{11.8}\selectfont\color{darktext}%
+          \insertnote
+          \vfill
+          {\color{vlightgray}\hrule height 0.4pt}\vspace{0.10cm}%
+          {\fontsize{6.3}{7.8}\selectfont\textcolor{lightgray}{%
+            Machine Learning Systems \textperiodcentered{} \mlsysvolume{} \textperiodcentered{} \mlsyschapter: \mlsyschaptertitle%
+            \hfill \ifdefined\mlsysstudentnotes Student Notes\else Study \& Presenter Notes\fi \textperiodcentered{} Slide \insertframenumber\,/\,\inserttotalframenumber}}%
+        \end{minipage}%
+      };
+    \end{tikzpicture}%
+  }
+\fi
+
+% --- Activity tag: \mlsysactivity{Predict}{2 min} inside an activity frame.
+%     A pill at the top right tells the room to switch from listening to doing.
+\newcommand{\mlsysactivity}[2]{%
+  \begin{tikzpicture}[remember picture, overlay]
+    \node[anchor=north east, xshift=-0.5cm, yshift=-0.78cm, fill=mlsysaccent, text=white,
+          rounded corners=6pt, inner xsep=7pt, inner ysep=3pt,
+          font=\scriptsize\bfseries] at (current page.north east)
+      {\MakeUppercase{#1}\ \textperiodcentered\ #2};
+  \end{tikzpicture}%
+}
+
+% --- Course-thread strip (Volume I goals slide): the dual mandate's two
+%     halves and the iron law's three factors; 1 fills a part this lecture
+%     works on, 0 leaves it outlined.
+%       \threadstrip{right}{fast}{D}{A}{M}     e.g. \threadstrip{0}{1}{0}{1}{0}
+%     \threadcell{0|1}{color}{label} is one cell. Provided at begin document,
+%     so a deck that still defines them locally keeps its own copy.
+\tikzset{threadcell/.style={rounded corners=3pt, inner xsep=3pt, inner ysep=2.5pt,
+  font=\scriptsize, text depth=0.25ex, text height=1.5ex}}
+\newcommand{\mlsys@threadcell}[3]{\ifnum#1=1\relax
+  \tikz[baseline=(c.base)]\node[threadcell, fill=#2, text=white, font=\scriptsize\bfseries](c){#3};%
+  \else\tikz[baseline=(c.base)]\node[threadcell, draw=#2!45, text=midgray](c){#3};\fi}
+\newcommand{\mlsys@threadstrip}[5]{{\centering\mbox{%
+  {\scriptsize\textcolor{midgray}{Dual mandate}}\enspace
+  \mlsys@threadcell{#1}{VioletLine}{Right}\,\mlsys@threadcell{#2}{VioletLine}{Fast enough}\quad
+  {\scriptsize\textcolor{midgray}{Iron law}}\enspace
+  \mlsys@threadcell{#3}{GreenLine}{Samples/Task (D)}\,{\footnotesize$\times$}\,%
+  \mlsys@threadcell{#4}{OrangeLine}{FLOPs/Sample (A)}\,{\footnotesize$\times$}\,%
+  \mlsys@threadcell{#5}{BlueLine}{Seconds/FLOP (M)}}\par}}
+% --- A goal line with a short thumbnail (0.8 cm), so a goals frame also holds
+%     the thread strip: \thumblinesm[size]{thumb.pdf}{text}; size defaults to
+%     \small (13b, 14, 14b); 12 and 12b used \normalsize.
+\newcommand{\mlsys@thumblinesm}[3][\small]{%
+  \begin{minipage}[c]{2.6cm}\centering\includegraphics[width=2.5cm,height=0.8cm,keepaspectratio]{#2}\end{minipage}%
+  \hspace{0.3cm}\begin{minipage}[c]{0.74\textwidth}\raggedright#1 #3\end{minipage}}
+\AtBeginDocument{%
+  \providecommand{\threadcell}{\mlsys@threadcell}%
+  \providecommand{\threadstrip}{\mlsys@threadstrip}%
+  \providecommand{\thumblinesm}{\mlsys@thumblinesm}}
+
+% --- Ragged-right table column: P{width} ---
+\RequirePackage{array}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+
+\endinput

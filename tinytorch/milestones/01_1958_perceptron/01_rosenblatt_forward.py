@@ -13,16 +13,15 @@ Using YOUR Tiny🔥Torch implementations, you'll build a perceptron with RANDOM 
 This milestone shows you WHY training is essential - the model won't work without it!
 
 ⚠️ IMPORTANT: This is NOT the trained version!
-- You've completed Modules 01-04 (Tensor, Activations, Layers, Losses)
-- You HAVEN'T learned training yet (Modules 05-07: Autograd, Optimizers, Training)
+- You've completed Modules 01-03 (Tensor, Activations, Layers, Losses)
+- You HAVEN'T learned training yet (Modules 06-08: Autograd, Optimizers, Training)
 - This milestone demonstrates the PROBLEM that training will solve
 
-✅ REQUIRED MODULES (Run after Module 04):
+✅ REQUIRED MODULES (Run after Module 03):
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   Module 01 (Tensor)        : YOUR data structure (gradients dormant for now)
   Module 02 (Activations)   : YOUR sigmoid activation function
   Module 03 (Layers)        : YOUR Linear layer with RANDOM weights
-  Module 04 (Losses)        : YOUR loss functions (for measuring failure)
   Data Generation           : Directly generated within this script
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
@@ -46,7 +45,7 @@ This milestone shows you WHY training is essential - the model won't work withou
       └────────────                    └────────────
         0   2   4                        0   2   4
 
-    ❌ Accuracy: ~50%                ❌ Accuracy: ~50%
+    ✅ Accuracy: 100%                ❌ Accuracy: 0% to 100%, by chance
        (What you hoped for)             (What random weights give you)
 
     WHY IS IT SO BAD?
@@ -65,31 +64,35 @@ This milestone shows you WHY training is essential - the model won't work withou
 
 🔍 KEY INSIGHTS (This Milestone):
 - ✅ Architecture works: Forward pass executes correctly
-- ❌ But it's useless: Random weights = random predictions (~50% accuracy)
+- ❌ But it's useless: Random weights = a random line, right or wrong by chance
 - 💡 The lesson: Building the model is easy; making it LEARN is the hard part
-- 🎯 Motivation: You NEED training (coming in Modules 05-07!)
+- 🎯 Motivation: You NEED training (coming in Modules 04-08!)
 
 📊 WHAT TO EXPECT (This Milestone):
 - Dataset: 10 linearly separable synthetic points (just for testing)
 - No training: Just forward pass with random weights
-- Expected accuracy: ~40-60% (essentially random guessing)
+- Expected accuracy: anything from 0% to 100%. The points are separable, so a
+  random line often lands all-right or all-backwards; neither is learning
 - Key takeaway: "My model doesn't work... yet!"
 
-🚀 WHAT COMES NEXT (After Module 07):
-- Same architecture, but WITH training
-- Expected accuracy: 95%+ on same problem
-- Training time: ~30 seconds
-- You'll see the SAME perceptron transform from useless → intelligent
+🚀 WHAT COMES NEXT:
+- Losses, autograd, optimizers, and training loops
+- Milestone 03 uses that full stack to solve XOR and train on TinyDigits
+- You'll see random weights become learned representations
 """
 
 import sys
+from pathlib import Path
 import os
 import numpy as np
+# Unseeded RNG: each run draws different cluster points so the demo lives up
+# to the on-screen "No random seed - each run will be different!" promise.
+rng = np.random.default_rng()
 import argparse
 
 # Add project root to path for correct tinytorch imports
 # This allows the script to be run from the root of the project
-sys.path.insert(0, os.getcwd())
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 # Import TinyTorch components YOU BUILT!
 from tinytorch.core.tensor import Tensor        # Module 01: YOU built this!
@@ -105,9 +108,9 @@ from rich.text import Text
 
 console = Console()
 
-# ============================================================================
-# 🎓 STUDENT CODE: This is what YOU built with Modules 01-03!
-# ============================================================================
+# =============================================================================
+# 🎓 ZONE 1: STUDENT CORE LEGO BRICKS (Model Architecture)
+# =============================================================================
 
 class Perceptron:
     """
@@ -141,9 +144,10 @@ class Perceptron:
         """PyTorch-style: model(x) calls forward(x)"""
         return self.forward(x)
 
-# ============================================================================
-# 📊 VISUALIZATION CODE: Rich CLI formatting (you can ignore this!)
-# ============================================================================
+
+# =============================================================================
+# 📊 ZONE 2: MILESTONE HARNESS & VALIDATION UX
+# =============================================================================
 
 def draw_network_architecture():
     """Draw the perceptron architecture using ASCII art."""
@@ -236,11 +240,50 @@ def visualize_data_points(X, y, predictions=None, weights=None):
 
     return "\n".join(lines)
 
-def press_enter_to_continue() :
-    if sys.stdin.isatty() and sys.stdout.isatty() :
-        try :
+def check_forward_against_numpy(model, X, predictions):
+    """Verify YOUR forward pass against the same math done in plain NumPy.
+
+    Reads the model's own weight and bias, computes sigmoid(X @ W + b) with
+    NumPy, and compares it to what YOUR Linear + Sigmoid produced. Returns
+    True on a match; prints a diagnosis and returns False otherwise.
+    """
+    W = np.asarray(model.linear.weight.data, dtype=np.float64)
+    b = np.asarray(model.linear.bias.data, dtype=np.float64)
+    expected = 1.0 / (1.0 + np.exp(-(X.astype(np.float64) @ W + b)))
+    got = np.asarray(predictions.data, dtype=np.float64)
+
+    if got.shape == expected.shape and np.allclose(got, expected, rtol=1e-4, atol=1e-6):
+        console.print("   [green]✓[/green] Forward pass matches sigmoid(X @ W + b) computed in NumPy\n")
+        return True
+
+    if got.shape != expected.shape:
+        detail = f"output shape {got.shape}, expected {expected.shape}"
+    else:
+        detail = f"largest difference {np.max(np.abs(got - expected)):.3g}"
+    console.print(Panel(
+        "[bold red]❌ YOUR forward pass does not compute sigmoid(X @ W + b)[/bold red]\n\n"
+        f"Compared against NumPy using the model's own weights: {detail}.\n"
+        f"  first outputs, yours: {np.round(got.flatten()[:3], 4)}\n"
+        f"  first outputs, NumPy: {np.round(expected.flatten()[:3], 4)}\n\n"
+        "Random weights make the ACCURACY random, but the arithmetic is\n"
+        "never random. Check:\n"
+        "  • Module 03 Linear.forward: returns x @ weight + bias\n"
+        "  • Module 02 Sigmoid.forward: returns 1 / (1 + exp(-x))\n"
+        "  • Both return a Tensor built from the computed values",
+        title="[red]Forward pass check FAILED[/red]",
+        border_style="red",
+    ))
+    return False
+
+
+def press_enter_to_continue():
+    """Pause in interactive sessions; skip in CI or non-interactive runs."""
+    if os.environ.get("TINYTORCH_NON_INTERACTIVE") == "1" or os.environ.get("CI") == "true":
+        return
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        try:
             console.input("\n[yellow]Press Enter to continue...[/yellow] ")
-        except EOFError :
+        except EOFError:
             pass
         console.print()
 
@@ -271,7 +314,7 @@ def main():
         "  • Each run gives [yellow]DIFFERENT[/yellow] results (no seed!)\n\n"
         "[bold cyan]The Key Lesson:[/bold cyan]\n"
         "  Building the model is easy. Making it [bold]LEARN[/bold] is hard.\n"
-        "  That's why you need Modules 04-07: Losses, Autograd, Optimizers, Training!"
+        "  That's why you need Modules 04-08: Losses, Autograd, Optimizers, Training!"
     )
     console.print(Panel(intro, title="[bold cyan]📖 Introduction[/bold cyan]", border_style="cyan"))
     press_enter_to_continue()
@@ -279,11 +322,11 @@ def main():
     # Step 1: Prepare synthetic data
     console.print("[bold]📊 Step 1: Preparing Data[/bold]")
     console.print("   Creating linearly separable clusters...")
-    console.print("   [dim]This is a SIMPLE problem - a trained model achieves 95%+ easily[/dim]")
+    console.print("   [dim]This is a SIMPLE problem - training is what makes it learn[/dim]")
     console.print("   [yellow]⚠️  No random seed - each run will be different![/yellow]")
 
-    cluster1 = np.random.normal([2, 2], 0.5, (5, 2))   # Class 1: top-right
-    cluster2 = np.random.normal([-2, -2], 0.5, (5, 2)) # Class 0: bottom-left
+    cluster1 = rng.normal([2, 2], 0.5, (5, 2))   # Class 1: top-right
+    cluster2 = rng.normal([-2, -2], 0.5, (5, 2)) # Class 0: bottom-left
     X = np.vstack([cluster1, cluster2]).astype(np.float32)
     y = np.array([1, 1, 1, 1, 1, 0, 0, 0, 0, 0], dtype=np.float32)  # True labels
 
@@ -296,8 +339,15 @@ def main():
 
     # Step 2: Create the Perceptron model with YOUR components
     console.print("[bold]🧠 Step 2: Building Model[/bold]")
-    console.print("   [yellow]⚠️  No training yet - you haven't learned Modules 05-07![/yellow]")
+    console.print("   [yellow]⚠️  No training yet - you haven't learned Modules 06-08![/yellow]")
     console.print("   🧠 Assembling perceptron with YOUR Tiny🔥Torch modules...")
+
+    # Locally rebind the layers module's RNG to an unseeded one so this demo's
+    # Linear weights differ on every run (the on-screen promise above). The
+    # default in tinytorch.core.layers is seeded for test reproducibility;
+    # we only override here, in this milestone script.
+    import tinytorch.core.layers as _layers
+    _layers.rng = np.random.default_rng()
 
     model = Perceptron(input_size=2, output_size=1)
 
@@ -316,6 +366,14 @@ def main():
 
     input_tensor = Tensor(X)
     predictions = model(input_tensor)
+
+    # Accuracy here is luck by design, so it cannot tell working code from
+    # broken code. What CAN be checked is the arithmetic: the model's output
+    # must equal sigmoid(X @ W + b) computed in plain NumPy from the model's
+    # OWN weights. A Linear that returns zeros, or a Sigmoid with the wrong
+    # formula, fails this check and the milestone exits 1.
+    if not check_forward_against_numpy(model, X, predictions):
+        return 1
 
     # Convert to binary predictions
     pred_classes = (predictions.data > 0.5).astype(int).flatten()
@@ -336,7 +394,13 @@ def main():
     results_table.add_row("Matches", match_str)
 
     # Determine status
-    if accuracy < 0.6:
+    if accuracy <= 0.2:
+        # Nearly every point on the wrong side: the random line happens to
+        # separate the classes, but with its sides swapped.
+        accuracy_display = f"[red]{accuracy:.1%} ❌ Boundary points the wrong way![/red]"
+        status = "FAILED"
+        status_color = "red"
+    elif accuracy < 0.6:
         accuracy_display = f"[red]{accuracy:.1%} ❌ Random Guessing![/red]"
         status = "FAILED"
         status_color = "red"
@@ -375,7 +439,7 @@ def main():
         f"  {decision_eq}\n\n"
         f"[bold]Decision Line:[/bold]\n"
         f"  {boundary_eq}\n"
-        f"  [dim](Everything above line → Class 1, below → Class 0)[/dim]"
+        f"  [dim](Class 1 where z > 0; Class 0 where z ≤ 0)[/dim]"
     )
     console.print(Panel(weights_content, title="[yellow]🔧 Model Parameters[/yellow]", border_style="yellow"))
     press_enter_to_continue()
@@ -383,7 +447,11 @@ def main():
     # Diagnosis
     if status == "FAILED":
         diagnosis = (
-            "[red]❌ The model is essentially guessing randomly[/red]\n"
+            ("[red]❌ Almost every prediction is wrong, which is still luck: the random line[/red]\n"
+             "[red]   splits the classes, but labels each side backwards[/red]\n"
+             if accuracy <= 0.2 else
+             "[red]❌ The model is essentially guessing randomly[/red]\n")
+            +
             "[red]❌ Random initialization = random decision boundary[/red]\n\n"
             "[bold cyan]💡 KEY INSIGHT:[/bold cyan] Building the architecture is easy.\n"
             "   Making it [bold]LEARN[/bold] is the hard part!"
@@ -413,15 +481,17 @@ def main():
 
     # Next steps
     next_steps = (
-        "[bold]Complete Modules 05-07 to unlock TRAINING:[/bold]\n\n"
+        "[bold]Complete Modules 04-08 to unlock TRAINING:[/bold]\n\n"
+        "  [cyan]•[/cyan] Module 04 (Losses):     Measure prediction errors\n"
+        "  [cyan]•[/cyan] Module 05 (DataLoader): Batch examples efficiently\n"
         "  [cyan]•[/cyan] Module 06 (Autograd):   Calculate gradients automatically\n"
         "  [cyan]•[/cyan] Module 07 (Optimizers): Update weights intelligently\n"
         "  [cyan]•[/cyan] Module 08 (Training):   Put it all together\n\n"
-        "[dim]Then return to this SAME perceptron and watch it achieve 95%+!\n"
-        "You'll see random → intelligent through the power of learning![/dim]"
+        "[dim]Then run Milestone 03 to solve XOR and train on TinyDigits with the full learning stack.[/dim]"
     )
     console.print(Panel(next_steps, title="[bold green]🚀 Next Steps[/bold green]", border_style="green"))
     press_enter_to_continue()
+    return 0
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

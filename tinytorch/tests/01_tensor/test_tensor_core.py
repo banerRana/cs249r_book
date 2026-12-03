@@ -21,6 +21,7 @@ WHAT STUDENTS LEARN:
 """
 
 import numpy as np
+rng = np.random.default_rng(7)
 import pytest
 import sys
 from pathlib import Path
@@ -112,7 +113,7 @@ class TestTensorCreation:
         ]
 
         for shape, description in test_cases:
-            data = np.random.randn(*shape)
+            data = rng.standard_normal(shape)
             t = Tensor(data)
             assert t.shape == shape, (
                 f"Shape mismatch for {description}.\n"
@@ -199,10 +200,7 @@ class TestTensorOperations:
         t2 = Tensor([[5, 6], [7, 8]])  # 2×2
 
         # Matrix multiplication using @ operator
-        if hasattr(t1, '__matmul__'):
-            result = t1 @ t2
-        else:
-            result = Tensor(t1.data @ t2.data)
+        result = t1 @ t2
 
         # Manual calculation:
         # [1*5+2*7, 1*6+2*8]   = [19, 22]
@@ -288,12 +286,9 @@ class TestTensorMemory:
 
         # Modifying original shouldn't affect t2
         original_data[0] = 999
-        if not np.shares_memory(t2.data, original_data):
-            assert t2.data[0] == 1, (
-                "Tensor should not share memory with input!\n"
-                "Modifying the original array changed the tensor.\n"
-                "This can cause hard-to-debug issues."
-            )
+        assert not np.shares_memory(t1.data, original_data)
+        assert t1.data[0] == 1, "Constructor must copy the input array"
+        assert t2.data[0] == 1
 
     def test_tensor_memory_efficiency(self):
         """
@@ -307,7 +302,7 @@ class TestTensorMemory:
         STUDENT LEARNING: Memory efficiency matters at scale.
         """
         # Create a 1000×1000 tensor (1 million elements)
-        data = np.random.randn(1000, 1000)
+        data = rng.standard_normal((1000, 1000))
         t = Tensor(data)
 
         assert t.shape == (1000, 1000)
@@ -339,18 +334,9 @@ class TestTensorReshaping:
         """
         t = Tensor(np.arange(12))  # [0, 1, 2, ..., 11]
 
-        if hasattr(t, 'reshape'):
-            reshaped = t.reshape(3, 4)
-            assert reshaped.shape == (3, 4), (
-                f"Reshape failed.\n"
-                f"  Original: {t.shape} (12 elements)\n"
-                f"  Requested: (3, 4) (12 elements)\n"
-                f"  Got: {reshaped.shape}"
-            )
-            assert reshaped.data.size == 12
-        else:
-            reshaped_data = t.data.reshape(3, 4)
-            assert reshaped_data.shape == (3, 4)
+        reshaped = t.reshape(3, 4)
+        assert reshaped.shape == (3, 4)
+        np.testing.assert_array_equal(reshaped.data, np.arange(12).reshape(3, 4))
 
     def test_tensor_flatten(self):
         """
@@ -360,21 +346,13 @@ class TestTensorReshaping:
         - Conv layers (4D) to Dense layers (2D)
         - Image data to classification heads
 
-        STUDENT LEARNING: flatten() is shorthand for reshape(-1)
+        STUDENT LEARNING: reshape(-1) flattens every axis into one vector
         """
-        t = Tensor(np.random.randn(2, 3, 4))  # 2×3×4 = 24 elements
+        t = Tensor(rng.standard_normal((2, 3, 4)))  # 2×3×4 = 24 elements
 
-        if hasattr(t, 'flatten'):
-            flat = t.flatten()
-            assert flat.shape == (24,), (
-                f"Flatten failed.\n"
-                f"  Original: {t.shape} = {2*3*4} elements\n"
-                f"  Expected: (24,)\n"
-                f"  Got: {flat.shape}"
-            )
-        else:
-            flat_data = t.data.flatten()
-            assert flat_data.shape == (24,)
+        flat = t.reshape(-1)
+        assert flat.shape == (24,)
+        np.testing.assert_array_equal(flat.data, t.data.ravel())
 
     def test_tensor_transpose(self):
         """
@@ -390,20 +368,9 @@ class TestTensorReshaping:
         """
         t = Tensor([[1, 2, 3], [4, 5, 6]])  # 2×3
 
-        if hasattr(t, 'T') or hasattr(t, 'transpose'):
-            transposed = t.T if hasattr(t, 'T') else t.transpose()
-
-            assert transposed.shape == (3, 2), (
-                f"Transpose failed.\n"
-                f"  Original: {t.shape}\n"
-                f"  Expected: (3, 2)\n"
-                f"  Got: {transposed.shape}"
-            )
-            expected = np.array([[1, 4], [2, 5], [3, 6]])
-            assert np.array_equal(transposed.data, expected)
-        else:
-            transposed_data = t.data.T
-            assert transposed_data.shape == (3, 2)
+        transposed = t.transpose()
+        assert transposed.shape == (3, 2)
+        np.testing.assert_array_equal(transposed.data, [[1, 4], [2, 5], [3, 6]])
 
 
 class TestTensorBroadcasting:
@@ -416,14 +383,15 @@ class TestTensorBroadcasting:
 
     def test_scalar_broadcasting(self):
         """
-        WHAT: Add a scalar to every element.
+        WHAT: Apply a scalar to every element.
 
         WHY: Scalar operations are common:
         - Adding bias: output + bias
         - Normalization: (x - mean) / std
         - Scaling: x * 0.1
 
-        STUDENT LEARNING: Scalars broadcast to match any shape.
+        STUDENT LEARNING: Scalars broadcast to match any shape, regardless
+        of whether the scalar appears before or after the Tensor.
         """
         t = Tensor([1, 2, 3])
 
@@ -436,6 +404,20 @@ class TestTensorBroadcasting:
             f"  Got: {result.data}\n"
             "The scalar 5 should be added to every element."
         )
+
+        result = 5 + t
+        assert np.array_equal(result.data, expected), (
+            "Scalar arithmetic should work naturally with the scalar first too."
+        )
+
+        result = 2 * t
+        assert np.array_equal(result.data, np.array([2, 4, 6]))
+
+        result = 10 - t
+        assert np.array_equal(result.data, np.array([9, 8, 7]))
+
+        result = 12 / t
+        assert np.allclose(result.data, np.array([12.0, 6.0, 4.0]))
 
     def test_vector_broadcasting(self):
         """
@@ -468,5 +450,141 @@ class TestTensorBroadcasting:
         )
 
 
+class TestTensorPyTorchCompat:
+    """
+    Tests for PyTorch-compatible API additions (issue #1298).
+
+    WHY THESE MATTER: Students transitioning from PyTorch hit AttributeError
+    when calling .ndim, .numel(), .view(), .contiguous(), or .masked_fill()
+    on TinyTorch tensors. These additions make the two APIs interchangeable
+    for the patterns that appear in transformer training pipelines.
+    """
+
+    def test_ndim(self):
+        """ndim matches len(shape) for tensors of every rank."""
+        assert Tensor(5.0).ndim == 0
+        assert Tensor([1, 2, 3]).ndim == 1
+        assert Tensor([[1, 2], [3, 4]]).ndim == 2
+        assert Tensor([[[1]]]).ndim == 3
+
+    def test_numel(self):
+        """numel() returns total element count, same as .size."""
+        t = Tensor([[1, 2, 3], [4, 5, 6]])
+        assert t.numel() == 6
+        assert t.numel() == t.size
+
+    def test_view_same_as_reshape(self):
+        """view() is a reshape alias and produces the correct shape and data."""
+        t = Tensor([1, 2, 3, 4, 5, 6])
+        v = t.view(2, 3)
+        assert v.shape == (2, 3)
+        assert np.array_equal(v.data, t.reshape(2, 3).data)
+
+    def test_view_with_minus_one(self):
+        """view() passes -1 inference through to reshape."""
+        t = Tensor([1, 2, 3, 4, 5, 6])
+        v = t.view(3, -1)
+        assert v.shape == (3, 2)
+
+    def test_contiguous_returns_correct_data(self):
+        """contiguous() returns a new Tensor with identical values."""
+        t = Tensor([[1, 2, 3], [4, 5, 6]])
+        c = t.contiguous()
+        assert c.shape == t.shape
+        assert np.array_equal(c.data, t.data)
+
+    def test_contiguous_is_c_contiguous(self):
+        """contiguous() guarantees C-order memory layout."""
+        t = Tensor([[1, 2, 3], [4, 5, 6]])
+        transposed = t.transpose()
+        c = transposed.contiguous()
+        assert c.data.flags["C_CONTIGUOUS"]
+
+    def test_masked_fill_basic(self):
+        """masked_fill replaces True positions with the fill value."""
+        t = Tensor([[1.0, 2.0, 3.0]])
+        mask = Tensor([[0.0, 1.0, 0.0]])
+        result = t.masked_fill(mask, -1.0)
+        expected = np.array([[1.0, -1.0, 3.0]], dtype=np.float32)
+        assert np.array_equal(result.data, expected)
+
+    def test_masked_fill_attention_pattern(self):
+        """masked_fill with -inf matches the attention mask pattern in transformers."""
+        scores = Tensor([[1.0, 2.0, 3.0, 4.0]])
+        pad_mask = Tensor([[0.0, 0.0, 1.0, 1.0]])
+        masked = scores.masked_fill(pad_mask, float("-inf"))
+        assert np.isfinite(masked.data[0, 0])
+        assert np.isfinite(masked.data[0, 1])
+        assert masked.data[0, 2] == float("-inf")
+        assert masked.data[0, 3] == float("-inf")
+
+    def test_masked_fill_does_not_mutate_original(self):
+        """masked_fill returns a new tensor without modifying the original."""
+        t = Tensor([[1.0, 2.0, 3.0]])
+        mask = Tensor([[1.0, 0.0, 1.0]])
+        _ = t.masked_fill(mask, 0.0)
+        assert np.array_equal(t.data, np.array([[1.0, 2.0, 3.0]], dtype=np.float32))
+
+    def test_tensor_from_tensor_list(self):
+        """Tensor([t1, t2]) stacks tensors along a new leading dimension."""
+        t1 = Tensor([1.0, 2.0, 3.0])
+        t2 = Tensor([4.0, 5.0, 6.0])
+        stacked = Tensor([t1, t2])
+        assert stacked.shape == (2, 3)
+        assert np.array_equal(stacked.data[0], t1.data)
+        assert np.array_equal(stacked.data[1], t2.data)
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+@pytest.mark.parametrize("mask", [np.array([False, True, False]), np.array([[False, True, False]])])
+def test_masked_fill_broadcasts_shared_mask(mask):
+    """One feature mask applies to every batch row without changing the input."""
+    tensor = Tensor([[1, 2, 3], [4, 5, 6]])
+    masked = tensor.masked_fill(mask, -1)
+    np.testing.assert_array_equal(masked.data, [[1, -1, 3], [4, -1, 6]])
+    np.testing.assert_array_equal(tensor.data, [[1, 2, 3], [4, 5, 6]])
+    assert not np.shares_memory(masked.data, tensor.data)
+
+
+def test_transpose_has_independent_storage():
+    tensor = Tensor([[1, 2, 3], [4, 5, 6]])
+    transposed = tensor.transpose()
+    assert not np.shares_memory(tensor.data, transposed.data)
+    transposed.data[0, 0] = 99
+    assert tensor.data[0, 0] == 1
+
+
+@pytest.mark.parametrize("operation", ["contiguous", "transpose"])
+def test_scalar_copy_operations_preserve_rank(operation):
+    tensor = Tensor(3.0)
+    result = getattr(tensor, operation)()
+    assert result.shape == ()
+    assert result.data == 3.0
+    assert not np.shares_memory(result.data, tensor.data)
+
+
+def test_tensor_permute():
+    """Verify Tensor.permute rearranges dimensions correctly."""
+    t = Tensor(np.arange(24).reshape((2, 3, 4)))
+    p1 = t.permute(0, 2, 1)
+    assert p1.shape == (2, 4, 3)
+    p2 = t.permute((2, 0, 1))
+    assert p2.shape == (4, 2, 3)
+    assert not np.shares_memory(t.data, p1.data)
+
+
+def test_tensor_from_existing_tensor():
+    """Verify Tensor(t) works cleanly for both arrays and 0-D scalar tensors."""
+    scalar_t = Tensor(5.0)
+    wrapped_scalar = Tensor(scalar_t)
+    assert wrapped_scalar.shape == ()
+    assert float(wrapped_scalar.data) == 5.0
+
+    array_t = Tensor([1, 2, 3])
+    wrapped_array = Tensor(array_t)
+    assert wrapped_array.shape == (3,)
+    assert np.array_equal(wrapped_array.data, [1, 2, 3])
+

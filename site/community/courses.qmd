@@ -1,0 +1,15 @@
+---
+title: "Courses have moved"
+toc: false
+format:
+  html:
+    include-in-header:
+      - text: |
+          <link rel="canonical" href="https://mlsysbook.ai/courses/">
+          <script>
+          location.replace('https://mlsysbook.ai/courses/' + location.search + location.hash);
+          </script>
+---
+
+The course directory now lives at [MLSysBook Courses](https://mlsysbook.ai/courses/).
+Find course websites, teaching archives, and offerings around the world there.

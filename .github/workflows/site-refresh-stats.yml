@@ -1,0 +1,97 @@
+name: '🌐 Landing Site · 🔢 Refresh Stats'
+
+# =============================================================================
+# Refresh the published stats without rebuilding the site
+# =============================================================================
+#
+# The landing page prints its figures at build time, so without this they only
+# move when somebody deploys. The page also fetches /stats.json on load and
+# replaces those figures, which means refreshing this one file is enough to put
+# current numbers in front of every visitor.
+#
+# Rebuilding the whole site on a schedule would achieve the same thing at far
+# greater cost: a full Quarto render, a gh-pages replacement, and a zone-wide
+# Cloudflare purge, several times a day, to change six numbers.
+#
+# Writes ONLY gh-pages/stats.json and gh-pages/adopters.json. It deliberately does not commit to dev:
+# a scheduled bot commit on the working branch would leave every local
+# checkout behind on each run. The cache committed in dev stays the
+# build-time fallback and is refreshed whenever a human deploys.
+#
+# Secrets: GA4_SERVICE_ACCOUNT_JSON (readership), BUTTONDOWN_API_KEY
+#          (subscribers), GITHUB_TOKEN (stars and merged PRs, and the push).
+# GA4 is required for a live refresh. Other unavailable sources retain cache.
+# =============================================================================
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'   # every six hours, off the hour to avoid the rush
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gh-pages-deploy      # never race the publish workflow
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    name: '🔢 Refresh stats.json'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v6
+
+      - name: 🐍 Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ vars.PYTHON_VERSION || '3.12' }}
+
+      - name: 📊 Install stats dependencies
+        run: pip install -r site/scripts/requirements.txt
+
+      - name: 🔢 Refresh shared site data
+        # One entry point gathers metrics and institution data and exports the
+        # two shared payloads consumed by all pages. No site rebuild is needed.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUTTONDOWN_API_KEY: ${{ secrets.BUTTONDOWN_API_KEY }}
+          GA4_SERVICE_ACCOUNT_JSON: ${{ secrets.GA4_SERVICE_ACCOUNT_JSON }}
+          REQUIRE_GA4: '1'
+          DISCOVERY_TOKEN: ${{ secrets.DISCOVERY_TOKEN }}
+          PUBLISHED_STATS_URL: https://mlsysbook.ai/stats.json
+        run: python3 site/scripts/refresh_site_data.py
+
+      - name: 🚀 Publish shared data to gh-pages
+        run: |
+          set -euo pipefail
+
+          git clone --depth=1 --branch=gh-pages \
+            https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git \
+            gh-pages-repo
+
+          cp stats.json gh-pages-repo/stats.json
+          cp adopters.json gh-pages-repo/adopters.json
+          cd gh-pages-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          # Stage first: git diff compares tracked files only, so on the very
+          # first run, when gh-pages has no stats.json yet, an unstaged check
+          # reports "no change" and skips the publish this job exists to do.
+          git add stats.json adopters.json
+          if git diff --cached --quiet -- stats.json adopters.json; then
+            echo "🟡 No change in stats; nothing to publish"
+            exit 0
+          fi
+
+          git commit -m "🔢 Refresh site stats"
+          for i in 1 2 3; do
+            git push origin gh-pages && { echo "✅ Pushed on attempt $i"; exit 0; }
+            echo "🟡 Push failed, refetching and retrying"
+            git fetch origin gh-pages && git rebase origin/gh-pages
+          done
+          echo "❌ Could not push stats.json after 3 attempts"
+          exit 1

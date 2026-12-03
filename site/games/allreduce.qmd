@@ -1,0 +1,74 @@
+---
+title: "All-Reduce Rhythm"
+subtitle: "Keep the gradients flowing in a perfect ring."
+description: "Follow the numbered GPU cue and tap the matching GPU on each beat to keep gradient chunks moving."
+page-layout: article
+format:
+  html:
+    include-in-header:
+      - text: |
+          <link rel="stylesheet" href="/assets/games/common.css">
+          <script type="module">
+            import "../assets/games/runtime.mjs";
+            import "../assets/games/allreduce.mjs";
+          </script>
+---
+
+```{=html}
+<div class="mlsp-game-container" role="region" aria-label="All-Reduce Rhythm mini-game">
+  <canvas id="mlsp-canvas" class="mlsp-game-canvas" width="680" height="460"></canvas>
+  <div class="mlsp-game-hud">
+    <span class="mlsp-score">Combo <span id="mlsp-combo">0</span> · Score <span id="mlsp-score">0</span> · <span id="mlsp-time">30</span>s</span>
+    <span>Click GPUs or <kbd>1</kbd>-<kbd>4</kbd> on the beat · <kbd>R</kbd> retry</span>
+    <button type="button" class="mlsp-fullscreen-btn" onclick="this.closest('.mlsp-game-container').requestFullscreen()" title="Full Screen" aria-label="Full Screen">⛶</button>
+  </div>
+</div>
+
+<div id="mlsp-aha-slot"></div>
+
+<script>
+(function bootAllreduce(){
+  function tryBoot() {
+    if (!window.MLSP || !MLSP.games || !MLSP.games.allreduce) return setTimeout(tryBoot, 30);
+    var canvas = document.getElementById("mlsp-canvas");
+    var $combo = document.getElementById("mlsp-combo");
+    var $score = document.getElementById("mlsp-score");
+    var $time = document.getElementById("mlsp-time");
+    var ahaSlot = document.getElementById("mlsp-aha-slot");
+    var pendingResult = null;
+    var resolvedApi = null;
+
+    Promise.resolve(MLSP.games.allreduce(canvas, {
+      onScoreChange: function(s) {
+        $combo.textContent = s.combo;
+        $score.textContent = s.score;
+        $time.textContent = Math.ceil(s.timeLeft / 1000);
+      },
+      onGameOver: function(result) {
+        if (resolvedApi) attachAha(resolvedApi, result);
+        else pendingResult = result;
+      },
+      onRetry: function() { window.location.reload(); }
+    })).then(function(api) {
+      resolvedApi = api;
+      if (pendingResult) attachAha(api, pendingResult);
+    });
+
+    function attachAha(api, result) {
+      MLSP.showAhaCard(ahaSlot, api.ahaLabel, api.ahaText, api.ahaLink);
+    }
+  }
+  tryBoot();
+})();
+</script>
+```
+
+## How to play
+GPUs are arranged in a ring. Follow the displayed order from GPU 1 to GPU 4 and press its number on each one-second beat. A correct hit sends a gradient chunk and grows your combo. An early, late, or wrong-GPU input breaks the combo. The round ends after 30 seconds.
+
+## The Systems Concept
+Ring all-reduce passes gradient chunks between GPUs in ordered steps. A delayed participant makes its peers wait, leaving communication capacity idle. The rhythm game is a timing analogy for synchronization; it does not model network packets or contention in detail.
+
+---
+
+*Part of [MLSysBook Playground](/games/). Found a bug? [Report an issue](https://github.com/harvard-edge/cs249r_book/issues/new?labels=bug&title=Bug+in+Game).*

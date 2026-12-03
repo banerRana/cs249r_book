@@ -1,0 +1,1517 @@
+---
+number-offset: [0]
+concepts: introduction_concepts.yml
+notation-local: [\BreakEvenAcceptanceProbability, \ByzantineFaultCount, \ExampleLabel, \MechanismAcceptanceProbability, \MechanismAttemptCost, \MisroutedQueryFraction, \ModelInput, \ModelPredictor]
+---
+
+# Introduction {#sec-vol3-intro}
+
+::: {layout-narrow}
+::: {.column-margin}
+
+\chapterminitoc
+
+:::
+
+::: {.content-visible when-format="pdf"}
+\noindent
+![](images/png/cover_introduction_blueprint_labeled_print.png){fig-alt="A robot-shaped assembly with a processor, storage, and tool interfaces on a circuit platform."}
+:::
+
+::: {.content-visible unless-format="pdf"}
+![](images/webp/cover_introduction_blueprint_labeled.webp){fig-alt="A robot-shaped assembly with a processor, storage, and tool interfaces on a circuit platform."}
+:::
+
+:::
+
+## Purpose {.unnumbered .unlisted}
+
+::: {.content-visible when-format="pdf"}
+\begin{marginfigure}
+\mlagentstack{17}{17}{17}{17}{16}{16}
+\end{marginfigure}
+:::
+
+::: {.content-visible unless-format="pdf"}
+::: {.column-margin}
+![](images/svg/margin_stack.svg){width="100%" fig-alt="Agentic Machine Learning Systems Stack"}
+
+*Agent stack focus for this chapter.*
+:::
+:::
+
+_Why can a model that generates a fluent, correct action still fail to complete an autonomous task?_
+
+The difference between answering a prompt and completing a delegated task marks the boundary of agentic machine learning systems. A foundation model can propose the exact line of code needed to fix a race condition, yet the repository remains broken until software inspects the source tree, applies the patch, runs regression tests, and verifies the outcome. Delegating autonomous work therefore requires building an engineered machine around the model, not merely selecting capable weights. That machine resembles a complete computer, with components that compute, remember, act on the external world, supervise execution, recover from faults, and learn from experience. However, its central processing element differs fundamentally from any classical processor: it is an autoregressive model whose outputs are stochastic proposals rather than deterministic execution. A fluent proposal can be subtly wrong, and the model cannot vouch for its own correctness. The surrounding system exists to contain that reality. The runtime determines what data the model perceives, bounds the actions it may execute, persists critical state across interruptions, and verifies whether the task actually succeeded. Every decision consumes computational time and monetary budget that only accepted outcomes justify. Building an agentic system is thus an exercise in systems engineering: sizing the runtime machinery to the horizon, state, and authority that the task demands.
+
+::: {.content-visible when-format="pdf"}
+
+\newpage
+
+:::
+
+::: {.callout-learning-objectives}
+
+- Compare predictive, conversational, and agentic arrangements by who closes the proposal-action-observation loop
+- Explain why a model's stochastic proposals require an external runtime to close the interaction loop, and trace one turn through the runtime's six phases
+- Analyze which isolated-request assumptions a multi-turn trajectory breaks, and why the runtime accounts for cost, state, and authority per trajectory
+- Classify a delegated task by horizon, state, and authority to identify its systems engineering obligations
+- Distinguish mechanically enforced sandbox bounds from the external evidence that catches plausible but wrong results before task acceptance
+- Calculate unchecked task reliability and cost per accepted task across multi-turn horizons, and use them to decide between a fixed workflow and a model-directed loop
+- Specify a five-part task contract that separates goal, environment, permitted actions, observations, and completion criteria
+
+:::
+
+## The Evolution of Machine Learning Systems {#sec-vol3-intro-evolution}
+
+A prediction service returns a score, a conversational assistant proposes a patch, and an agentic system applies and checks that patch under delegated authority. These three deployment arrangements trace the progression from predictive pipelines through conversational foundation models to autonomous workloads. They overlap historically, because predictive models can participate in feedback loops and a foundation model can serve any of the three arrangements. The engineering distinction across three representative arrangements is who controls the actions and checks the outcome:
+
+1. **Predictive Machine Learning Systems**: A predictive model maps a supplied input to a structured output ($\ExampleLabel = \ModelPredictor(\ModelInput)$), as in image classification, recommendation ranking, or fraud scoring. Application code supplies the input and consumes the returned score, so the serving call needs no conversational memory or tool loop, even when the application feeds its scores into a broader process. Systems engineering concentrates on serving throughput, memory layout, and batch latency.
+2. **Generative Foundation Models**: Large autoregressive transformers trained on internet-scale corpora generate open-ended text, code, and multimodal tokens. In standard conversational deployment, however, the interaction remains open-loop and human-mediated. A developer working with a conversational assistant acts as the runtime controller, issuing a prompt, inspecting the response, copying code into an editor, running commands in a terminal, and pasting compiler errors and stack traces back into the prompt window. The model generates candidate tokens; the human provides the execution environment, carries working memory across turns, diagnoses failures, and verifies correctness.
+3. **Agentic Machine Learning Systems**: Agentic systems replace the human in the inner control loop with a software runtime. Instead of requesting advice, a user delegates an end-to-end objective: clone a software repository, reproduce a reported defect, synthesize a candidate fix, run the full test suite in an isolated sandbox, iterate until regressions clear, and return a verified patch. The foundation model shifts from an advisory partner to an action-proposing component inside an active feedback loop.
+
+Replacing the human operator in the interaction loop with software shifts what systems engineering optimizes across the three eras (@tbl-vol3-three-eras).
+
+| **Era**                          | **Interaction pattern**                          | **Who closes the loop**                                             | **What engineering optimizes**                                           |
+|:---------------------------------|:-------------------------------------------------|:--------------------------------------------------------------------|:-------------------------------------------------------------------------|
+| **Predictive systems**           | One fixed input mapped to one structured output  | Application code consumes the score in this arrangement             | Serving throughput, batch latency, and memory layout                     |
+| **Generative foundation models** | Open-loop prompt and response                    | A human, who runs the tools and carries errors back to the prompt   | Tokens per second, tail latency, and accelerator utilization             |
+| **Agentic systems**              | Closed loop of proposal, action, and observation | The runtime, which dispatches granted actions and checks the result | Task completion rate, cost per accepted task, and reliability over turns |
+
+: **Three Eras of Machine Learning Systems**: The representative arrangements differ in who closes the interaction loop. The predictive serving call returns a score without an autonomous tool loop, the conversational arrangement relies on a person to act on the response, and the agentic arrangement delegates that loop to a runtime. This changes the metric the system is engineered against. {#tbl-vol3-three-eras tbl-colwidths="[20,26,28,26]"}
+
+In the first two eras, the target metrics belong to a single serving request. Once software closes the loop, those metrics belong to the whole delegated job, making the surrounding agentic system rather than the model endpoint alone the unit of design.
+
+::: {#dfn-vol3-agentic-system .callout-definition title="Agentic system"}
+
+***Agentic system***\index{Agentic system!definition}\index{Agentic machine learning system|see{Agentic system}} is an autonomous software system in which a runtime places a foundation model in a closed control loop with context, state, tools, and an environment, dispatching the model's authorized proposals and returning their environmental observations to subsequent calls until the task is accepted, halted, or escalated.
+
+1.  **Significance**: The unit of systems optimization shifts from the isolated model call to the complete task trajectory, the recorded sequence of steps one task runs through. Unchecked errors compound exponentially across sequential turns (@sec-vol3-intro-horizon-arithmetic), and every attempt, accepted or aborted, is charged to the task's cost per accepted result.
+2.  **Distinction**: In conversational interfaces, a human executes tools, verifies output, and bridges state between turns. In an agentic system, software executes these operations under delegated authority, meaning the model's output is strictly a proposal that holds no standing authority of its own.
+3.  **Common pitfall**: Treating agency as a capability inherent to the model's weights. A more capable model produces more accurate candidate actions, but permission enforcement, sandbox isolation, durable state persistence, and completion verification belong entirely to the surrounding software runtime.
+
+:::
+
+```{python}
+#| echo: false
+#| label: calc-vol3-intro-gateway-token-growth
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ PRODUCTION GATEWAY TOKEN VOLUME, SPEND, AND TOOL-CALL SHARE (LEGO)
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-vol3-agentic-token-growth and the paragraphs around it in
+# │          @sec-vol3-intro-evolution.
+# │ Goal: Compare aggregate token volume, total inference spend, and average
+# │       price per token alongside tool-call shares on a production gateway.
+# │ Show: Tool-calling request share and token share; tokens-per-request ratio
+# │       over non-tool calls; five-month price drop, token-volume growth, and
+# │       total-spend growth on a production inference gateway.
+# │ How:  Local data/vercel_gateway_usage_spend_price_index.csv and
+# │       data/vercel_gateway_tool_call_share.csv.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import load_series
+from mlsysim.fmt import check, fmt, fmt_int, fmt_multiple, fmt_percent
+
+class GatewayTokenGrowth:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    _idx_rows = list(load_series("vol3/01_introduction/data/vercel_gateway_usage_spend_price_index.csv").entries)
+    _tool_rows = list(load_series("vol3/01_introduction/data/vercel_gateway_tool_call_share.csv").entries)
+    teams = 200_000  # published lower bound ("200,000+ unique teams") in @vercel2026aigateway (May 2026 edition)
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    req_start = _tool_rows[0]["request_share_pct"] / 100.0
+    req_end = _tool_rows[-1]["request_share_pct"] / 100.0
+    tok_start = _tool_rows[0]["token_share_pct"] / 100.0
+    tok_end = _tool_rows[-1]["token_share_pct"] / 100.0
+    density_ratio = (tok_end / req_end) / ((1.0 - tok_end) / (1.0 - req_end))
+    price_drop = 1.0 - _idx_rows[-1]["price_per_token_index"] / _idx_rows[0]["price_per_token_index"]
+    price_end = float(_idx_rows[-1]["price_per_token_index"])
+    usage_growth = _idx_rows[-1]["usage_index"] / _idx_rows[0]["usage_index"]
+    spend_growth = _idx_rows[-1]["spend_index"] / _idx_rows[0]["spend_index"]
+    usage_end = _idx_rows[-1]["usage_index"]
+    spend_end = _idx_rows[-1]["spend_index"]
+
+    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    check(abs(req_start - 0.114) < 1e-4 and abs(req_end - 0.222) < 1e-4, "Tool request share rose from 11.4% to 22.2%")
+    check(abs(tok_end - 0.589) < 1e-4 and abs(density_ratio - 5.02) < 0.05, "Tool calls carry 58.9% of tokens (~5.0x per request)")
+    check(
+        abs(price_drop - 0.567) < 1e-3 and abs(usage_growth - 7.908) < 1e-2 and abs(spend_growth - 3.427) < 1e-2,
+        "57% price drop, 7.9x usage, 3.4x spend",
+    )
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    teams_str = fmt_int(teams)
+    req_start_str = fmt_percent(req_start, precision=1, style="prose")
+    req_end_str = fmt_percent(req_end, precision=1, style="prose")
+    tok_start_str = fmt_percent(tok_start, precision=1, style="prose")
+    tok_end_str = fmt_percent(tok_end, precision=1, style="prose")
+    density_mult_str = fmt_multiple(density_ratio, precision=1)
+    price_drop_str = fmt_percent(round(price_drop, 2), precision=0, style="prose")
+    price_end_str = fmt(price_end, precision=1)
+    usage_growth_mult_str = fmt_multiple(usage_growth, precision=1)
+    spend_growth_mult_str = fmt_multiple(spend_growth, precision=1)
+    usage_end_str = fmt(usage_end, precision=1)
+    spend_end_str = fmt(spend_end, precision=1)
+```
+
+Across a multi-provider inference gateway serving more than `{python} GatewayTokenGrowth.teams_str` teams, the share of production requests whose responses ended in a tool call rose from `{python} GatewayTokenGrowth.req_start_str` in October 2025 to `{python} GatewayTokenGrowth.req_end_str` in April 2026 [@vercel2026aigateway]. Those requests accounted for `{python} GatewayTokenGrowth.tok_start_str` and `{python} GatewayTokenGrowth.tok_end_str` of all gateway tokens in the respective months. In April, a request ending in a tool call carried `{python} GatewayTokenGrowth.density_mult_str` as many tokens on average as one ending another way. The gateway records that a model proposed a tool call. Establishing a closed loop also requires a record that software executed an action and returned its result to guide a later decision. @Fig-vol3-agentic-token-growth follows all production traffic on the same gateway from April through September.
+
+::: {#fig-vol3-agentic-token-growth fig-env="figure" fig-pos="htb" fig-cap="**Production Token Volume Outpaces Falling Unit Price**: Each series covers all production traffic on one gateway and equals 100 in April 2026. The gateway estimates spend at published list prices and divides it by total token volume to obtain the average price per token. By September, that price falls below half its April level while token volume climbs nearly eightfold and estimated spend more than triples. Data from @vercel2026aigateway (October 2026 edition; tool-call shares in the text from the May 2026 edition)." fig-alt="Three monthly indices for all production traffic on one gateway, from April to September 2026, start at 100 on a dotted baseline. A green dashed line with triangle markers for average price per token rises slightly to 119 in May and then falls to 43 in September, labeled minus 57 percent. An orange solid line with square markers for estimated spend at list prices climbs steadily to 343 in September, labeled 3.4 times. A blue solid line with circle markers for token volume climbs steeply to 791 in September, labeled 7.9 times."}
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ GATEWAY TOKEN VOLUME, ESTIMATED SPEND, AND PRICE INDEX (FIGURE)
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-vol3-agentic-token-growth
+# │
+# │ Goal: Compare aggregate token volume, total inference spend, and average
+# │       price per token across production gateway workloads.
+# │ Show: Monthly index (April 2026 = 100) for token volume, total spend, and
+# │       average price per token through September 2026.
+# │ How: data/vercel_gateway_usage_spend_price_index.csv (MLSysIM);
+# │      book_style.setup_plot().
+# │ Provenance: measured — gateway-reported monthly usage, spend, and price-per-token
+# │   indices (April 2026 = 100) from vol3/01_introduction/data/vercel_gateway_usage_spend_price_index.csv
+# │   (@vercel2026aigateway).
+# └─────────────────────────────────────────────────────────────────────────────
+# ┌── 1. CANVAS ────────────────────────────────────────────────────────────────
+import numpy as np
+from binder.tools.figures import style as book_style
+
+fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.2, 3.9))
+
+# ┌── 2. ARRAYS ────────────────────────────────────────────────────────────────
+rows = book_style.load_series("vol3/01_introduction/data/vercel_gateway_usage_spend_price_index.csv").entries
+months = ["Apr", "May", "Jun", "Jul", "Aug", "Sep"]
+x = np.arange(len(rows))
+usage = [r["usage_index"] for r in rows]
+spend = [r["spend_index"] for r in rows]
+price = [r["price_per_token_index"] for r in rows]
+
+# ┌── 3. RENDER ────────────────────────────────────────────────────────────────
+ax.axhline(100, color=COLORS["secondary"], ls=":", lw=1.0, zorder=1)
+ax.plot(x, usage, "-o", color=COLORS["BlueLine"], lw=2.2, ms=6, zorder=4, label="Token volume")
+ax.plot(x, spend, "-s", color=COLORS["OrangeLine"], lw=2.2, ms=5.5, zorder=3, label="Estimated spend at list prices")
+ax.plot(x, price, "--^", color=COLORS["GreenLine"], lw=2.0, ms=6, zorder=3, label="Average price per token")
+
+bbox = dict(facecolor="white", alpha=0.9, edgecolor="none", pad=0.4)
+ax.annotate(
+    f"{usage[-1]:.0f} ({usage[-1] / usage[0]:.1f}×)",
+    (x[-1], usage[-1]),
+    xytext=(0, 8),
+    textcoords="offset points",
+    ha="center",
+    va="bottom",
+    fontsize=9,
+    fontweight="bold",
+    color=COLORS["BlueLine"],
+    bbox=bbox,
+)
+ax.annotate(
+    f"{spend[-1]:.0f} ({spend[-1] / spend[0]:.1f}×)",
+    (x[-1], spend[-1]),
+    xytext=(0, 8),
+    textcoords="offset points",
+    ha="center",
+    va="bottom",
+    fontsize=9,
+    fontweight="bold",
+    color=COLORS["OrangeLine"],
+    bbox=bbox,
+)
+ax.annotate(
+    f"{price[-1]:.0f} (−{100 * (1 - price[-1] / price[0]):.0f}%)",
+    (x[-1], price[-1]),
+    xytext=(0, 8),
+    textcoords="offset points",
+    ha="center",
+    va="bottom",
+    fontsize=9,
+    fontweight="bold",
+    color=COLORS["GreenLine"],
+    bbox=bbox,
+)
+
+# ┌── 4. DECORATE ──────────────────────────────────────────────────────────────
+ax.set_xticks(x)
+ax.set_xticklabels(months)
+ax.set_xlim(-0.3, len(rows) - 0.5)
+ax.set_ylim(0, 890)
+ax.set_xlabel("Month (2026)")
+ax.set_ylabel("Production index (April 2026 = 100)")
+ax.legend(
+    loc="upper left",
+    fontsize=9,
+    frameon=True,
+    facecolor="white",
+    framealpha=0.95,
+    edgecolor="gray",
+    fancybox=True,
+    borderpad=0.6,
+)
+plt.show()
+plt.close()
+```
+
+:::
+
+By September the volume index reached `{python} GatewayTokenGrowth.usage_end_str` and the estimated spend index reached `{python} GatewayTokenGrowth.spend_end_str`, or `{python} GatewayTokenGrowth.usage_growth_mult_str` and `{python} GatewayTokenGrowth.spend_growth_mult_str` their respective April levels. The average price per token peaked in May before ending `{python} GatewayTokenGrowth.price_drop_str` below its April baseline (at `{python} GatewayTokenGrowth.price_end_str`). These indices pool traffic across a changing set of teams and workloads. They leave open how much of the growth came from more requests and how much came from larger requests, such as later turns in a delegated task.
+
+An isolated-request service accounts for each call separately, retains no task state after the response, and treats an HTTP 200 status as success. A delegated task instead spans dozens of dependent steps and accumulates context and serving state between calls. Retaining the attention key-value (KV) cache, the per-token serving state saved while reading a growing prompt prefix so that the next turn need not recompute it (@sec-vol3-kv-cache), can occupy gigabytes of accelerator memory. Delegated steps can also trigger side effects that permanently alter external systems, and an HTTP 200 status confirms only that one call returned. Turning a model's candidate output into a completed job therefore requires software that carries state across turns, executes authorized actions, and checks the outcome.
+
+## From a Useful Proposal to an Accepted Task {#sec-vol3-intro-existence-moment}
+
+Consider an engineering team that delegates a repository repair, such as diagnosing and fixing an intermittent race condition in a distributed key-value store.[^fn-repair-task-benchmark] A foundation model[^fn-foundation-model-term] can inspect the issue description and propose an edit to the connection-pool locking logic. Emitting that patch text, however, leaves the repository untouched. Resolving the defect requires an agent to locate the relevant source files, draft an edit, execute compilers and test runners inside an isolated environment, interpret diagnostic logs when a build fails, and verify that the resulting code satisfies the repository's regression test suite.
+
+[^fn-repair-task-benchmark]: **Repository Repair as a Benchmark Task**: SWE-bench established repository repair as a standard benchmark for agentic systems: each instance pairs a real GitHub issue with the unit and integration tests from the patch that fixed it [@jimenez2024swebench]. A candidate patch is evaluated by whether those tests pass after application. The model is never permitted to inspect the evaluation tests directly, ensuring that acceptance rests on independent, untampered evidence rather than self-reported success. \index{SWE-bench!repair task}
+
+[^fn-foundation-model-term]: **Foundation Model**: Bommasani and colleagues introduced the term in 2021 to describe models trained on large, diverse datasets at scale that can be adapted to an expansive range of downstream tasks [@bommasani2021opportunities]. Because a foundation model is general-purpose, its weights encode neither the security permissions nor the specific acceptance criteria of a given production task; those boundaries must be defined and enforced by the surrounding runtime. \index{Foundation model!definition}
+
+An agentic system comes into existence when software closes this interaction loop. Rather than relying on an engineer to copy prompts and error traces back and forth, the surrounding software feeds the foundation model an objective alongside fresh environmental observations and captures the model's proposed action. It then dispatches that action and returns structured execution feedback to guide the next decision.
+
+The surrounding software, the **runtime**\index{Runtime (agent)!definition}, enforces the boundary between what the model proposes and what the environment executes. All execution authority resides with the runtime. Because a model outputs only text or token streams, generating an operation's name confers no permission to run it. The runtime parses the proposed action, checks that it complies with current access policies, and dispatches the call through a designated tool. A **tool**\index{Tool!definition} provides a structured interface to an environmental action, such as reading file contents, editing source code, running a shell command, or running a test suite. The part of the runtime that drives this loop is often called the agent harness, and @sec-vol3-agent-harness develops it as a component of the runtime rather than a separate system.
+
+In the conversational arrangement (panel A of @fig-vol3-open-vs-closed-loop-control), a developer carries every command and every error back by hand. In the agentic arrangement (panel B), the runtime dispatches only the actions it grants and routes verifier evidence, such as test and linter results, back to itself rather than trusting the model's account of what happened.
+
+::: {#fig-vol3-open-vs-closed-loop-control fig-env="figure" fig-pos="htb" fig-cap="**A Person or a Runtime Closes the Loop**: In the conversational arrangement (A), the model answers and the developer runs every tool and carries each error back by hand. In the agentic arrangement (B), the runtime assembles context, receives the model's proposal, and dispatches only actions it grants; the model holds no authority, and verifier evidence returns to the runtime rather than to the model's own report." fig-alt="Two panels with the same layout and a dashed line separating the proposing tier above from the acting tier below. Panel A, A person closes the loop: a model endpoint labeled answers only sits above the line; a developer labeled carries everything sits below it, sends prompt plus error up to the endpoint and receives a patch, runs commands in a local terminal, and receives the error back. Panel B, A runtime closes the loop: a foundation model labeled holds no authority sits above the line; an agent runtime labeled grants each action sits below it, sends context up and receives a proposal, dispatches to an isolated sandbox along a violet arrow and receives an observation, and the sandbox feeds verifiers labeled tests, linters, whose evidence returns to the runtime."}
+![](images/svg/open_vs_closed_loop_control.svg)
+:::
+
+Panel B is the arrangement this book engineers. A capable model served by an optimized inference engine supplies proposals, but it cannot manage its own execution authority, maintain state across tool failures, or verify its actions against external reality. Those responsibilities fall on the surrounding software, so engineering an agent is the discipline of designing, securing, and operating the closed-loop system around the model. Analyzing and building that system requires four foundational instruments:
+
+1. **The Stochastic Computer**: An architectural map that relates the parts of an agentic system to the parts of a classical computer and marks where the comparison fails (@sec-vol3-intro-stochastic-computer).
+2. **The H·S·A Exposure Space**: An analytical coordinate system that measures how far a delegated task departs from stateless model inference along three operational dimensions: execution horizon ($\TurnHorizon$), persistent state ($\StateExposureLevel_0$ to $\StateExposureLevel_3$), and external authority ($\AuthorityExposureLevel_0$ to $\AuthorityExposureLevel_3$) (@sec-vol3-intro-hsa).
+3. **The Invariant Closure Principle**: A governance rule stipulating that safety and security invariants must be mechanically enforced by the runtime below the model, while task acceptance must be verified against independent evidence above the model (@sec-vol3-intro-governance). *Below* the model means between its proposal and the environment, where the runtime decides what may execute; *above* it means between the finished result and whoever accepts it, where the runtime decides what counts as done.
+4. **Horizon Reliability and Cost Arithmetic**: Mathematical relations that quantify how single-step error rates compound across multi-turn trajectories, showing how retry budgets and recovery mechanisms set the true compute cost per accepted task (@sec-vol3-intro-horizon-arithmetic).
+
+@Sec-vol3-intro-hsa also places four recurring reference workloads, which the book calls lighthouses, in the exposure space; the repair task is one of them. Once all four instruments are in hand, @sec-vol3-intro-running-example follows the repair task turn by turn to show where each one acts, and @sec-vol3-intro-book-organization maps the instruments onto the structure of the book.
+
+## The Stochastic Computer {#sec-vol3-intro-stochastic-computer}
+
+Repairing the connection-pool race condition requires more than a model call. The system must hold source files and test logs in working and persistent memory, invoke compilers and test runners that read and modify the workspace, supervise which commands may run, and improve future repairs from recorded runs. A classical computer organizes the same requirements, which makes it a convenient map of how the subsystems of an agentic system fit together.
+
+The **stochastic computer**\index{Stochastic computer!definition} names that map (@fig-vol3-stochastic-computer-map).[^fn-stored-program-map] Its upper band is the live execution loop of a single task, and its lower band acts across tasks. In the live band, the foundation model plays the processor. Context and external stores play the memory hierarchy, from the active context window to long-term retrieval indices. Tools play input and output. The agent runtime plays the operating system, scheduling model calls, mediating every privileged operation, and enforcing access control. Across tasks, learning from recorded runs plays the role of recompiling a program from measurements of its earlier executions, refining the model's policy without changing the runtime's safety boundaries. Coordinating many agents mirrors scale-out across a network, where agents divide one workload and contend for shared state and resource limits.
+
+[^fn-stored-program-map]: **The Stored-Program Organization**: Von Neumann's 1945 draft report on the EDVAC partitioned a computer into central arithmetic, central control, memory, and input/output organs [@vonneumann1945edvac]. In von Neumann's architecture, central control holds the absolute authority to fetch and execute instructions. In an agentic system, that authority is deliberately inverted: authority resides strictly within the surrounding runtime, while the learned model only proposes actions. Trust is decided outside the processor. \index{Von Neumann architecture!stochastic computer map}
+
+::: {#fig-vol3-stochastic-computer-map fig-env="figure" fig-pos="htb" fig-cap="**The Stochastic Computer as an Architectural Map**: The agent stack structured around traditional computing layers (marked with ≈). The live execution loop (top) executes one task trajectory turn by turn. The across-task loop (bottom) compiles evaluated trajectories into updated model policies and coordinates multi-agent scale. While the architectural analogy provides intuition, the chapters develop each subsystem through its own rigorous systems mechanisms." fig-alt="Map in two bands. The live loop band, one trajectory turn by turn, holds the model, Part I, approximately a processor; agent memory, Part II, approximately a memory hierarchy; the agent runtime, Part IV, approximately an operating system, spanning the band between them; and tool use, Part III, approximately input and output, connected to a dashed environment box. Every arrow passes through the runtime: proposal and context between model and runtime, stored state and record between memory and runtime, validated call and observation between runtime and tools, and effect and result between tools and environment. Below, an across-tasks band holds learning from trajectories, Part V, approximately recompiling, fed by evaluated trajectories and sending updated weights back to the model along a dashed perimeter arrow, and agents at scale, Part VI, approximately scale-out, drawn as a stack of cards fed by many trajectories at once."}
+![](images/svg/stochastic_computer_architecture.svg)
+:::
+
+The analogy breaks at the processor, and that break defines the discipline of agentic systems engineering. A conventional processor executes instructions deterministically, so that identical machine state yields repeatable, auditable execution. A foundation model samples tokens from a distribution learned during training and conditioned on the observations supplied in its context, and that conditioning guarantees neither that the observations are complete and current nor that the proposed action is correct. Its outputs are *candidate proposals*, not certified computations. A response can be fluent yet factually wrong, or syntactically correct yet semantically destructive, and nothing in the generated text can vouch for its own validity.
+
+A classical kernel trusts the processor to execute instructions faithfully. An agentic runtime cannot trust the model even to report its own status, since a model may report a successful return code that no tool returned, or actions it never took. The runtime therefore closes the control loop independently, enforcing permissions mechanically below the model and verifying results against external evidence above it (@sec-vol3-intro-invariant-closure). Memory diverges as sharply. A processor addresses memory directly, whereas the context presented to a model is a selective, lossy projection of the environment's state. Authoritative state resides in external databases, filesystems, and version-control trees, and the context holds only a transient working representation of it.
+
+The map therefore marks where classical systems guarantees carry over and where new mechanisms are required. The engineering problem is the deterministic runtime around the model (context management, execution sandboxes, and verification) that lets a model whose proposals may be wrong drive reliable autonomous work. Not every workload needs the same runtime defenses, however, so sizing that runtime starts by measuring how far a delegated task departs from a single model call.
+
+## The H·S·A Exposure Space {#sec-vol3-intro-hsa}
+
+::: {.column-margin}
+![](images/svg/hsa_locator_origin.svg){width="100%" fig-alt="H·S·A locator with no axis lit and the origin dot highlighted, marking a single model call."}
+
+*Agents depart from a single model call along horizon, state, and authority.*
+:::
+
+A single model call reads a static prompt, returns one completion, and leaves the outside world untouched. When a runtime instead stretches execution across dozens of turns, carries files and memory forward, and invokes tools that modify external systems, a single mistaken proposal can compound across steps, corrupt shared state, or trigger an irreversible outage. Sizing the runtime's defenses to a task therefore starts from the book's central runtime artifact, the trajectory, which records the complete sequence of steps the runtime must govern.
+
+::: {#dfn-vol3-trajectory .callout-definition title="Trajectory"}
+
+***Trajectory***\index{Trajectory!definition} is the ordered sequence of recorded states, proposed actions, runtime decisions, and observations through which one delegated task proceeds, from its initial context to its ultimate acceptance, termination, or escalation.
+
+1.  **Significance**: The trajectory length defines the operational horizon $\TurnHorizon$, which governs how compounding errors degrade system reliability. Its complete span (encompassing rejected actions, retries, and failed branches) establishes the true accounting boundary when computing cost and latency per accepted task.
+2.  **Distinction**: While a conversational transcript captures the tokens exchanged between a model and a user, a trajectory preserves the full causal history of execution. It records which action proposals the runtime approved, modified, or rejected, alongside the raw observations returned by external tools, linking every decision to the exact evidence available at that step.
+3.  **Common pitfall**: Preserving only the final deliverable. Storing just the accepted patch or completed document hides the computational cost of discarded attempts, masks transient faults, and discards the intermediate verification evidence that justified accepting the work.
+
+:::
+
+In compact notation, the trajectory is
+
+$$\Trajectory = (\TrajectoryState_0, \TrajectoryAction_0, \TrajectoryObservation_1, \TrajectoryState_1, \TrajectoryAction_1, \TrajectoryObservation_2, \dots, \TrajectoryState_{\TurnHorizon})$$
+
+where $\TrajectoryState_{t}$ is the recorded state available at decision step $\TurnIndex$, $\TrajectoryAction_{t}$ is the action the model proposes, and $\TrajectoryObservation_{t+1}$ is the observation returned by the execution environment or recorded by the runtime when it rejects the proposal. Each transition from $\TrajectoryState_{t}$ to $\TrajectoryState_{t+1}$ is one **turn**\index{Turn!definition}: one model call paired with the runtime's mediation of the resulting proposal. The notation establishes a total ordering across interactions, where each $\TrajectoryState_{t}$ reflects the runtime's partially observed view of the broader environment. The repair trajectory that @sec-vol3-intro-trajectory-systems-boundary follows turn by turn shows why the runtime must manage cost, state, and authority over this whole sequence rather than per call.
+
+Each trajectory $\Trajectory$ departs from an isolated model call along three operational dimensions: how many turns $\TurnHorizon$ execution continues, what state $\TrajectoryState_{t}$ persists across steps, and what external side effects the actions $\TrajectoryAction_{t}$ can trigger. This book models these dimensions as the Horizon, State, and Authority (H·S·A) exposure space.
+
+::: {#dfn-vol3-hsa-exposure-space .callout-definition title="H·S·A exposure space"}
+
+***H·S·A exposure space***\index{HSA exposure space@H·S·A exposure space!definition} is the three-dimensional coordinate system quantifying how far a delegated task departs from an isolated model call: its horizon $\TurnHorizon$ measured in sequential turns, the state $\StateExposureLevel_0$ through $\StateExposureLevel_3$ carried between invocations, and the authority $\AuthorityExposureLevel_0$ through $\AuthorityExposureLevel_3$ exercised over external systems.
+
+1.  **Significance**: Each axis identifies a concrete operational exposure that the runtime must bound. Horizon determines how rapidly unverified errors compound, state dictates the working memory and durable artifacts carried forward, and authority establishes the maximum blast radius of an errant action. Later divisions of this book systematically address how to close these exposures: Part II governs state, Part III controls authority, and Part IV bounds horizon.
+2.  **Distinction**: A coordinate in this space describes the exposure a task carries, which is a property of the task and its environment. The runtime's validation checks, sandboxes, and compensating operations are its response to that exposure, which @sec-vol3-intro-governance develops as closure. Closure is what the runtime builds; the coordinate is where the task sits.
+3.  **Common pitfall**: Inferring authority from syntax or command names alone. Authority reflects the operational consequence of an action within its specific environment; an identical file deletion is discardable inside an ephemeral sandbox, but irreversible when executed directly against an unversioned production datastore.
+
+:::
+
+Horizon $\TurnHorizon$ tracks the length of execution in sequential turns. Every additional turn gives the agent another chance to invoke a tool with bad arguments, act on stale observations, or drift from the goal. @Sec-vol3-intro-horizon-arithmetic shows mathematically how unchecked step-level error rates compound into severe task-level failure rates across long sequences. Turn count and wall-clock latency are distinct budgets that require separate limits. A three-turn workflow that triggers a large remote build cluster can run for hours, whereas a hundred-turn in-memory code refactoring completes in seconds. Production runtimes must meter both, bounding turns to restrict error compounding and bounding wall-clock time to release compute and network resources.
+
+State ($\StateExposureLevel_0$ to $\StateExposureLevel_3$) describes the data, memory, and workspace artifacts that persist across turns. At $\StateExposureLevel_0$, the system is stateless and carries no task context past a single call. Stepping to $\StateExposureLevel_1$ adds conversational working state, including the tokenized context window and inference-tier serving state such as the attention KV cache saved for earlier prompt tokens. Once the agent modifies task-local working artifacts within an isolated workspace (such as a private source tree, an ephemeral container, or an in-memory scratchpad), it reaches $\StateExposureLevel_2$. $\StateExposureLevel_3$ covers execution that reads or writes durable shared state outliving the task session, such as an authoritative database, a shared object store, or a central code repository. Because realistic workloads routinely span several tiers at once, this classification establishes what data the runtime must checkpoint or isolate, sets cache invalidation boundaries, and decides which storage system remains authoritative when local scratchpad views diverge.
+
+Authority ($\AuthorityExposureLevel_0$ to $\AuthorityExposureLevel_3$) defines the blast radius of actions delegated to the task by grouping them into side-effect classes. At $\AuthorityExposureLevel_0$, access is read-only, although exfiltration remains a risk if retrieved secrets leak into output text. Stepping up to $\AuthorityExposureLevel_1$ permits mutations, but confines them entirely to a disposable workspace where unintended modifications carry zero external impact. At $\AuthorityExposureLevel_2$, actions affect external systems, yet every mutating operation pairs with an explicit compensating transaction[^fn-saga-compensation-intro] executed under verified preconditions and a separate retry policy that prevents duplicate effects. Finally, $\AuthorityExposureLevel_3$ covers non-compensable actions (such as modifying unversioned production records, issuing financial transactions, or publishing public communications) for which no automated reversal exists.
+
+These four authority levels classify an action by its operational consequence within the specific execution environment rather than its command syntax, so the same command can change class when its target environment changes. Because a trusted runtime mediates every action against an explicit per-task capability grant, restricting this grant provides the first and most cost-effective line of defense before deploying complex validation machinery.[^fn-least-privilege-mediation]
+
+[^fn-saga-compensation-intro]: **Compensating Transactions**: Garcia-Molina and Salem introduced sagas for long-lived distributed transactions where holding locks across the entire workflow is impractical: a saga consists of a sequence of local transactions, each paired with a compensating transaction that semantically undoes earlier steps if the overall workflow aborts [@garciamolina1987sagas]. Compensation is an active forward recovery action rather than an atomic rollback; concurrent processes can observe intermediate states, and the compensating action itself may fail. An $\AuthorityExposureLevel_2$ capability grant therefore requires an executable compensation handler before dispatching the initial mutating effect. \index{Saga!compensating transaction}
+
+[^fn-least-privilege-mediation]: **Least Privilege and Complete Mediation**: Saltzer and Schroeder's protection principles state that every program should run with the smallest set of privileges needed to complete its task (least privilege), and that every access to every object should be checked for authority (complete mediation) [@saltzer1975]. Checking capability grants on every tool call applies both principles to a non-deterministic model whose proposals cannot be trusted on their own. Restricting the task's initial capability grant remains the most dependable way to limit damage when runtime verification checks fail to catch an unsafe request. \index{Least privilege!task grant}
+
+The coordinate space in @fig-vol3-hsa-taxonomy maps agentic workloads across three operational exposure axes: horizon ($\TurnHorizon$, turns along the horizontal), authority ($\AuthorityExposureLevel_0$ to $\AuthorityExposureLevel_3$ on the vertical), and carried state ($\StateExposureLevel_0$ to $\StateExposureLevel_3$ on the depth axis). This space serves as an analytical lens rather than a rigid taxonomy. Two workloads occupying the same cell may still demand different runtime controls if their data sensitivity, tool reliability, or failure thresholds differ. The four markers plotted across the axes preview the book's lighthouse workloads (@sec-vol3-intro-lighthouses).
+
+::: {#fig-vol3-hsa-taxonomy fig-env="figure" fig-pos="htb" fig-cap="**The H·S·A Exposure Space**: Horizon ($\TurnHorizon$, turns), carried state ($\StateExposureLevel_0$ to $\StateExposureLevel_3$), and authority ($\AuthorityExposureLevel_0$ to $\AuthorityExposureLevel_3$) map the operational departures of an agent from an isolated model call. Plotted positions represent illustrative task configurations across each workload class (such as a short three-turn support exchange or a standing thousand-turn crawl) rather than the single-episode reference budgets parameterized in @sec-vol3-intro-lighthouses. The formal task contract and failure consequences dictate necessary runtime controls. System closure represents the engineering response to these exposures rather than an independent coordinate axis." fig-alt="Three-axis diagram. Authority runs up the vertical axis in four bands, A0 read only, A1 workspace, A2 compensable, and A3 irreversible, with the A3 band tinted red. Horizon in turns runs along a logarithmic horizontal axis marked 1, 10, 100, and 1,000, with the origin labeled one model call. State runs along a diagonal depth axis from the origin with ticks S0 stateless, S1 context, S2 working copy, and S3 durable. Four workloads are plotted as markers at their horizon and authority, each with a diagonal tail whose length in ticks equals its state level: the support agent (H at most 3, S1, A0), the remediation agent in red (H about 20, S3, A3), the repair agent (H about 100, S2, A1), and the research agent (H at least 1,000, S3, A0)."}
+![](images/svg/hsa_taxonomy.svg)
+:::
+
+A task's position in that space belongs to its deployment boundary rather than to the model weights. Moving the same model, prompt, and turn budget into a different environment can shift both state and authority by several levels (example \ref{exmp-01-hsa-incident}).
+
+::: {#exmp-01-hsa-incident .callout-example title="A working copy and the only copy"}
+
+**Scenario**: A coding assistant must repair a software defect while preserving adjacent, uncommitted edits authored by a developer. Consider two execution environments: an isolated, ephemeral sandbox containing a working copy of the project vs. direct access to the developer's sole authoritative workspace. The foundation model, repair objective, and expected turn horizon remain identical in both configurations. In each case, the assistant issues a command to delete files while cleaning up intermediate build artifacts.
+
+**Diagnosis**: Inside the ephemeral sandbox, the source files are $\StateExposureLevel_2$ working state and the mutation authority is bounded at $\AuthorityExposureLevel_1$. Tearing down the sandbox discards any bad modifications without corrupting the developer's original files. In the authoritative workspace, however, that identical command targets $\StateExposureLevel_3$ state. Although one person uses it, the workspace is durable state the task shares with its developer, it outlives the task, and it holds the only copy of the developer's edits. If the deleted files contain unique, unstaged edits missing from version control history, the operation escalates to $\AuthorityExposureLevel_3$ irreversible data loss. Version control alone does not prevent this loss, because uncommitted working-tree changes have no snapshots. A sound systems contract grants the agent access only to an isolated clone, excludes unrelated edits from the agent's context, and reserves the integration of reviewed patches for a separate approval check. The runtime must enforce that isolation boundary through tool authorization rather than relying on prompt instructions asking the model to be careful.
+
+**Systems lesson**: The failure boundary shifted even though the model, prompt, and turn horizon remained unchanged. Automated test suites check functional behavior, and diff reviews check patch cleanliness, but neither prevents an unauthorized deletion command from wiping out working state. Sound systems engineering enforces safety at the infrastructure boundary, preventing destructive operations from reaching authoritative state, rather than relying on post-hoc checks to detect irreversible side effects.
+
+:::
+
+### Four lighthouse workloads {#sec-vol3-intro-lighthouses}
+
+A mechanism that halves latency or cost for a short interactive query can be dead weight for a hundred-turn code repair or a dangerous shortcut for a live production rollback. To test mechanisms against concrete bottlenecks rather than in the abstract, the four workloads plotted across the H·S·A exposure space of @fig-vol3-hsa-taxonomy serve as this book's **lighthouses**\index{Lighthouse workload!definition}: the support agent, remediation agent, repository repair agent, and research agent. Like a lighthouse, each is a fixed reference point that the reader can steer by as the mechanisms change from chapter to chapter. Each is bounded by a different systems bottleneck. Automated repository repair serves as the primary running example, while the other three appear whenever a chapter examines failure modes or constraints that repository repair does not trigger.
+
+```{python}
+#| label: calc-vol3-intro-lighthouse-roster
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ LIGHTHOUSE ROSTER: REPAIR AGENT REGISTRY ANCHOR (LEGO)
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The four lighthouse callouts after @fig-vol3-hsa-taxonomy.
+# │ Goal: Anchor the repair agent, the running example, to its registry profile,
+# │       and pin the other three callouts' horizon words to their profiles.
+# │ Show: Step budget and context window of the reference repair harness.
+# │ How:  Read Agents.Coding.SWE_Bench_Runner; guard the research, remediation,
+# │       and support horizons (Agents.Research/Remediation/Support) against
+# │       the callouts' "tens of turns" and "a few turns" wording.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Agents
+from mlsysim.fmt import check, fmt_int
+
+class LighthouseRoster:
+    # ┌── 1. LOAD (Registry) ───────────────────────────────────────────────
+    repair = Agents.Coding.SWE_Bench_Runner  # reference repository-repair harness
+    research = Agents.Research.OrchestratorWorker
+    remediation = Agents.Remediation.OnCall
+    support = Agents.Support.CustomerOps
+
+    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    repair_steps = repair.max_trajectory_steps
+    repair_window = repair.context_window.to("token").magnitude
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    check(10 <= repair_steps <= 100, "Repair budget must sit in the tens-of-turns regime")
+    check(repair_window >= 32_000, "Repair window must hold a multi-file working context")
+    check(10 <= research.horizon_turns < 100, "Research callout says tens of turns per question")
+    check(10 <= remediation.horizon_turns < 100, "Remediation callout says a moderate horizon of tens of turns")
+    check(support.horizon_turns < 10, "Support callout says short sessions of a few turns")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    repair_steps_str = fmt_int(repair_steps)
+    repair_window_str = fmt_int(repair_window)
+```
+
+::: {#lhs-vol3-repair-agent .callout-lighthouse title="Repair agent (long-horizon worker)"}
+
+**Workload**: A repository coding agent diagnoses and fixes a defect in an isolated working copy, submitting a verified patch for review. The connection-pool race condition in this chapter serves as the concrete running example; its reference harness budgets `{python} LighthouseRoster.repair_steps_str` steps inside a `{python} LighthouseRoster.repair_window_str`-token context window.
+
+**Exposure**: Long horizon (tens to hundreds of turns), a task-local working copy ($\StateExposureLevel_2$), and filesystem edits confined to that disposable sandbox ($\AuthorityExposureLevel_1$) until a human-reviewed patch is exported.
+
+**Limiting constraint**: Compounding errors across the trajectory, and repeated input whose cumulative token count grows quadratically with the number of turns. Each turn adds only one step of output and tool observations to the prompt, but resending that growing history on every turn means the model re-reads every earlier turn at each step. Without compatible prefix reuse (serving a repeated history from state already computed for it), this repeated input can dominate aggregate inference work and cost. Acceptance depends on immutable test suites that the agent cannot modify.
+
+:::
+
+::: {#lhs-vol3-research-agent .callout-lighthouse title="Research agent (untrusted reader)"}
+
+**Workload**: A deep-research agent answers an open-ended question by querying, retrieving, and synthesizing external web sources, frequently delegating sub-queries to parallel worker agents.
+
+**Exposure**: Horizons from tens of turns for one question to thousands for a standing crawl, a durable shared document corpus ($\StateExposureLevel_3$), and read-only authority ($\AuthorityExposureLevel_0$).
+
+**Limiting constraint**: Ingested content is untrusted data. Through indirect prompt injection, in which a retrieved page carries text the model may follow as an instruction, it can redirect the trajectory or exfiltrate private context [@greshake2023not], so read-only access is still a serious security exposure. Aggregate token consumption from retrieved documents and worker fan-out dominates total execution cost.
+
+:::
+
+::: {#lhs-vol3-remediation-agent .callout-lighthouse title="Remediation agent (irreversible actor)"}
+
+**Workload**: An automated site-reliability agent diagnoses a live production incident and applies configuration or infrastructure changes to restore service. @Sec-vol3-conclusion-capstone analyzes one such remediation end to end.
+
+**Exposure**: A moderate horizon (tens of turns), mutable shared production infrastructure ($\StateExposureLevel_3$), and non-compensable or irreversible operations ($\AuthorityExposureLevel_3$).
+
+**Limiting constraint**: A single erroneous action can incur outages costing orders of magnitude more than all trajectory compute combined. Human-in-the-loop approval latency and the blast radius of incorrect decisions dominate systems design, requiring strict approval checks, compensating actions, and explicit points of no return before execution begins.
+
+:::
+
+::: {#lhs-vol3-support-agent .callout-lighthouse title="Support agent (interactive responder)"}
+
+**Workload**: A customer-operations agent resolves billing and booking inquiries while the user waits synchronously.
+
+**Exposure**: Short sessions of a few turns each across thousands of concurrent users, beginning at the minimal conversational baseline plotted in @fig-vol3-hsa-taxonomy (session context $\StateExposureLevel_1$ with read-only access $\AuthorityExposureLevel_0$). Attaching lookups against sensitive enterprise database records adds durable shared state ($\StateExposureLevel_3$) while keeping authority read-only. Beyond read-only lookup, authority escalates to compensable updates such as a seat hold that can be released ($\AuthorityExposureLevel_2$) and reaches actions with no automated reversal such as a refund paid out to an external account ($\AuthorityExposureLevel_3$).
+
+**Limiting constraint**: Strict tail latency under high concurrency, combined with verifiable adherence to enterprise policy. Serving throughput and the aggregate memory overhead of retaining active session state across thousands of simultaneous connections dominate systems cost.
+
+:::
+
+Comparing these four lighthouses shows why systems mechanisms cannot be evaluated in the abstract. Proactive context summarization is necessary for a multi-turn repository repair agent, but superfluous for a three-turn read-only support lookup. An on-call remediation agent can read diagnostic telemetry under a prior grant while requiring explicit approval for production changes. A read-only researcher can likewise run under a bounded grant, though disclosing sensitive context may still require approval. The task boundary, rather than the workload label, decides where those checks belong. Each later chapter ties its mechanisms directly to the lighthouse whose limiting constraints they resolve. Placing a workload in the H·S·A space measures its exposure, but naming an exposure does not on its own stop a bad command or certify a finished result.
+
+## Invariant Closure {#sec-vol3-intro-governance}
+
+An autonomous run with write access can modify the wrong file, corrupt carried state silently, or finish with a fluent summary declaring the defect fixed while the bug remains live. Because the model cannot vouch for the safety or correctness of its own outputs, the surrounding runtime must close those exposures from outside the model. Doing so requires understanding the fault pattern characteristic of generative models, enforcing mechanical bounds and empirical checks on either side of the model, and writing both into an explicit task contract before execution begins.
+
+### The fail-plausible fault {#sec-vol3-intro-fail-plausible}
+
+In an autonomous repository repair loop, an agent can finish its run with a confident, well-reasoned summary declaring that a race condition is fixed, even though the underlying defect remains. The generated patch may be syntactically clean yet remove thread safety by deleting a synchronization lock, or the test suite may exit with return code zero only because the model commented out the failing assertions. Both failures are instances of the **fail-plausible fault**\index{Fail-plausible fault!definition}, in which the output looks well formed and credible while the required property remains unsatisfied.[^fn-unsignaled-failure-taxonomy]
+
+Classical fault models show why this failure pattern needs its own category. In distributed systems, a *fail-stop* component halts when it faults, so a supervisor can detect the failure through missing heartbeats or nonzero exit codes [@schlichting1983failstop]. A *Byzantine* component may behave arbitrarily or deceptively, but Byzantine fault-tolerant agreement uses redundancy under a stated bound on the number of faulty replicas [@lamport1982byzantine].[^fn-failstop-byzantine-faults] A plausible wrong answer evades both crash monitoring and agreement among model samples. Because the model process neither crashes nor halts, fail-stop monitors record a normal return. Sampling repeatedly from the same foundation model sets no bound on how many samples are wrong, because shared blind spots can make the samples agree on an incorrect answer. The fail-plausible fault is therefore an unsignaled semantic failure that looks like success on the surface.
+
+[^fn-failstop-byzantine-faults]: **Fail-Stop and Byzantine Faults**: Schlichting and Schneider defined a fail-stop processor as one that halts on failure without first making an erroneous state transition, so that other processors can detect the halt [@schlichting1983failstop]. Lamport, Shostak, and Pease showed that reaching agreement when some components may send arbitrary, conflicting messages requires more than two-thirds of the components to be correct, the origin of the $3\ByzantineFaultCount+1$ replica bound for tolerating $\ByzantineFaultCount$ such faults [@lamport1982byzantine]. \index{Fault model!fail-stop}\index{Fault model!Byzantine}
+
+[^fn-unsignaled-failure-taxonomy]: **Signaled and Unsignaled Failures**: The standard dependability taxonomy classifies failures by detectability as well as by kind: a signaled failure raises a warning when the service goes wrong, and an unsignaled one does not [@avizienis2004basic]. A fail-plausible fault is an unsignaled content failure (the delivered result is wrong and nothing announces it), so a runtime that watches only for crashes, timeouts, and error codes will record it as a success. \index{Fault model!unsignaled failure}
+
+::: {.column-margin}
+![](images/svg/fault_models_margin.svg){width="100%" fig-alt="Three stacked cards. Fail-stop: halts, so it is detected. Byzantine: bounded, so it is outvoted. Fail-plausible, highlighted in red: looks like success."}
+
+*Crash detection and agreement leave plausible wrong answers needing an outside check.*
+:::
+
+To keep fail-plausible faults from corrupting system state, the execution environment enforces **zero ambient authority**\index{Zero ambient authority!definition}: the model holds no standing privileges of its own, and every external side effect must pass through an explicit grant checked by the runtime.[^fn-confused-deputy-authority] Generated tokens cannot authorize commands, alter the runtime's execution records, or declare acceptance. For repository repair, the runtime gathers evidence through designated tools and checks. It separates the raw patch text the model proposed from the diff the runtime actually applied on disk (the two differ whenever a patch fails to apply cleanly). The runtime also keeps model-written summaries of test runs separate from actual process exit codes.
+
+[^fn-confused-deputy-authority]: **The Confused Deputy**: Hardy described a compiler that held a license to write files in its own directory; a user passed it the name of the billing file as an output path, and the compiler, acting with its own authority rather than the user's, overwrote the billing records [@hardy1988confused]. Authority that comes from where a program runs rather than from the request it serves can be steered by whoever supplies the names, which is exactly the position of a model whose tool calls run with host credentials while it reads untrusted text. \index{Confused deputy!ambient authority}
+
+Every external check establishes a bounded claim that is narrower than the overall task goal. A clean compile shows only that the program obeys grammar and type rules under one build configuration. A passing regression test records only that the code ran cleanly for the inputs and thread schedules tested. As Dijkstra observed, testing can show the presence of defects, but never prove their absence\index{Verification!testing vs. proof} [@dijkstra1970structured].
+
+### The invariant closure principle {#sec-vol3-intro-invariant-closure}
+
+Containing fail-plausible faults therefore joins two distinct guarantees that the working-copy comparison in example \ref{exmp-01-hsa-incident} already separated: zero ambient authority prevents unauthorized actions, while external checks test whether an allowed action met the engineering goal. A filesystem boundary mechanically blocks writes outside the assigned workspace, whereas checking whether a patch inside that workspace repairs a race condition requires empirical evidence of how the program behaves. **Invariant closure**\index{Invariant closure!definition}\index{Principle!invariant closure} assigns both jobs to explicit mechanisms around the model rather than trusting the model's own assurances. Both the execution limits below the model and the acceptance checks above it operate against a task contract, the explicit specification of what may execute and what counts as done (@sec-vol3-intro-five-part-contract). Across a trajectory, leaving steps unchecked lets a per-step error rate $\PerStepErrorRate$ compound across turns (@sec-vol3-intro-horizon-arithmetic).
+
+::: {#pri-invariant-closure .callout-principle title="Invariant closure"}
+
+**Invariant**: Constraints never rest on the model; bounds close mechanically below it, acceptance on evidence above it. Each enforced bound names the property and assumptions under which it holds, and each acceptance decision names the evidence standard it applies. Without either, a trajectory of $\TurnHorizon$ independent steps, each correct with probability $1-\PerStepErrorRate$, succeeds only with probability
+$$ \Pr(\text{success}) = (1-\PerStepErrorRate)^{\TurnHorizon} $$
+while an enforced bound rejects the violations it blocks, and a check rejects those it detects.
+
+**Implication**: Under the independent-step model without recovery, unchecked reliability decays exponentially with horizon; raising step accuracy does not remove the need for runtime bounds and checks. The runtime mediates permitted effects and resource use independently of the model's compliance. It accepts completion only when evidence meets the task contract, preserving the distinction between a passing check and a guarantee beyond that check's coverage. The contract itself is adopted by authorized people: the model can draft it but cannot adopt, relax, or certify against it. Greater operational exposure requires stronger justification for both the boundaries and the evidence.
+
+:::
+
+Mechanical enforcement sets concrete execution boundaries. A filesystem restriction blocks writes to protected paths as long as all file operations pass through the enforcement layer and its isolation assumptions hold. That boundary controls where edits land, while leaving the correctness of those edits as a separate question. Likewise, schema validation checks that a tool request is syntactically well formed, while authorization remains a separate check. The design rule is to keep each enforced property narrower than the full task claim and state explicitly what guarantee it provides.
+
+Acceptance decisions rely on evidence organized across distinct **closure evidence levels**\index{Closure evidence levels!definition}. The classical end-to-end argument explains why the levels differ [@saltzer1984endtoend]. An end-to-end task property can be checked only by an endpoint that knows the full task requirements, so correct behavior at a lower layer, such as generating well-typed code, cannot establish end-to-end correctness. Five levels order acceptance evidence from the weakest default grounding to the strongest:
+
+1. **Self-report**: The agent's own account is an unverified claim rather than an observation of the environment.
+2. **Static analysis**: Analysis checks structural and type invariants without running the code.
+3. **Visible tests**\index{Visible test!definition}: Tests run cases that the agent can inspect directly. They help during iterative diagnosis, but they expose test cases that candidate solutions can overfit.
+4. **Sealed tests**\index{Sealed test!definition}: Tests withhold their definitions from the agent and run inside tamper-proof sandboxes, protecting the evaluation from modification.
+5. **Formal verification**: A proof establishes that an implementation satisfies an explicit mathematical model, though confirming that the specification captures what the user actually wanted remains a human judgment.
+
+The ordering is a default rather than an absolute ranking, because a level's strength also depends on how complete its tests or its specification are. A thorough sealed test suite gives more practical confidence than a mathematical proof built on an incomplete specification.
+
+In the race-condition repair, passing a sequential unit test gives evidence only for single-threaded execution. Sealing that test protects its assertions from modification, but does not widen its coverage. Showing that the concurrency bug is fixed requires running multi-threaded stress workloads that force thread interleavings across varied schedules. Human code review then checks operational assumptions that the test harness cannot probe. Because an automated verdict can be completely repeatable yet miss whole classes of inputs, acceptance claims must stay within what the test suite actually measured.
+
+Some completion criteria cannot be reduced to executable boolean checks and require qualitative evaluation. An independent evaluator can assess a research report against a declared rubric and check its citations against the sources. Comparison with independent reference judgments estimates how often the evaluator accepts a deficient report. The acceptance record identifies the decision owner and any remaining uncertainty. When the evidence falls short of the task contract, the runtime reports an unresolved outcome or escalates to human operators rather than treating a plausible narrative as verified completion.
+
+Even executable verifiers differ in how often they accept an outcome that is in fact wrong, a false-acceptance rate that must be measured rather than assumed. Placed inside the loop, intermediate checks can shorten the unchecked horizon, but only for the error classes they actually cover and only when a failed check triggers repair or state restoration. Catching a bad edit without rolling back the workspace leaves the corrupted state in place for the next turn to build on, while errors outside the check's coverage pass straight through into the compounding analyzed in @sec-vol3-intro-horizon-arithmetic.
+
+::: {.column-margin .margin-pointer}
+↪ Measuring the false-acceptance rate of a grader (the test suite or evaluator that scores an outcome) against independent reference assessment is developed in @sec-vol3-evaluation-grading-errors.
+:::
+
+A task's H·S·A exposures set how strong both sides of closure must be. A short, read-only lookup needs only scoped read grants below the model and basic format or source checks above it, because it alters no external state and gives errors few turns to compound. A multi-turn repair in a working copy requires workspace isolation below the model and sealed tests above it, so the agent cannot pass by modifying its own assertions. An irreversible change to shared production state demands stronger closure still, because post-execution checks arrive too late to undo an outage. For such tasks, the runtime pairs containment and explicit approval before dispatch with independent verification afterward.
+
+### The five-part task contract {#sec-vol3-intro-five-part-contract}
+
+Even with invariant closure in place, the runtime cannot enforce bounds or check completion against a bare instruction such as "repair the race condition." Left to that four-word prompt, a proposed patch can delete the lock altogether, passing a sequential regression check while worsening concurrency failures under production load. A cleanup step can likewise wipe out uncommitted source files in a shared repository alongside scratch build artifacts. Before an execution engine dispatches any action, it needs an explicit specification of what resources may be modified and what evidence is required to accept the result.[^fn-wiener-machine-purpose]
+
+[^fn-wiener-machine-purpose]: **Wiener's Warning on Delegated Purpose**: In 1960 Wiener argued that when a mechanical agency acts too fast and irrevocably for anyone to intervene before the action completes, "we had better be quite sure that the purpose put into the machine is the purpose which we really desire" [@wiener1960]. The warning matters most where authority is irreversible, which is why the contract that follows is written and adopted before the loop runs rather than repaired after an effect lands. \index{Wiener, Norbert!delegated purpose}
+
+A task specification turns an informal request into an enforceable contract. The contract is a five-part tuple, $\TaskContract = \langle \TaskContractGoal, \TaskEnvironment, \PermittedActions, \AvailableObservations, \CompletionCriteria \rangle$, which separates the goal from the execution environment, permitted actions, available observations, and completion criteria. That separation matters because natural-language instructions state intent without giving the runtime the rules it needs to authorize actions or check completion.[^fn-design-by-contract]
+
+[^fn-design-by-contract]: **Design by Contract**: Meyer framed a software component's interface as a contract of preconditions the caller must establish, postconditions the supplier guarantees, and invariants both preserve, each written as a checkable assertion [@meyer1992applying]. The task contract borrows the structure but not the trust: in classical design by contract the supplier's own code checks its postconditions, whereas here the supplier is the model, so the completion criteria must be checked by the runtime and tools rather than asserted by the component that produced the result. \index{Design by contract!task contract lineage}
+
+::: {#dfn-vol3-task-contract .callout-definition title="Task contract"}
+
+***Task contract***\index{Task contract!definition} is the explicit specification of a delegated task that separates its goal, environment, permitted actions, available observations, and completion criteria, so that the runtime, not the model, decides what may execute and when the task is done.
+
+1.  **Significance**: The completion criteria define what counts as accepted and therefore fix the denominator of cost per accepted task, which divides total spend across all attempts by the tasks accepted (@sec-vol3-intro-horizon-arithmetic). Two systems, or two versions of one system, can be compared only under the same contract.
+2.  **Distinction**: A prompt communicates intent to the model; a contract is enforced by the runtime and the tool environment. The same sentence can appear in both, but only the contract constrains what executes.
+3.  **Common pitfall**: Writing the permitted actions into the prompt alone. The model reads the limit, and the host process still allows everything its credentials allow.
+
+:::
+
+In the repository repair task (@tbl-contract-template), the goal $\TaskContractGoal$ includes an explicit **negative scope**\index{Negative scope!definition}, the set of existing behaviors and invariants that must stay untouched outside the reported defect. The environment $\TaskEnvironment$ names the source baseline, runtime dependencies, and working copy where edits happen. Permitted actions $\PermittedActions$ allow bounded file edits, directory listing, and test runs, while blocking network egress and writes to parent directories. Available observations $\AvailableObservations$ limit returned payloads to source excerpts, bounded test logs, and Git diffs. Finally, completion criteria $\CompletionCriteria$ name the sealed test suites that must pass alongside human review checks for behaviors the tests do not cover.
+
+| Contract Component         |      Formal Symbol       | Systems Role                                        | Concrete Engineering Artifact                    |
+|:---------------------------|:------------------------:|:----------------------------------------------------|:-------------------------------------------------|
+| **Goal**                   |   $\TaskContractGoal$    | Desired end state and explicit negative scope       | Repair request that preserves unrelated behavior |
+| **Environment**            |    $\TaskEnvironment$    | Target state and execution conditions               | Source baseline and designated working copy      |
+| **Permitted Actions**      |   $\PermittedActions$    | Operations and resources within delegated authority | Allowed edit paths and test commands             |
+| **Available Observations** | $\AvailableObservations$ | Information the task may obtain and return          | Source excerpts, bounded test output, and diff   |
+| **Completion Criteria**    |  $\CompletionCriteria$   | Evidence and decision rule for accepting the result | Required regression checks and review decision   |
+: **Five-Part Task Specification Contract**: Each component answers a distinct systems question for the repair task, cleanly decoupling intent, execution context, authority, visibility, and verification. {#tbl-contract-template tbl-colwidths="[20,18,30,32]"}
+
+Each part of the contract blocks a specific failure mode. Leaving negative scope out of the goal invites degenerate fixes, such as silencing a concurrency bug by deleting the failing assertion or removing multi-threaded access paths altogether. Similarly, if the environment is not isolated, agent edits and ad hoc package installs pollute shared host state and break reproducibility. At the tool boundary, omitting explicit action limits lets tool calls run with whatever ambient privileges the host process holds, while unbounded observations let large search outputs flood the context window, crowding out instructions and raising token costs. Finally, without formal completion criteria, the runtime has nothing to stop on except the model's own claim that it is done.
+
+Environments that keep changing on their own require the contract to separate what the agent changed from what the world changed. During live incident triage by the remediation agent (lighthouse \ref{lhs-vol3-remediation-agent}), traffic and error rates keep shifting while the agent works. Unless the contract records which observations follow from the agent's own configuration change and which reflect outside load, a coincidental drop in traffic reads as a successful fix. Observation rules must also distinguish an empty query result from a truncated response. When the runtime truncates a long test log to fit the token budget, it must mark the truncation in the prompt; otherwise, the model may treat the missing error message as proof that no error occurred.
+
+Resource limits and stopping rules accompany the contract. Every delegated task needs turn limits, wall-clock deadlines, dollar ceilings, and clear rules for what happens when a budget runs out. Stopping on an exhausted budget yields an unresolved outcome, meaning the evidence gathered so far neither accepts nor rejects the work. That differs from a failure, where evidence shows the attempt missed the contract, and from a silent crash, which leaves no record at all. For a repair stopped on its budget, the runtime saves the intermediate diff, logs the incomplete checks, and, as the stopping rule specifies, either records the outcome as unresolved or escalates the task to a human engineer.
+
+A correct runtime ends every trajectory in one of four recorded outcomes (accepted, failed, unresolved, or escalated), which makes a silent crash a defect rather than a fifth outcome. An escalated trajectory, like a failed or unresolved one, ends without acceptance, but the runtime has handed the next decision to a person because the evidence or the next action needs human judgment.
+
+That need for human judgment begins when writing the contract, which reveals what cannot be safely delegated in the first place. Vague goals such as "improve maintainability" cannot be checked by automated tests alone. In those cases, the engineer must define measurable proxy checks, assign a human reviewer, or keep the subjective judgment out of the autonomous loop. The task contract makes these boundaries explicit so the runtime can enforce them mechanically.
+
+Later chapters build each part of the contract. @Sec-vol3-tool-calling defines permitted actions and structured observation schemas, @sec-vol3-sandboxes builds the isolated containers and virtual machines that contain untrusted code, and @sec-vol3-agent-harness builds the harness that enforces goals, budgets, and stopping rules. @Sec-vol3-evaluation establishes the statistical and empirical evidence that completion criteria require, and @sec-vol3-operations carries that evidence into live operation.
+
+The invariant closure principle and the five-part task contract establish the governance boundaries for autonomous execution. Enforcing isolation below the model protects shared infrastructure, and checking empirical evidence above the model grounds acceptance in the task contract. Those checks and boundaries, however, are not free. Running sealed regression suites, provisioning ephemeral sandboxes, and checking intermediate invariants all spend latency and compute budgets. Weighing those costs requires pricing how errors compound across turns and how retries and checks change the cost per accepted task.
+
+## Reliability and Cost over a Horizon {#sec-vol3-intro-horizon-arithmetic}
+
+A realistic agentic trajectory spans dozens of sequential turns, with each turn building directly on observations and state modifications from the preceding step. In the repair task, a misdiagnosed deadlock trace from the failing test leads the model to inspect the wrong source file; an erroneous patch to that file cascades into compilation failures or silently corrupts unrelated business logic. Because foundation models generate fluent rationalizations even when mistaken, nothing in the model's generated text signals the exact moment execution derailed. An extended autonomous task can easily fail even when individual per-turn accuracy appears high.
+
+The invariant closure principle (\ref{pri-invariant-closure}) stated the cost of leaving steps unchecked without deriving it. Elementary probability supplies the derivation and suggests why intermediate checks belong inside the execution loop. Suppose each of $\TurnHorizon$ sequential steps, one per turn, is correct with probability $1-\PerStepErrorRate$, errors are statistically independent, and no step is verified before subsequent steps build upon it. The overall task succeeds only if every intermediate step succeeds:
+
+$$\Pr(\text{success}) = (1-\PerStepErrorRate)^{\TurnHorizon}$$ {#eq-vol3-horizon-compounding}
+
+@Eq-vol3-horizon-compounding applies classic series-reliability analysis[^fn-unreliable-components-reliability] to the sequential turns of a trajectory. The resulting reliability collapse is **horizon compounding**\index{Horizon compounding!definition}. Statistical independence is an idealization; in practice, errors correlate and models occasionally recover from bad states. Under the independent-step model without recovery, unchecked success decays exponentially with horizon length (napkin math \ref{nbk-01-horizon-compounding}); correlation and recovery can change the shape of that decline.
+
+[^fn-unreliable-components-reliability]: **Reliable Systems from Unreliable Components**: Von Neumann posed the problem in 1956 for logic networks whose every element errs with some fixed probability, so that errors accumulate through the depth of the computation [@vonneumann1956probabilistic]. His remedy interleaved redundant computation with "restoring organs" that re-establish a correct signal at intervals, keeping the error bounded however deep the network grows. Checks paired with restoration play the same structural role for the errors they detect, limiting their accumulation to the distance between successful restorations. \index{Reliability!unreliable components}
+
+::: {.column-margin}
+![](images/svg/horizon_compounding_margin.svg){width="100%" fig-alt="Curve of unchecked task success against horizon in turns, falling from 90.4% at 10 turns to 36.6% at 100 turns, with both points labeled."}
+
+*Under the independent-step model without recovery, unchecked success falls exponentially with the horizon.*
+:::
+
+```{python}
+#| label: calc-vol3-intro-horizon-compounding
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ HORIZON COMPOUNDING FOR UNCHECKED STEPS (LEGO)
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @eq-vol3-horizon-compounding and @nbk-01-horizon-compounding.
+# │ Goal: Show task success falling with horizon at a fixed step accuracy.
+# │ Show: Success at two horizons; step error and eps*H needed for a target.
+# │ How:  (1 - eps)^H with independent, unchecked steps; ~exp(-eps*H).
+# │       Scenarios.UncheckedRepairHorizon (HorizonCompoundingModel).
+# │ Note: Hypothetical step accuracy, not a measured model property.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim import Scenarios
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_multiple, fmt_percent
+
+class HorizonCompounding:
+    # ┌── 1. LOAD (Scenario inputs) ────────────────────────────────────────
+    scenario = Scenarios.UncheckedRepairHorizon
+    step_ok = scenario.step_success  # hypothetical per-step probability of a correct step
+    h_short, h_long = scenario.short_horizon, scenario.long_horizon  # horizons in turns
+    target = scenario.target_success  # task success rate to hold at the long horizon
+
+    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    result = scenario.result
+    eps = result.step_error
+    p_short = result.success[h_short]
+    p_long = result.success[h_long]
+    eps_needed = result.required_step_error
+    eps_ratio = result.error_ratio
+    eps_h_needed = result.required_error_horizon  # the product that sets reliability
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    check(p_long < 0.5 < target <= p_short, "Long horizon must fail most tasks; short must meet target")
+    check(eps_needed < eps and eps_ratio > 5, "Holding the target must need a much lower step error")
+    check(abs(eps_h_needed + math.log(target)) < 0.01, "eps*H must match -ln(target) in the small-eps limit")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    step_ok_str = fmt_percent(step_ok, style="prose")
+    eps_str = fmt_percent(eps, style="prose")
+    h_short_str, h_long_str = fmt_int(h_short), fmt_int(h_long)
+    target_str = fmt_percent(target, style="prose")
+    p_short_str = fmt_percent(p_short, precision=1, style="prose")
+    p_long_str = fmt_percent(p_long, precision=1, style="prose")
+    eps_needed_str = fmt_percent(eps_needed, precision=2, style="prose")
+    eps_ratio_mult_str = fmt_multiple(eps_ratio, precision=1)
+    p_short_math = fmt_math(rf"{fmt(step_ok, precision=2)}^{{{h_short}}} \approx {fmt(p_short, precision=3)}")
+    p_long_math = fmt_math(rf"{fmt(step_ok, precision=2)}^{{{h_long}}} \approx {fmt(p_long, precision=3)}")
+    eps_needed_math = fmt_math(rf"\PerStepErrorRate = 1 - {fmt(target, precision=2)}^{{1/{h_long}}} \approx {fmt(eps_needed, precision=5)}")
+    eps_h_math = fmt_math(rf"\PerStepErrorRate \TurnHorizon \approx {fmt(eps_h_needed, precision=3)}")
+```
+
+::: {#nbk-01-horizon-compounding .callout-notebook title="Horizon compounding"}
+
+**Problem**: Each step of a repair agent is correct with probability `{python} HorizonCompounding.step_ok_str`, independently, and no step is checked before the next one builds on it. What fraction of tasks succeed at horizons of `{python} HorizonCompounding.h_short_str` and `{python} HorizonCompounding.h_long_str` turns, and what per-step error rate would hold the longer horizon at `{python} HorizonCompounding.target_str` success?
+
+**Math**: By @eq-vol3-horizon-compounding, `{python} HorizonCompounding.p_short_math`, so `{python} HorizonCompounding.p_short_str` of tasks succeed at `{python} HorizonCompounding.h_short_str` turns, while `{python} HorizonCompounding.p_long_math` leaves `{python} HorizonCompounding.p_long_str` at `{python} HorizonCompounding.h_long_str` turns. Holding `{python} HorizonCompounding.target_str` at `{python} HorizonCompounding.h_long_str` turns requires `{python} HorizonCompounding.eps_needed_math`, about `{python} HorizonCompounding.eps_needed_str` per step and `{python} HorizonCompounding.eps_ratio_mult_str` lower than the assumed `{python} HorizonCompounding.eps_str`. For small $\PerStepErrorRate$, $(1-\PerStepErrorRate)^{\TurnHorizon} \approx e^{-\PerStepErrorRate \TurnHorizon}$, and the requirement reads `{python} HorizonCompounding.eps_h_math` at any horizon.
+
+**Systems insight**: The product $\PerStepErrorRate \TurnHorizon$, not step accuracy alone, sets task reliability. A tenfold longer horizon demands a tenfold lower per-step error to hold the same success rate. The cheaper engineering knob is usually the unchecked horizon itself: a check that reliably detects an error, followed by restoration and a successful retry, bounds the segment over which that error can compound. Under this independence assumption, perfect detection and restoration turn the extended task into a sequence of short segments. Supplying and enforcing those checks is the primary responsibility of the runtime, as formalized by the invariant closure principle (\ref{pri-invariant-closure}).
+
+:::
+
+The horizon in @eq-vol3-horizon-compounding belongs to the delegated task, and the tasks delegated to agents have lengthened quickly. @kwa2025measuring express that length in human terms. They time people with the relevant expertise on a suite of software and research tasks, then report each model's 50 percent time horizon at release: the length of task, in expert time, that an agent built on the model completes in half its attempts (@fig-vol3-measured-task-horizon).
+
+```{python}
+#| label: calc-vol3-intro-measured-horizon
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ MEASURED TASK HORIZON (LEGO)
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-vol3-measured-task-horizon and the paragraph after it.
+# │ Goal: Quantify how fast the delegated task length has grown.
+# │ Show: Frontier 50% horizon at the first and latest release; doubling
+# │       time since 2019 and since 2023.
+# │ How:  Log-linear fit of log2(horizon) on release date over frontier
+# │       models, excluding estimates above 16 h (the source's own rule) in
+# │       data/metr_time_horizon_v1_1.csv.
+# └─────────────────────────────────────────────────────────────────────────────
+import datetime as dt
+import numpy as np
+from mlsysim import Literature, load_series
+from mlsysim.core.units import Q_
+from mlsysim.fmt import check, fmt, fmt_int
+
+def _horizon_log2_fit(points):
+    _t = np.array([dt.date.fromisoformat(r["release_date"]).toordinal() for r in points])
+    _slope, _intercept = np.polyfit(_t, np.log2([r["p50_min"] for r in points]), 1)
+    return float(_slope), float(_intercept)
+
+class MeasuredHorizon:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    _rows = load_series("vol3/01_introduction/data/metr_time_horizon_v1_1.csv").entries
+    _cap_min = Q_(16, "hour").to("minute").magnitude  # the source's own fit rule
+    _recent_from = "2023-01-01"
+    published_recent_days = float(Literature.Benchmarks.AgentHorizonDoublingDays2023On)  # the source's own 2023-on doubling time
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    _frontier = [r for r in _rows if r["is_sota"]]
+    _fit = (lambda fr=_frontier, cm=_cap_min: [r for r in fr if r["p50_min"] <= cm])()
+    _recent = (lambda fit=_fit, rf=_recent_from: [r for r in fit if r["release_date"] >= rf])()
+    _slope_all, _ = _horizon_log2_fit(_fit)
+    recent_slope_per_day, recent_intercept = _horizon_log2_fit(_recent)
+    _doubling_all = Q_(1 / _slope_all, "day")
+    _doubling_recent = Q_(1 / recent_slope_per_day, "day")
+    all_days = _doubling_all.to("day").magnitude
+    recent_days = _doubling_recent.to("day").magnitude
+    first_s = Q_(_frontier[0]["p50_min"], "minute").to("second").magnitude
+    last_h = Q_(_frontier[-1]["p50_min"], "minute").to("hour").magnitude
+    growth = _frontier[-1]["p50_min"] / _frontier[0]["p50_min"]
+
+    @classmethod
+    def fitted_minutes(cls, when) -> float:
+        _day = when.toordinal() + (when.hour * 3600 + when.minute * 60 + when.second) / 86400
+        return 2 ** (cls.recent_intercept + cls.recent_slope_per_day * _day)
+
+    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    check(abs(recent_days - published_recent_days) < 1, f"Refit must reproduce the source's doubling time, got {recent_days:.1f} d")
+    check(recent_days < all_days, "Prose says the recent trend is faster than the whole-period trend")
+    check(first_s < 10 and last_h > 8, "Prose spans seconds to more than a working day")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    all_months_str = fmt(_doubling_all.to("month").magnitude, precision=1)
+    recent_months_str = fmt(_doubling_recent.to("month").magnitude, precision=1)
+    first_s_str = fmt_int(round(first_s))
+    last_h_str = fmt_int(round(last_h))
+    growth_str = fmt_int(round(growth, -3))
+```
+
+::: {#fig-vol3-measured-task-horizon fig-env="figure" fig-pos="htb" fig-cap="**Measured Task Horizon**: Each point is one model's 50 percent time horizon, the expert-time length of task its agent completes in half its attempts, against the model's release date. The vertical axis is logarithmic, so the straight dashed fit to frontier models released since 2023 is exponential growth, doubling about every `{python} MeasuredHorizon.recent_months_str` months. Filled points were the frontier at release, open points were not, bars are 95 percent confidence intervals, and the top tick (1 wk) marks a 40-hour expert workweek. Data from @kwa2025measuring (Time Horizon v1.1)." fig-alt="Scatter plot on a logarithmic vertical axis labeled from 1 second to 1 week (40 expert hours) against model release dates from 2019 to 2026. Filled blue points with vertical error bars rise from a few seconds in 2019 to above 8 hours in 2026, with model names labeled beside selected points. Gray open points sit near the filled ones. A gray dashed straight line runs through the points from 2023 onward."}
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ MEASURED TASK HORIZON (FIGURE)
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-vol3-measured-task-horizon
+# │
+# │ Goal: Show the delegated task length growing exponentially.
+# │ Show: Log-scale horizon vs. release date; frontier vs. other models;
+# │       95% CIs; the 2023-on log-linear fit.
+# │ How: data/metr_time_horizon_v1_1.csv (MLSysIM); the fit line from
+# │      MeasuredHorizon; book_style.setup_plot().
+# │ Provenance: measured — logistic-regression p50 task horizons and bootstrap
+# │   95% CIs from vol3/01_introduction/data/metr_time_horizon_v1_1.csv
+# │   (@kwa2025measuring), with modeled OLS log-linear trend fit from MeasuredHorizon.
+# └─────────────────────────────────────────────────────────────────────────────
+import datetime as dt
+import numpy as np
+import matplotlib.dates as mdates
+from binder.tools.figures import style as book_style
+
+fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.2, 4.1))
+
+# ┌── 1. DATA ─────────────────────────────────────────────────────────────────
+rows = book_style.load_series("vol3/01_introduction/data/metr_time_horizon_v1_1.csv").entries
+date = lambda r: dt.datetime.fromisoformat(r["release_date"])
+for is_frontier in (False, True):
+    pts = [r for r in rows if bool(r["is_sota"]) == is_frontier]
+    x = [date(r) for r in pts]
+    y = np.array([r["p50_min"] for r in pts])
+    err = [y - np.array([r["p50_ci_low"] for r in pts]), np.array([r["p50_ci_high"] for r in pts]) - y]
+    if is_frontier:
+        ax.errorbar(x, y, yerr=err, fmt="o", color=COLORS["BlueLine"], ms=6, elinewidth=1, alpha=0.9, zorder=5, label="Frontier at release")
+    else:
+        ax.errorbar(
+            x,
+            y,
+            yerr=err,
+            fmt="o",
+            mfc="white",
+            mec=COLORS["secondary"],
+            ecolor=COLORS["grid"],
+            ms=5,
+            elinewidth=1,
+            zorder=4,
+            label="Other evaluated models",
+        )
+
+# ┌── 2. FIT (MeasuredHorizon: same subset, same fit) ─────────────────────────
+xs = mdates.num2date(np.linspace(mdates.datestr2num("2023-01-01"), mdates.datestr2num("2026-07-01"), 50))
+ax.plot(
+    xs,
+    [MeasuredHorizon.fitted_minutes(d) for d in xs],
+    "--",
+    color=COLORS["secondary"],
+    lw=1.6,
+    zorder=3,
+    label=f"Fit since 2023 (~{MeasuredHorizon.recent_months_str}-mo doubling)",
+)
+
+# ┌── 3. LABELS ───────────────────────────────────────────────────────────────
+names = {
+    "gpt2": "GPT-2",
+    "davinci_002": "GPT-3",
+    "gpt_3_5_turbo_instruct": "GPT-3.5",
+    "gpt_4": "GPT-4",
+    "claude_3_5_sonnet_20240620_inspect": "Claude 3.5 Sonnet",
+    "o1_inspect": "o1",
+    "o3_inspect": "o3",
+    "gpt_5_2025_08_07_inspect": "GPT-5",
+    "claude_opus_4_6_inspect": "Claude Opus 4.6",
+    "claude_mythos_preview_early_inspect": "Claude Mythos",
+}
+leader = {"claude_mythos_preview_early_inspect": ("2024-11-01", 1900), "claude_opus_4_6_inspect": ("2024-11-01", 750)}
+bbox = dict(facecolor="white", alpha=0.78, edgecolor="none", pad=0.4)
+for r in rows:
+    if r["model_key"] not in names:
+        continue
+    if r["model_key"] in leader:
+        d, yv = leader[r["model_key"]]
+        ax.annotate(
+            names[r["model_key"]],
+            (date(r), r["p50_min"]),
+            xytext=(dt.datetime.fromisoformat(d), yv),
+            ha="right",
+            va="center",
+            fontsize=9,
+            color=COLORS["primary"],
+            bbox=bbox,
+            arrowprops=dict(arrowstyle="-", color=COLORS["secondary"], lw=0.7, shrinkB=4),
+        )
+    elif r["model_key"] == "gpt2":
+        ax.annotate(
+            names[r["model_key"]],
+            (date(r), r["p50_min"]),
+            xytext=(8, 4),
+            textcoords="offset points",
+            ha="left",
+            fontsize=9,
+            color=COLORS["primary"],
+            bbox=bbox,
+        )
+    else:
+        ax.annotate(
+            names[r["model_key"]],
+            (date(r), r["p50_min"]),
+            xytext=(-6, 5),
+            textcoords="offset points",
+            ha="right",
+            fontsize=9,
+            color=COLORS["primary"],
+            bbox=bbox,
+        )
+
+# ┌── 4. DECORATE ─────────────────────────────────────────────────────────────
+ax.set_yscale("log")
+ticks = {"1 s": 1 / 60, "10 s": 1 / 6, "1 min": 1, "10 min": 10, "1 hr": 60, "8 hr": 480, "1 wk": 2400}
+ax.set_yticks(list(ticks.values()))
+ax.set_yticklabels(list(ticks))
+ax.minorticks_off()
+ax.set_ylim(1 / 120, 4000)
+ax.set_xlabel("Model release date")
+ax.set_ylabel("50% task horizon (expert time)")
+ax.legend(
+    loc="upper left",
+    fontsize=9,
+    frameon=True,
+    facecolor="white",
+    framealpha=0.95,
+    edgecolor="gray",
+    fancybox=True,
+    borderpad=0.6,
+)
+plt.show()
+plt.close()
+```
+
+:::
+
+Among the frontier models in @fig-vol3-measured-task-horizon, the 50 percent horizon grew from about `{python} MeasuredHorizon.first_s_str` seconds to about `{python} MeasuredHorizon.last_h_str` hours, a factor of roughly `{python} MeasuredHorizon.growth_str`. That is a doubling every `{python} MeasuredHorizon.all_months_str` months across the whole period and every `{python} MeasuredHorizon.recent_months_str` months since 2023.
+
+@Eq-vol3-horizon-compounding turns that growth into an engineering obligation. Expert time measures task scope rather than converting at a fixed rate into agent turns, which also depend on tool granularity and runtime design. Even so, a task that occupies an expert for hours instead of minutes spans many more dependent steps, and at a fixed per-step error, doubling the unchecked turn horizon squares the probability of success. Each doubling of that turn horizon therefore requires either halving the per-step error or inserting checks that halve the unchecked segment between them. Model improvement supplies the first lever, while only the runtime can supply the second. Even at that frontier, the 50 percent definition means that half the attempts at the measured horizon still fail.
+
+Checking converts a silent failure into an explicit, rejected attempt, and a rejected attempt still consumes real resources. Suppose each attempt at a task is accepted with probability $\AcceptanceProbability$, independently of earlier attempts, and the runtime retries until one is accepted. The number of attempts follows a geometric distribution with mean $1/\AcceptanceProbability$. Each attempt costs $\AttemptCost$ in expectation, tallying model tokens, tool execution, test sandboxes, and human review, all of which a failed attempt consumes as completely as a successful one. The expected **cost per accepted task**\index{Cost per accepted task!definition} is therefore
+
+$$\CostPerAcceptedTask = \frac{\mathbb{E}[\AttemptCost]}{\AcceptanceProbability}$$ {#eq-vol3-cost-per-accepted-task}
+
+Production runtimes bound the retry budget, so some tasks end without acceptance, and their spend must still be charged to the tasks that were accepted. Measured over a cohort, cost per accepted task is therefore the total spend of every initiated task divided by the number accepted; the accounting pitfall in @sec-vol3-intro-fallacies prices what omitting the failed attempts hides. Even in its expected-value form, @eq-vol3-cost-per-accepted-task exposes a trade-off between unit model pricing and acceptance, which the cost calculation (napkin math \ref{nbk-01-cost-per-accepted}) prices for the repair task.
+
+::: {.column-margin .margin-pointer}
+↪ Whole-trajectory cost and the cohort cost per accepted task, which charges failed and abandoned attempts to the accepted ones, are developed in @sec-vol3-agent-economics-accounting.
+:::
+
+```{python}
+#| label: calc-vol3-intro-cost-per-accepted
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ COST PER ACCEPTED TASK: TOKEN PRICE VS. ACCEPTANCE (LEGO)
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @eq-vol3-cost-per-accepted-task, @nbk-01-cost-per-accepted,
+# │          @chk-vol3-intro-governance, and the accounting pitfall.
+# │ Goal: Compare halving token prices with raising acceptance probability.
+# │ Show: Baseline, both interventions, the break-even acceptance, and the
+# │       understatement from charging only the accepted attempt.
+# │ How:  C_eff = E[C_attempt] / p_acc with retry until acceptance:
+# │       Scenarios.RepairAttemptCostLevers (AcceptedTaskCostModel).
+# │ Note: Hypothetical prices and probabilities, not a provider schedule.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.fmt import check, fmt, fmt_math, fmt_multiple, fmt_percent, fmt_pp, fmt_usd
+
+class CostPerAccepted:
+    # ┌── 1. LOAD (Scenario inputs) ────────────────────────────────────────
+    scenario = Scenarios.RepairAttemptCostLevers
+    c_model = scenario.model_cost.to("USD").magnitude  # scenario USD of model tokens per attempt
+    c_other = scenario.other_cost.to("USD").magnitude  # scenario USD per attempt for sandbox, tests, and review
+    p_acc = scenario.acceptance  # probability an attempt is accepted
+    token_cut = scenario.token_price_cut  # fraction of token price removed by a cheaper tariff
+    p_acc_better = scenario.improved_acceptance  # acceptance after a context or tool improvement
+    other_cut = scenario.other_cost_cut  # checkpoint: fraction of sandbox/test/review cost removed
+    p_acc_step = scenario.acceptance_gain  # checkpoint: acceptance gain from a tool change
+
+    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    result = scenario.result
+    c_attempt = result.attempt_cost
+    token_share = result.token_share
+    attempts = result.attempts_per_acceptance
+    c_eff = result.cost_per_accepted
+    c_attempt_cheap = result.cheaper_attempt_cost
+    c_eff_cheap = result.cost_per_accepted_cheaper_tokens
+    c_eff_better = result.cost_per_accepted_improved
+    p_breakeven = result.break_even_acceptance
+    gain_pp = round((p_breakeven - p_acc) * 100)  # whole points, for prose
+    understate = result.accepted_only_understatement  # accepted-attempt-only accounting error
+    c_eff_ck_other = result.cost_per_accepted_cheaper_other
+    c_eff_ck_acc = result.cost_per_accepted_acceptance_gain
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    check(c_eff_better < c_eff_cheap < c_eff, "Raising acceptance must beat the token cut here")
+    check(p_acc < p_breakeven < p_acc_better, "Break-even acceptance must lie between the two rates")
+    check(abs(p_breakeven - c_attempt / c_eff_cheap) < 1e-9, "Break-even forms must agree")
+    check(abs(c_eff_ck_other - c_eff_ck_acc) / c_eff < 0.05, "Checkpoint options must be a close call")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    c_model_str = fmt_usd(c_model, precision=2)
+    c_other_str = fmt_usd(c_other, precision=2)
+    c_attempt_str = fmt_usd(c_attempt, precision=2)
+    c_attempt_cheap_str = fmt_usd(c_attempt_cheap, precision=2)
+    p_acc_str = fmt_percent(p_acc, style="prose")
+    p_acc_better_str = fmt_percent(p_acc_better, style="prose")
+    p_breakeven_str = fmt_percent(round(p_breakeven, 2), style="prose")
+    token_share_str = fmt_percent(round(token_share, 2), style="prose")
+    gain_pp_str = fmt_pp(gain_pp, precision=0)
+    p_acc_step_pp_str = fmt_pp(p_acc_step * 100, precision=0)
+    attempts_str = fmt(attempts, precision=1)
+    c_eff_str = fmt_usd(c_eff, precision=2)
+    understate_mult_str = fmt_multiple(understate, precision=1)
+    c_eff_math = fmt_math(rf"{fmt(c_attempt, precision=2)} / {fmt(p_acc, precision=2)} = {fmt(c_eff, precision=2)}")
+    c_eff_cheap_math = fmt_math(rf"{fmt(c_attempt_cheap, precision=2)} / {fmt(p_acc, precision=2)} \approx {fmt(c_eff_cheap, precision=2)}")
+    c_eff_better_math = fmt_math(rf"{fmt(c_attempt, precision=2)} / {fmt(p_acc_better, precision=2)} = {fmt(c_eff_better, precision=2)}")
+    p_breakeven_math = fmt_math(
+        rf"{fmt(p_acc, precision=2)} / (1 - {fmt(token_cut, precision=1)} \times {fmt(token_share, precision=2)}) \approx {fmt(p_breakeven, precision=2)}"
+    )
+```
+
+::: {#nbk-01-cost-per-accepted .callout-notebook title="Cheaper tokens or more acceptances"}
+
+**Problem**: An attempt at the repair task spends `{python} CostPerAccepted.c_model_str` on model tokens and `{python} CostPerAccepted.c_other_str` on the sandbox, tests, and review, and is accepted with probability `{python} CostPerAccepted.p_acc_str`. Which lowers cost per accepted task more: halving the token price, or raising acceptance to `{python} CostPerAccepted.p_acc_better_str` through a context or tool improvement?
+
+**Math**: The baseline attempt costs `{python} CostPerAccepted.c_attempt_str`, and the task needs `{python} CostPerAccepted.attempts_str` attempts on average, so @eq-vol3-cost-per-accepted-task gives `{python} CostPerAccepted.c_eff_math` dollars per accepted task. Halving the token price lowers the attempt to `{python} CostPerAccepted.c_attempt_cheap_str`, giving `{python} CostPerAccepted.c_eff_cheap_math` dollars. Raising acceptance at the original attempt cost gives `{python} CostPerAccepted.c_eff_better_math` dollars. To find the acceptance that the price cut is worth, set the cheaper attempt's cost per accepted task, $\AttemptCost(1 - \text{cut} \times \text{share})/\AcceptanceProbability$, equal to $\AttemptCost/\BreakEvenAcceptanceProbability$ at the original attempt cost. Here cut is the fraction of the token price removed, and share is the tokens' share of the attempt cost. Solving gives $\BreakEvenAcceptanceProbability = \AcceptanceProbability/(1 - \text{cut} \times \text{share})$. Tokens are `{python} CostPerAccepted.token_share_str` of the attempt, so the price cut matches an acceptance of `{python} CostPerAccepted.p_breakeven_math`.
+
+**Systems insight**: The two levers act on different amounts. A price cut can remove at most the share of the attempt that the cheaper component represents, whereas acceptance divides the whole attempt cost (sandbox, tests, and review included). Halving the token price removes half of the tokens' `{python} CostPerAccepted.token_share_str` share, which is worth the same as gaining `{python} CostPerAccepted.gain_pp_str` of acceptance (`{python} CostPerAccepted.p_acc_str` to `{python} CostPerAccepted.p_breakeven_str`). Here the two options land close together, and the acceptance gain wins only narrowly. Any context enhancement or tool refinement that lifts acceptance beyond that threshold outperforms the price cut, because higher acceptance amortizes sandbox overhead, environment setup, and verification spend across fewer discarded runs. Systems engineers must evaluate interventions by their net effect on $\CostPerAcceptedTask$ under a rigorous acceptance contract, never by inference tariffs alone.
+
+:::
+
+::: {.column-margin}
+![](images/svg/cost_per_accepted_margin.svg){width="100%" fig-alt="Three horizontal bars of cost per accepted task: baseline 5.25 dollars, halving the token price 3.63 dollars, and raising acceptance 3.50 dollars."}
+
+*Acceptance divides every cost in an attempt, so a modest gain in it can outweigh halving the token price.*
+:::
+
+@Eq-vol3-horizon-compounding and @eq-vol3-cost-per-accepted-task form the quantitative basis for systems design throughout this book. @Eq-vol3-horizon-compounding shows how fast reliability falls across unchecked trajectories, and @eq-vol3-cost-per-accepted-task shows when a runtime mechanism lowers cost per accepted task. An intermediate check, a sandbox boundary, or a prompt cache (which reuses the serving state already computed for a repeated prompt prefix, so later calls skip recomputing it) changes both terms of that ratio. Writing $\MechanismAttemptCost$ and $\MechanismAcceptanceProbability$ for the attempt cost and acceptance with the mechanism in place, the mechanism pays for its overhead only when $\MechanismAttemptCost/\MechanismAcceptanceProbability < \AttemptCost/\AcceptanceProbability$. Equivalently, it must lower $\mathbb{E}[\AttemptCost]$ by a larger fraction than it reduces $\AcceptanceProbability$, or raise $\AcceptanceProbability$ by a factor that outweighs its added per-attempt cost.
+
+Neither equation depends on how control decisions are chosen. Both apply to deterministic programs with fixed control flow and to autonomous loops where foundation models choose each next action. Both designs can therefore be compared on the same task population.
+
+### Workflows vs. model-directed loops {#sec-vol3-intro-workflow-vs-loop}
+
+In the software repair task, letting a foundation model decide how to clone the repository, install dependencies, and start the linter wastes tokens and adds failure points to steps whose order never changes. Hardcoding a script to diagnose an unknown race condition, by contrast, breaks the moment the deadlock trace points to an unexpected file. The first group of steps fits a **fixed workflow**\index{Fixed workflow!definition}, where the sequence of operations is specified in advance. Diagnosing the race condition requires inspecting source files, forming test hypotheses, and reading logs that depend on what the previous turn uncovered. A **model-directed loop**\index{Model-directed loop!definition}, in which the model chooses its next tool call from intermediate observations, can use an unexpected trace to choose which file to inspect next.
+
+A fixed workflow is not limited to a straight-line script. It can take conditional branches, manage retries, and run parallel tasks as long as its control graph is fixed in advance. Because the model calls inside a workflow are still stochastic, a fixed control graph guarantees neither identical outputs nor bounded latency. Compare the designs on the same task population under the same contract and acceptance checks. If both meet the required deadline and completion rate, a more expensive attempt lowers the cost per accepted task (@eq-vol3-cost-per-accepted-task) only when the loop raises $\AcceptanceProbability$ by a larger factor than its extra model calls raise $\mathbb{E}[\AttemptCost]$. If only the loop meets the deadline or completes the required share of tasks within budget, paying more per accepted task can be justified.
+
+::: {.column-margin .margin-pointer}
+↪ Economic feasibility envelopes for choosing between deterministic workflows and model-directed loops are developed in @sec-vol3-selection-economics.
+:::
+
+Authorization policies stay separate from whichever control structure chooses the steps. A fixed workflow can require human approval before running an external side effect, just as a model-directed diagnostic loop can run without prompts inside an isolated sandbox. The runtime allows exploratory actions inside a safe boundary while holding irreversible operations, such as production deployment, for an explicit approval check. An approved grant only authorizes an action to run; it does not show that the resulting state is correct, which still requires independent verification.
+
+::: {#chk-vol3-intro-governance .callout-checkpoint title="Changing the task boundary"}
+
+A repair agent can inspect and edit a disposable working copy and return a patch for review. Its contract grants no access to the deployment service.
+
+**Reading the boundary**
+
+- [ ] **Authority**: The task now includes deployment. Which authority level does it move to, and which permission decision must be added that no passing test can supply?
+- [ ] **State**: The workspace turns out to hold the only copy of unrelated edits. Which exposure changes, and which single change to the grant removes it?
+- [ ] **Acceptance evidence**: A sealed sequential test passes after the race-condition repair. Which claim does it support, and what further evidence would you require before accepting?
+- [ ] **Control policy**: Which steps of the repair would you assign to a fixed workflow, and which decision must stay model-directed?
+
+**Pricing the choice**
+
+- [ ] **Cost per accepted task estimate**: An attempt costs `{python} CostPerAccepted.c_attempt_str`, of which `{python} CostPerAccepted.c_other_str` is sandbox, tests, and review, and `{python} CostPerAccepted.p_acc_str` of attempts are accepted. Estimate the cost per accepted task if you halve that `{python} CostPerAccepted.c_other_str`, and again if a tool change raises acceptance by `{python} CostPerAccepted.p_acc_step_pp_str`. Which would you fund?
+
+:::
+
+## Anatomy of a Repair Trajectory {#sec-vol3-intro-running-example}
+
+Up to this point, the stochastic computer map, the H·S·A exposure space, invariant closure, and horizon arithmetic have appeared one instrument at a time. During an actual run of the race-condition repair (@sec-vol3-intro-existence-moment), all four act on the same sequence of steps at once. Every proposed edit tests the workspace boundary, draws down the turn and dollar budget, and produces compiler or test output that shapes the next decision. Governing that loop requires the runtime to work at two scales: across the trajectory as a whole, where state, permissions, and cost accumulate from turn to turn, and inside each individual turn, where a proposal is checked, executed, and recorded before the next call begins.
+
+### Why the runtime manages the trajectory, not the single call {#sec-vol3-intro-trajectory-systems-boundary}
+
+At the trajectory scale, execution begins when the runtime provisions an isolated working copy of the repository and supplies the initial task description. The model proposes running the failing test. After validating that this command is authorized, the runtime invokes the test runner and records its output. When the runner reports a deadlock, the runtime supplies the diagnostic output to the next model call. The model then proposes inspecting the connection-pool implementation, and the returned source code reveals the locking logic that requires repair.
+
+Guided by this inspection, the model proposes a patch. As @sec-vol3-intro-stochastic-computer established, that patch is a candidate rather than a certified computation. Before modifying the working copy, the runtime checks that the edit targets permitted files. That path check is a mechanical bound below the model, and it keeps this $\AuthorityExposureLevel_1$ edit inside the $\StateExposureLevel_2$ working copy. The step also separates three things that a single-call view conflates: the model's generated diff is a proposal, the modified file is an effect, and the tool's execution report is an observation.
+
+When the next build reports an unclosed bracket, that observation steers the following turn. The model proposes a corrected patch, which the runtime applies before rerunning the build. The compiler has acted as an intermediate check in the sense of the horizon calculation (napkin math \ref{nbk-01-horizon-compounding}), catching the syntax error one turn after it happened; the corrected patch and clean rebuild keep that error from carrying into the remaining turns. Once compilation succeeds and visible unit tests pass, the runtime collects regression evidence from the contract's sealed suite, which the editing tools cannot touch, raising the closure evidence above the model from visible tests to sealed tests. It then records the resulting deliverable alongside these verification records. If the results satisfy the contract's completion criteria, the runtime submits the accepted repair; otherwise, it can continue iterating, stop as failed or unresolved, or escalate to a human engineer.
+
+What the tools return shapes the next turn. A thread deadlock calls for a different fix than a syntax error, and a clean build never proves that a race condition is gone. Even a broad regression suite can miss a thread schedule that triggers the bug under load. An agent runtime therefore needs both a way to fold new evidence into the next call and a clear rule for when that evidence is enough to stop. The loop itself is old, since feedback control[^fn-feedback-control-cybernetics] and reinforcement learning have long organized action around observations of an environment [@wiener1948cybernetics; @sutton2018reinforcement], and ReAct showed foundation models interleaving reasoning, actions, and observations in the same way [@yao2023react]. What the runtime adds is accountability for that loop, which is why fault isolation, access control, and recovery remain necessary when a generated proposal can be wrong or destructive.
+
+[^fn-feedback-control-cybernetics]: **Cybernetics**: Wiener's 1948 book named the study of control through feedback, in which a system measures the result of its own action and uses the difference from its goal to choose the next one [@wiener1948cybernetics]. The loop corrects errors only if the measurement comes from the environment; a runtime that feeds back the model's own account of what it did has closed a loop around a claim rather than around the result. \index{Cybernetics!feedback loop}
+
+Because dependencies cross turn boundaries, the runtime must manage the whole trajectory rather than isolated calls. The corrected patch depends on compiler errors produced several turns earlier, each turn draws down the task's token, dollar, and wall-clock latency quotas, and every action must be checked against the task's permissions. A single model request ends as soon as its response stream finishes, whereas the lifetime of the task's context, workspace, and background tool runs extends until the runtime settles the task. Even the prompt itself compounds from turn to turn. In a recorded repository repair from a verified leaderboard submission on the benchmark in @sec-vol3-intro-existence-moment [@jimenez2024swebench; @yang2024sweagent], each turn appends the model's command and the shell's output to the conversation history before invoking the model again (@fig-vol3-repair-trajectory-context-growth).
+
+```{python}
+#| label: calc-vol3-intro-repair-trajectory-context
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RECORDED REPAIR TRAJECTORY CONTEXT ACCUMULATION (LEGO)
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-vol3-repair-trajectory-context-growth and the paragraph
+# │          following it in @sec-vol3-intro-trajectory-systems-boundary.
+# │ Goal: Quantify per-call and cumulative input growth across one recorded
+# │       SWE-bench Verified repair trajectory.
+# │ Show: Call count, first-call vs. final-call context characters, cumulative
+# │       characters sent vs. distinct characters added, and the re-read ratio.
+# │ How:  Local data/swe_bench_verified_mini_v1_sonnet4_django_12050_calls.csv.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import load_series
+from mlsysim.fmt import check, fmt_int, fmt_multiple
+
+class RepairTrajectoryContext:
+    # ┌── 1. LOAD (Scenario inputs) ────────────────────────────────────────
+    _rows = list(load_series("vol3/01_introduction/data/swe_bench_verified_mini_v1_sonnet4_django_12050_calls.csv").entries)
+
+    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    calls = len(_rows)
+    first_chars = int(_rows[0]["context_chars"])
+    last_chars = int(_rows[-1]["context_chars"])
+    ctx_growth = last_chars / first_chars
+    cum_sent = int(_rows[-1]["cum_sent_chars"])
+    cum_new = int(_rows[-1]["cum_new_chars"])
+    reread_mult = cum_sent / cum_new
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    check(calls == 22, "Recorded trajectory has 22 model calls")
+    check(ctx_growth > 5.0 and reread_mult > 13.0, "Context grows >5x and cumulative input is >13x distinct text")
+    check(last_chars == cum_new, "Append-only trajectory final context equals cumulative distinct characters")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    calls_str = fmt_int(calls)
+    first_chars_str = fmt_int(first_chars, commas=True)
+    last_chars_str = fmt_int(last_chars, commas=True)
+    ctx_growth_mult_str = fmt_multiple(ctx_growth, precision=1)
+    cum_sent_str = fmt_int(cum_sent, commas=True)
+    cum_new_str = fmt_int(cum_new, commas=True)
+    reread_mult_str = fmt_multiple(reread_mult, precision=1)
+```
+
+::: {#fig-vol3-repair-trajectory-context-growth fig-env="figure" fig-pos="htb" fig-cap="**Per-Call Context Growth in a Repair Trajectory**: Context characters read on each of the `{python} RepairTrajectoryContext.calls_str` model calls in one recorded repository-repair trajectory (`django__django-12050`), decomposed into re-sent history from earlier turns and new prompt or tool observation text added on that turn. Each bar's light lower segment equals the previous bar's full height because the stateless model interface resends the entire prior transcript on every turn. Data from a July 2025 verified leaderboard submission [@jimenez2024swebench; @yang2024sweagent]." fig-alt="Stacked vertical bar chart of context characters read per model call across 22 calls of a repository repair trajectory. Each bar stacks a light blue lower segment for re-sent history from earlier turns beneath a dark blue upper segment for new input added on that turn. Total bar height rises from 5.5 thousand characters on call 1 to 29.6 thousand characters on call 22, while a callout box notes that 397.0 thousand cumulative characters are sent across all 22 calls against 29.6 thousand characters of distinct transcript."}
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RECORDED REPAIR TRAJECTORY CONTEXT ACCUMULATION (FIGURE)
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-vol3-repair-trajectory-context-growth
+# │
+# │ Goal: Show why multi-turn tool trajectories multiply input token volume.
+# │ Show: Stacked bars of re-sent history vs. new input across 22 model calls.
+# │ How: data/swe_bench_verified_mini_v1_sonnet4_django_12050_calls.csv (MLSysIM);
+# │      book_style.setup_plot().
+# │ Provenance: measured — exact per-call message character counts from
+# │   vol3/01_introduction/data/swe_bench_verified_mini_v1_sonnet4_django_12050_calls.csv
+# │   (public SWE-bench Verified trajectory django__django-12050).
+# └─────────────────────────────────────────────────────────────────────────────
+import numpy as np
+from binder.tools.figures import style as book_style
+
+fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.2, 3.9))
+
+# ┌── 1. DATA ─────────────────────────────────────────────────────────────────
+rows = book_style.load_series("vol3/01_introduction/data/swe_bench_verified_mini_v1_sonnet4_django_12050_calls.csv").entries
+calls = np.array([int(r["call"]) for r in rows])
+ctx_k = np.array([r["context_chars"] / 1000.0 for r in rows])
+prev_k = np.concatenate(([0.0], ctx_k[:-1]))
+added_k = ctx_k - prev_k
+
+# ┌── 2. PLOT ─────────────────────────────────────────────────────────────────
+ax.bar(
+    calls,
+    prev_k,
+    width=0.72,
+    color=COLORS["BlueL"],
+    edgecolor=COLORS["BlueLine"],
+    lw=0.7,
+    zorder=3,
+    label="Re-sent history (earlier turns)",
+)
+ax.bar(
+    calls,
+    added_k,
+    bottom=prev_k,
+    width=0.72,
+    color=COLORS["BlueLine"],
+    edgecolor=COLORS["BlueLine"],
+    lw=0.7,
+    zorder=4,
+    label="New input (prompt or observation)",
+)
+
+# ┌── 3. ANNOTATE ─────────────────────────────────────────────────────────────
+bbox = dict(facecolor="white", alpha=0.9, edgecolor="none", pad=0.4)
+ax.annotate(
+    f"Call 1: {ctx_k[0]:.1f}K chars",
+    (calls[0], ctx_k[0]),
+    xytext=(1.0, 12.8),
+    textcoords="data",
+    ha="left",
+    va="bottom",
+    fontsize=9,
+    color=COLORS["primary"],
+    bbox=bbox,
+    arrowprops=dict(arrowstyle="-", color=COLORS["secondary"], lw=0.8),
+)
+ax.annotate(
+    f"Call {calls[-1]}: {ctx_k[-1]:.1f}K chars ({ctx_k[-1] / ctx_k[0]:.1f}× call 1)",
+    (calls[-1], ctx_k[-1]),
+    xytext=(22.4, 32.2),
+    textcoords="data",
+    ha="right",
+    va="bottom",
+    fontsize=9,
+    fontweight="bold",
+    color=COLORS["BlueLine"],
+    bbox=bbox,
+)
+cum_k = rows[-1]["cum_sent_chars"] / 1000.0
+new_k = rows[-1]["cum_new_chars"] / 1000.0
+ax.text(
+    1.1,
+    22.0,
+    f"22-call total: {cum_k:.1f}K chars sent\nvs. {new_k:.1f}K added ({cum_k / new_k:.1f}× re-read)",
+    fontsize=9,
+    color=COLORS["primary"],
+    bbox=dict(facecolor=COLORS["YellowFill"], alpha=0.95, edgecolor=COLORS["grid"], boxstyle="round,pad=0.4"),
+    zorder=5,
+)
+
+# ┌── 4. DECORATE ─────────────────────────────────────────────────────────────
+ax.set_xticks([1, 5, 10, 15, 20, int(calls[-1])])
+ax.set_xlim(0.2, calls[-1] + 0.8)
+ax.set_ylim(0, 36.5)
+ax.set_xlabel("Model call in the repair trajectory")
+ax.set_ylabel("Context read per call (thousand characters)")
+ax.legend(
+    loc="upper left",
+    fontsize=9,
+    frameon=True,
+    facecolor="white",
+    framealpha=0.95,
+    edgecolor="gray",
+    fancybox=True,
+    borderpad=0.6,
+)
+plt.show()
+plt.close()
+```
+
+:::
+
+Across the `{python} RepairTrajectoryContext.calls_str` model calls of that trajectory, the first call reads `{python} RepairTrajectoryContext.first_chars_str` characters of task prompt and system instructions, whereas by call `{python} RepairTrajectoryContext.calls_str` the context read on a single turn has grown to `{python} RepairTrajectoryContext.last_chars_str` characters (`{python} RepairTrajectoryContext.ctx_growth_mult_str` the initial call). Because every call resends the accumulated transcript of earlier turns, the trajectory transmits `{python} RepairTrajectoryContext.cum_sent_str` characters of input across its `{python} RepairTrajectoryContext.calls_str` calls even though only `{python} RepairTrajectoryContext.cum_new_str` distinct characters enter the transcript (`{python} RepairTrajectoryContext.reread_mult_str` retransmission). Resending history is one way a multi-turn task can add to gateway token volume. The aggregate indices in @fig-vol3-agentic-token-growth cannot identify its contribution. In this repair, the repeated input makes context compaction (@sec-vol3-context-engineering) and key-value cache reuse across turns (@sec-vol3-kv-cache) worth examining.
+
+Context accumulation is only one of the assumptions that break when a service built for isolated requests hosts a multi-turn trajectory (@tbl-vol3-request-vs-trajectory). Stateful services may already provide some of these mechanisms; the comparison names engineering responsibilities that later chapters develop rather than limits built into web services.
+
+| Concern       | Isolated-request baseline                    | Trajectory requirement                                                                | Developed in                                            |
+|:--------------|:---------------------------------------------|:--------------------------------------------------------------------------------------|:--------------------------------------------------------|
+| **Cost**      | Each call has a bounded, independent cost    | Cost accumulates across turns and includes failed attempts                            | @sec-vol3-foundation-model, @sec-vol3-agent-economics   |
+| **Memory**    | State is discarded when the response returns | Context, serving state, and the workspace must survive between turns                  | @sec-vol3-context-engineering, @sec-vol3-kv-cache       |
+| **Authority** | A credential is granted to the whole service | Each action is checked against a grant scoped to the task                             | @sec-vol3-tool-calling, @sec-vol3-sandboxes             |
+| **Recovery**  | A failed request can be retried              | Repeating an effect can duplicate it; recovery may require compensation               | @sec-vol3-durable-execution, @sec-vol3-failure-recovery |
+| **Evidence**  | A success status ends the request            | A success status is one observation; acceptance needs an independent check            | @sec-vol3-evaluation                                    |
+| **Placement** | Any replica can serve any request            | Later turns benefit from reaching the retained serving state and the task's workspace | @sec-vol3-kv-cache                                      |
+: **Request Assumptions That a Trajectory Breaks**: Each row names a simplification in the isolated-request baseline, the requirement a multi-turn task places in its stead, and where the book develops the response. {#tbl-vol3-request-vs-trajectory tbl-colwidths="[12,28,36,24]"}
+
+A naive implementation might write this multi-turn interaction as a bare while-loop. In @lst-vol3-naive-agent-loop, dispatching parsed commands directly and stopping whenever the model prints a completion token leaves every one of those responsibilities unaddressed.
+
+::: {#lst-vol3-naive-agent-loop lst-cap="**An Unmediated Agent Loop**: Direct command dispatch and model-declared completion leave authority, task evidence, resource limits, and recovery unspecified."}
+```python
+prompt = task_description
+while True:
+    response = generate(prompt)
+    command = parse_command(response)
+    output = run_with_host_permissions(command)
+    prompt += format_observation(command, output)
+    if "TASK_COMPLETE" in response:
+        break
+```
+:::
+
+Consider what happens when the first test fails and the model searches the host filesystem for the target function name. Because the loop has no authorization boundary, the search command runs with the full privileges of the host process rather than inside the repository copy. Whatever output the search produces is appended straight to the prompt without pagination, truncation, or filtering. If the command dumps thousands of lines of output, the context window overflows or drives up token costs on every later turn. Those failures come not from using a loop, but from leaving out authorization checks and context management.
+
+The same loop also lets the model decide when the task is done. If the model falls into a cycle, proposing small variations of a broken patch turn after turn, each call can stay within per-request token quotas and timeouts while the loop runs forever and burns budget without fixing the bug. Worse, if the host process crashes after writing a file edit to disk but before recording the test result, the in-memory transcript is lost while the modified file stays on disk. A restart from the original prompt then runs against a dirty, inconsistent working tree. Handling durability, rollbacks, and recovery requires knowing whether a workspace is disposable and whether actions have outside effects; an unmediated loop tracks neither.
+
+These problems are familiar systems responsibilities (access control, durability, and resource accounting) operating across an entire task. A short, throwaway script can get by with simple retries, whereas an agent modifying shared production infrastructure needs durable checkpoints and compensating actions. In both cases, the runtime needs explicit components to check permissions, persist state, enforce budgets, and verify completion. Keeping those jobs outside the model's unverified output closes the loop under the five-part task contract of @sec-vol3-intro-five-part-contract, and it dictates how the runtime mediates each individual turn from context assembly to contract assessment.
+
+### The six phases of a turn {#sec-vol3-intro-execution-lifecycle}
+
+Consider the turn in which the repository repair agent proposes changing mutex acquisition in the connection pool. If the runtime ran that output straight against the shell, a truncated response or an out-of-scope file path would hit the workspace unchecked. Instead, each turn passes through six phases, and only the second belongs to the model; the runtime and its tools own the other five:
+
+1. **Context assembly**: The runtime builds the next context from the task contract, current workspace state, and relevant observations. It checks that remaining token and dollar budgets allow another model call, pruning or summarizing older turns to stay within the window while keeping the history of workspace edits clear.
+2. **Model invocation**: The model reads that context and returns an action proposal along with call metadata. The runtime treats cut-off generations, network drops, or malformed outputs as failed calls rather than commands to execute, keeping serving and network errors out of the tool layer.
+3. **Validate and authorize**: The runtime checks the proposed operation against the tool's schema and the task's capability grant. For a code patch, it checks that the target files sit inside the allowed repository paths and that the patch format is valid. The runtime rejects unauthorized operations before dispatch or pauses the turn if human approval is required.
+4. **Tool execution**: The tool runs the authorized operation inside an isolated environment under strict timeouts and resource limits. Applying a patch, for example, modifies files in the sandboxed workspace before the repair passes verification. The runtime tracks running tools asynchronously rather than treating dispatch as completion.
+5. **Observation and evidence**: The runtime captures the tool's raw output and formats it as evidence for later turns. A compiler failure produces error logs; passing tests produce exit codes and test results. The runtime's audit log records what happened to every proposal. A rejected proposal leaves external state untouched, whereas a network call whose reply is lost leaves its outcome unknown, because the remote service may have applied the change before the connection dropped. The runtime therefore marks timed-out or truncated runs as unresolved rather than treating silence as success.
+6. **Assess against contract**: The runtime checks the updated task state against the contract's completion criteria. Depending on the result, it can start another turn, wait on background jobs, ask the user for clarification, accept the deliverable, or stop the trajectory as failed, unresolved, or escalated. That decision rests on external evidence and remaining budgets rather than the model's own report.
+
+These six phases mark boundaries of responsibility rather than a rigid synchronous schedule. In production, authorized tools may run asynchronously against remote services, and a model call may propose a final answer instead of a tool call. Implementations can overlap independent work, but causality fixes the order of decisions. A runtime cannot authorize an action from observations that arrive after dispatch, and it cannot tell whether an external effect succeeded from the proposal alone. @Fig-vol3-ch01-execution-lifecycle draws the phases as a U in which only an authorized request drops from validation to the tool. Its dashed paths carry the exceptions. A rejected request returns to the observation history as error feedback without touching any tool, approvals and background jobs pause the turn, and assessment at the end of the turn either starts the next turn, accepts the deliverable, or stops without acceptance.
+
+::: {#fig-vol3-ch01-execution-lifecycle data-explore="original-v3-ch01-execution-lifecycle" data-explore-key="vol3:fig-vol3-ch01-execution-lifecycle" fig-env="figure" fig-pos="htb" fig-cap="**The Six-Phase Turn Lifecycle**: Each phase marks a change in which component is responsible, not a mandated scheduler. The runtime assembles context, authorizes requests, records outcomes, and assesses progress; the model only proposes, and only an authorized request reaches a tool. A timed-out tool leaves its outcome unknown, and acceptance requires evidence independent of the model's own report, so exhausted limits end in an unresolved outcome or escalation rather than success." fig-alt="Six phase boxes arranged in a U, each colored and labeled by the component responsible. Top row, left to right: 1 context assembly, runtime; 2 model invocation, model; 3 validate and authorize, runtime, joined by context and proposal arrows. A bold violet authorized arrow descends from phase 3 to the bottom row, which runs right to left: 4 tool execution, tool; 5 observation and evidence, runtime; 6 assess against contract, runtime, joined by outcome and evidence arrows, with a dotted note under the outcome arrow reading unknown if timed out. A dashed red rejected, no execution arrow runs from phase 3 to phase 5 without touching phase 4. Dashed arrows labeled needs approval from phase 3 and wait from phase 6 lead to a dashed wait box labeled resumes, not an exit. A next-turn arrow returns from phase 6 to phase 1, and phase 6 also leads to a green accept deliverable box, evidence meets contract, and a red stop without acceptance box, failed, unresolved, or escalated."}
+![](images/svg/ch01_execution_lifecycle.svg)
+:::
+
+The lifecycle also gives each piece of evidence its own record, which keeps the bounded claims of @sec-vol3-intro-fail-plausible from merging into one. Phase 4 records that a patch modified a file. Phase 5 records that compilation succeeded or that a named test passed on the schedules it exercised. Only phase 6 asks whether those records together meet the contract's completion criteria. A runtime that logged one undifferentiated stream could not tell intermediate execution from verified resolution.
+
+Whether these components run inside one local process or across services in a cluster, the core rule stays the same: authority is separate from generation. Permissions come from the runtime's grant, completion criteria come from the task contract, and execution records come from tool observations, never from model text, unverified tool replies, or the agent's own completion tokens.
+
+Separating those six phases also exposes how unevenly they spend time, since running a test suite (phase 4) often takes much longer than generating the patch that triggered it (phase 2). During that wait, the task stays active even though model inference is idle. The runtime must keep enough context to process the test results when they return. Holding serving state in high-bandwidth accelerator memory throughout a long tool wait, however, wastes scarce capacity, while evicting the KV cache too early forces expensive recomputation on the next turn. This tension between holding accelerator memory idle and recomputing state during slow external operations is the **tool-wait problem**\index{Tool-wait problem!definition}. Separating the lifetime of a task from the lifetime of its serving memory is therefore a central systems problem, and @sec-vol3-kvcache-swapping prices the trade-offs of keeping, offloading, or evicting that state.
+
+The same distinction applies to context history. Keeping full diagnostic logs in durable storage for later audits does not mean resending every compiler warning in every prompt. Inference latency, accelerator memory, tool duration, and dollar cost pull in different directions when the runtime decides what to keep, recompute, or summarize. Giving every data record a clear owner and lifetime lets the runtime manage caches and context deliberately, and the same division of responsibilities organizes the rest of the book.
+
+## Book Organization {#sec-vol3-intro-book-organization}
+
+Improving a model's proposals does not grant it permission to run a shell command, and sandboxing a tool call does not stop a fifty-turn trajectory from drifting off course or losing its state on a crash. Because none of the layers of the stochastic computer map (@fig-vol3-stochastic-computer-map) can do another layer's job, the parts of this book follow those layers in dependency order. Each part builds on the guarantees beneath it and closes one exposure before the pieces assemble into a complete runtime.
+
+::: {.column-margin .margin-pointer}
+↪ The component map assigning each runtime responsibility to a logical boundary and owner is collected for reference in @sec-vol3-app-ref-arch-mapping.
+:::
+
+### The causal order of the parts {#sec-vol3-intro-causal-spine}
+
+That dependency order starts with a single model call, because every later guarantee depends on what one invocation reads, returns, and costs. Once the runtime chains calls across turns, it must first bound the growing state in context and memory, then contain the authority of tool calls, and finally supervise the multi-turn horizon across crashes, retries, and evaluation. Only after the runtime produces verified records of what happened can an engineering team train on those trajectories or scale across multiple agents. @Tbl-causal-spine maps this dependency chain onto the seven parts of the book.
+
+| Part                                   | Governing Problem                                                                      | New Capability                                                                                | Exposure Addressed                        |
+|:---------------------------------------|:---------------------------------------------------------------------------------------|:----------------------------------------------------------------------------------------------|:------------------------------------------|
+| **Part I: The Model**                  | A fallible model proposal consumes time and resources.                                 | Interpret the call contract and decide when additional inference is worthwhile.               | Origin, then horizon within one decision  |
+| **Part II: Agent Memory**              | Growing histories compete for limited context and can contain stale information.       | Manage the next call's context, its serving state, and information retained across tasks.     | State                                     |
+| **Part III: Tool Use**                 | Proposed actions need permission, containment, and protection against untrusted input. | Define tool interactions, bound execution, and constrain misuse of legitimate access.         | Authority                                 |
+| **Part IV: The Agent Runtime**         | A sequence of permitted actions can still stall, lose state, or fail its task.         | Supervise execution, survive interruption, recover from failures, evaluate, and release.      | Horizon                                   |
+| **Part V: Learning from Trajectories** | Execution records do not automatically constitute suitable learning data.              | Curate trajectories, teach demonstrated behavior, and improve policies using outcome rewards. | None; changes the model, not the exposure |
+| **Part VI: Agents at Scale**           | Delegation and concurrency introduce coordination costs and shared resource limits.    | Compare multi-agent designs and provision resources per accepted task.                        | All three, multiplied                     |
+| **Part VII: Synthesis**                | Component-level guarantees leave obligations at their interfaces.                      | Follow an incident-remediation task through the system and justify its acceptance.            | All three, together                       |
+: **Causal Dependency Spine**: Each part develops capabilities that the later parts use to govern, evaluate, improve, and scale complete trajectories. The last column names the H·S·A exposure each part addresses. {#tbl-causal-spine tbl-colwidths="[20,30,30,20]"}
+
+Within the parts, the chapters follow the same causal order. In Part I, @sec-vol3-foundation-model fixes the contract around a single model call (what a request supplies, how a response reports completion, and what its input and output cost). @Sec-vol3-test-time-compute decides when another token, candidate, check, or call is worth its price. Part II addresses state. @Sec-vol3-context-engineering selects the working set each call receives. @Sec-vol3-kv-cache prices the attention state that context leaves in accelerator memory and decides whether to keep, move, or drop it while an agent waits on a tool. @Sec-vol3-long-term-memory keeps knowledge across sessions as claims that carry their provenance.
+
+Part III addresses authority. @Sec-vol3-tool-calling places the runtime between a proposed call and its effect; @sec-vol3-sandboxes enforces the task's limits beneath the executing code; and @sec-vol3-security defends against inputs that turn legitimate permissions toward an attacker's ends.
+
+Part IV builds the runtime that governs the horizon. @Sec-vol3-agent-harness keeps the decision to continue outside the model, driving the loop under budgets and approval checks. @Sec-vol3-durable-execution records each intended action before dispatching it, so that a successor can resume after a crash without repeating an effect unsafely. Because restoring a snapshot does not undo an effect on an external system, @sec-vol3-failure-recovery decides among retry, repair, compensation, and escalation by the cost still ahead, and halts trajectories that make no progress. @Sec-vol3-evaluation establishes what evidence supports a claim about a configuration, and @sec-vol3-operations carries that evidence into live work through traces, postmortems, and staged releases.
+
+Part V changes the model without expanding its exposure. @Sec-vol3-trajectory-curation decides whether a failure belongs in the weights at all and which records serve which learner. @Sec-vol3-fine-tuning trains on the responses curation selects and releases an update only when closed-loop acceptance improves. @Sec-vol3-rlvr replaces demonstrations with a programmatic check and defends that check against an optimizer that searches it for gaps. Part VI examines how scale multiplies all three exposures. @Sec-vol3-multi-agent asks when splitting a task across workers beats a single controller with the same tools and budget, and @sec-vol3-agent-economics measures cost per accepted task over a cohort and prices each lever the runtime controls against it. Finally, @sec-vol3-conclusion follows one incident remediation, a configuration rollback whose acknowledgment never arrives, across every boundary the book builds.
+
+Each part opens with the systems principles it develops. Each principle is stated formally where it first appears and cited wherever later components depend on its guarantees, beginning with the invariant closure principle (\ref{pri-invariant-closure}).
+
+::: {.column-margin .margin-pointer}
+↪ The full table of foundational systems principles, with each principle's core statement and what it predicts, is developed in @sec-vol3-conclusion-principle-table.
+:::
+
+The same ordering of parts also gives a practical order for fixing production failures, because the parts run from changes in what the model reads to changes in the model's weights. Changing what a model sees in its context is cheap, fast, and easy to roll back. Retraining or fine-tuning model weights is the most expensive and least reversible fix, and it risks hurting performance on tasks the failure never touched. Fixes to schema constraints, tool interfaces, and runtime checks sit between those two ends, ordered by cost and reversibility. That sequence is a sensible default rather than a rigid ladder that every incident must climb step by step.
+
+::: {.column-margin .margin-pointer}
+↪ The intervention ladder, which orders remedies from context assembly through tool schemas and runtime controls to fine-tuning and reinforcement learning by cost and reversibility, is developed in @sec-vol3-flywheel-intervention-order.
+:::
+
+This dependency order is also why evaluation comes before training on recorded trajectories in this book. A trajectory can record an action that was allowed and ran cleanly yet failed to advance the task; conversely, an accepted run often contains an earlier failed attempt that showed the agent how to recover. Methods that learn from those records need those distinctions, which evaluation supplies, so they train on genuine recovery rather than brittle luck. For the same reason, multi-agent coordination comes only after a complete single-agent runtime is in place: teams should compare the coordination cost, latency, and variance of multiple agents against a well-engineered single-agent baseline rather than a fragile while-loop.
+
+This sequence is a teaching order rather than a mandate to deploy every mechanism on every workload. A production system needs only the safeguards its exposures demand, and a bounded, read-only query needs far less machinery than an agent authorized to modify live database clusters. The conclusion applies the full framework to the remediation agent (lighthouse \ref{lhs-vol3-remediation-agent}), from an automated latency alert through an operator-approved configuration rollback to verified recovery.
+
+### Reading paths by role {#sec-vol3-intro-pedagogical-paths}
+
+An infrastructure engineer sizing KV-cache pools, a platform engineer writing tool schemas, and a post-training researcher curating trajectories all touch different layers of an agent stack, yet a failure in one layer routinely shows up as a symptom in another. Tracing those cross-layer dependencies does not require prior knowledge of accelerator microarchitecture. Instead, the main sequence assumes familiarity with foundation-model prompting and autoregressive token generation, basic probability, and systems programming (processes, virtual memory, file systems, networking, and remote procedure calls). Beyond those basics, the book is self-contained. Agent-specific concepts are defined where they first appear, and the appendices hold the serving-cost and mathematical derivations.
+
+::: {.column-margin .margin-pointer}
+↪ Serving cost derivations for prompt processing and output generation are developed in @sec-vol3-appendix-inference-roofline.
+:::
+
+Readers with a specific role can weight their focus while keeping this dependency order intact. Infrastructure engineers will lean on model serving contracts, KV-cache memory management, sandboxed execution, durability guarantees, and fleet economics. Platform and application engineers will focus on context engineering, tool interfaces, security containment, the agent harness, failure recovery, and evaluation benchmarks. Post-training researchers will concentrate on test-time compute, trajectory curation, fine-tuning, and reinforcement learning from verifiable rewards. Every path starts with the task contract and H·S·A exposure space of this chapter and finishes with the end-to-end trajectory in the conclusion.
+
+### The book's three questions {#sec-vol3-intro-questions}
+
+Without a shared cost metric, teams add autonomous loops where a fixed script would win. Without an exposure model, they overbuild sandboxes for read-only tasks or under-protect production databases. Without independent checks, they mistake a fluent completion message for a finished job. Across every reading path, the chapters that follow therefore answer three questions:
+
+1. **When does a model-directed loop justify its cost over a fixed workflow?** *Cost per accepted task* ranks feasible designs when the objective is to minimize cost. A deadline or a minimum share of tasks that must be completed can rule out the cheaper workflow.
+2. **What runtime machinery must surround the model?** The H·S·A exposure space sizes it. Parts II through IV build the mechanisms that manage context across memory tiers, bound delegated authority against untrusted input, and supervise long horizons.
+3. **How do operators know that an autonomous task actually succeeded?** *Invariant closure* governs the answer. The contract specifies the independent evidence needed for acceptance. A service record can confirm that a change took effect, while a research brief calls for source checks and an independent assessment of its quality.
+
+::: {.column-margin .margin-pointer}
+↪ Answers to the three questions, tested with the complete architecture assembled, are developed in @sec-vol3-conclusion-questions.
+:::
+
+## Fallacies and Pitfalls {#sec-vol3-intro-fallacies}
+
+Teams building or measuring agents fall into recurring traps whenever cost, exposure, or verification goes unmeasured. A patch can compile cleanly without resolving the underlying defect, just as an agent can consume its turn budget without producing fresh evidence. Autonomous execution fails when system designers mistake churn inside the loop for genuine task completion.
+
+::: {.column-margin .margin-pointer}
+↪ A symptom-based failure taxonomy pairing recurring agent failure modes with the evidence that distinguishes competing explanations is collected for reference in @sec-vol3-app-failure-taxonomy.
+:::
+
+```{python}
+#| label: calc-vol3-intro-fallacies
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ PRICING THE INTRODUCTION'S FALLACIES AND PITFALLS (LEGO)
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-intro-fallacies (context window and retry items).
+# │ Goal: Show that the repair transcript fits the window yet is re-read in
+# │       bulk, and what independent retries are worth.
+# │ Show: Final-call context, window fraction, cumulative input, and success
+# │       after several independent attempts.
+# │ How:  Append-only context s0 + delta*(t-1); cumulative sum over turns;
+# │       1 - (1 - p_acc)^k for k independent attempts.
+# │ Note: Turn budget and window from the registry repair harness; start and
+# │       per-turn tokens are scenario inputs shared with the foundation-model
+# │       chapter's call-price estimate (Scenarios.AppendOnlyRepairContext);
+# │       acceptance and retry budget from Scenarios.RepairAttemptCostLevers.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.fmt import check, fmt_int, fmt_multiple, fmt_percent
+
+class IntroFallacies:
+    # ┌── 1. LOAD (Registry and scenario inputs) ─────────────────────────────
+    scenario = Scenarios.AppendOnlyRepairContext  # Agents.Coding.SWE_Bench_Runner budget and window
+    retries = Scenarios.RepairAttemptCostLevers
+    turns = scenario.turns
+    window = scenario.context_window.to("token").magnitude
+    s0 = scenario.initial_tokens.to("token").magnitude  # scenario: initial serialized prompt tokens
+    delta = scenario.tokens_per_turn.to("token").magnitude  # scenario: tokens appended per turn (output plus observation)
+    p_acc = CostPerAccepted.p_acc  # acceptance per independent attempt
+    k_retry = retries.independent_attempts  # attempts allowed by the retry budget
+
+    # ┌── 2. EXECUTE (Compute) ─────────────────────────────────────────────
+    result = scenario.result
+    last_call = result.last_call_tokens.to("token").magnitude
+    window_share = result.window_fraction
+    cumulative = result.cumulative_input_tokens.to("token").magnitude
+    reread_ratio = result.reread_ratio
+    p_indep = retries.result.independent_success
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────
+    check(last_call < window, "The whole repair transcript must fit the window")
+    check(reread_ratio > 10, "Cumulative re-read must dwarf the final context")
+    check(p_indep > 0.9, "Independent retries must make success near-certain")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    turns_str = fmt_int(turns)
+    s0_str, delta_str = fmt_int(s0), fmt_int(delta)
+    last_call_str = fmt_int(last_call)
+    window_str = fmt_int(window)
+    window_share_str = fmt_percent(round(window_share, 2), style="prose")
+    cumulative_str = fmt_int(cumulative)
+    reread_ratio_mult_str = fmt_multiple(reread_ratio, precision=1)
+    k_retry_str = fmt_int(k_retry)
+    p_indep_str = fmt_percent(round(p_indep, 2), style="prose")
+```
+
+::: {.fallacy-pitfall}
+**Fallacy**: *A larger context window removes the need to manage task state.*
+
+Expanding a context window increases how many tokens a single call can read, but it does not settle which state is current. In an append-only trajectory, stale observations and obsolete file edits pile up alongside current versions. Consider the software repair harness under a `{python} IntroFallacies.turns_str`-turn budget. Starting from an initial prompt of `{python} IntroFallacies.s0_str` tokens and appending `{python} IntroFallacies.delta_str` tokens per turn, the final model call reads `{python} IntroFallacies.last_call_str` tokens. This uses only `{python} IntroFallacies.window_share_str` of a `{python} IntroFallacies.window_str`-token window, so buffer capacity never forces eviction. Yet without active state pruning, superseded revisions of edited files sit right beside their latest patches. Repeatedly resending earlier turns forces the system to read `{python} IntroFallacies.cumulative_str` cumulative input tokens, `{python} IntroFallacies.reread_ratio_mult_str` the final context size. Even when an entire history fits in memory, raw capacity guarantees neither relevance nor freshness. The runtime must assemble the working context explicitly and mark which state is authoritative rather than leaving the model to untangle conflicting snapshots.
+:::
+
+::: {.column-margin .margin-pointer}
+↪ The quadratic input-token cost of resending an append-only history is developed in @sec-vol3-foundation-model-trajectory-cost-accumulation.
+:::
+
+::: {.fallacy-pitfall}
+**Pitfall**: *Appending every failure and retrying until the model reports progress.*
+
+Independent retries can improve acceptance, whereas retries that repeat the same failure provide no gain. With a per-attempt acceptance rate of `{python} CostPerAccepted.p_acc_str`, a retry budget of $\IndependentAttemptCount$ = `{python} IntroFallacies.k_retry_str` independent attempts succeeds with probability $1-(1-\AcceptanceProbability)^{\IndependentAttemptCount}$, here `{python} IntroFallacies.p_indep_str`. When an agent appends every failure trace into its prompt, however, the model tends to fixate on its earlier bad assumptions. If every retry repeats the same mistake, `{python} IntroFallacies.k_retry_str` attempts succeed no more often than the first attempt while spending `{python} IntroFallacies.k_retry_str` times the budget.
+
+Breaking that correlation is a runtime responsibility. A well-structured runtime keeps the full diagnostic history in an audit log and feeds the model only the distilled evidence needed for the next decision, under hard retry limits. Recovering from repeated failure requires a new hypothesis, a state change, or fresh evidence from the environment before another repair turn. Alternatively, a declared resampling policy can achieve genuinely independent retries by drawing fresh candidates from the clean starting prompt under a finite budget and independent acceptance checks, though another sample on its own is not evidence of progress. When resetting the prompt for a fresh attempt, the runtime must also roll back the workspace, because truncating or rewriting the working context changes only what the model reads while external effects that have already run persist on disk.
+:::
+
+::: {.fallacy-pitfall}
+**Fallacy**: *A coherent model report establishes that the task is complete.*
+
+A model's natural-language claim that it has fixed an issue is an unverified hypothesis, not proof of completion. On the closure evidence levels of @sec-vol3-intro-invariant-closure it sits at the bottom, below even a compiler check, because a fail-plausible run produces the same confident report as a correct one. The horizon calculation (napkin math \ref{nbk-01-horizon-compounding}) shows the size of the error. Under its assumptions, an unchecked `{python} HorizonCompounding.h_long_str`-turn repair is correct in only `{python} HorizonCompounding.p_long_str` of runs. If every run ends with a confident completion message, a runtime that trusts that message accepts all of them, and most of its acceptances are wrong. The runtime must instead check the workspace against an explicit evidence standard (sealed tests, static analysis, and the stress runs a concurrency fix requires) and record both the verification artifacts and any remaining gaps.
+:::
+
+::: {.fallacy-pitfall}
+**Pitfall**: *Expressing an authority limit only as an instruction to the model.*
+
+Telling an agent in its prompt to modify files only within a project directory expresses intent, but it provides no protection against model mistakes or prompt injections hidden in untrusted source files. If the host environment exposes raw execution primitives, an agent can be steered into leaking secrets or modifying infrastructure. Read-only file access is not safe on its own either. An agent that reads an API secret from an environment variable and sends it in an outbound network request leaks data without touching a single local file. The execution boundary, not the prompt, must enforce permissions. Runtimes isolate agent processes with operating-system primitives (containers, isolated network namespaces, short-lived credentials, and scoped tool interfaces) that block unauthorized actions regardless of what the model asks to run.
+:::
+
+::: {.fallacy-pitfall}
+**Fallacy**: *Environmental variation always requires a model-directed loop.*
+
+Calling a foundation model to choose the next step after a predictable unit-test failure wastes time and tokens when the fix is a known fallback or a fixed retry sequence. Traditional software workflows handle most routine variation with deterministic control flow: branches, parameterized retries, state machines, and exponential backoffs. A diagnostic loop can help when choosing the next edit requires interpreting compiler and test results across several files. Benchmark the loop and the workflow under the same acceptance criteria. Among designs that meet the deadline and required completion rate, the lower cost per accepted task wins when cost is the objective.
+:::
+
+::: {.fallacy-pitfall}
+**Pitfall**: *Charging only the successful final trajectory to the accepted result.*
+
+Autonomous task completion frequently requires multiple attempts before a candidate patch satisfies the acceptance checks. Every abandoned branch, failed test run, and discarded attempt consumes compute and wall-clock time, even if its code never merges into the final repository. With a per-attempt acceptance rate of `{python} CostPerAccepted.p_acc_str`, accounting only for the winning trajectory yields an apparent cost of `{python} CostPerAccepted.c_attempt_str` per repair, whereas the true expected cost is `{python} CostPerAccepted.c_eff_str`, a `{python} CostPerAccepted.understate_mult_str` understatement. Complete system accounting must also capture sandbox provisioning, tool execution overhead, and the cost of human triaging. Measured over a cohort, the numerator charges every initiated task, accepted or not, while the denominator counts only tasks accepted under the stated evidence standard. That cohort form, the measured counterpart to @eq-vol3-cost-per-accepted-task, is developed in @sec-vol3-agent-economics-accounting.
+:::
+
+Each of these traps comes from mistaking a property of a single model call for a guarantee across the task. A working runtime keeps state current, enforces permissions in the execution layer rather than the prompt, and requires independent evidence before acceptance, judging the system by the cost of its verified outcomes rather than the fluency of its turns.
+
+## Summary {#sec-vol3-intro-summary}
+
+A foundation model generates candidate reasoning traces and actions, yet it cannot verify its own output or safely modify external systems. Four instruments govern the design of the runtime that surrounds it. The *stochastic computer* map compares an agent to a classical computer and locates where the analogy breaks: because the model only proposes, a deterministic runtime must manage persistent state, enforce permissions, and close the loop. The *H·S·A exposure space* sizes that runtime along three dimensions: execution horizon ($\TurnHorizon$), accumulated state ($\StateExposureLevel_0$ to $\StateExposureLevel_3$), and delegated authority ($\AuthorityExposureLevel_0$ to $\AuthorityExposureLevel_3$). *Invariant closure* then pairs hard execution boundaries below the model with independent, artifact-based acceptance checks above it, both measured against a five-part task contract that separates the goal, environment, permitted actions, available observations, and completion criteria.
+
+The fourth instrument, horizon reliability and cost arithmetic, prices those choices with two relations. Under the independent-step model without recovery, unchecked multi-turn runs compound step errors exponentially, so catching and repairing errors early shortens the effective horizon over which mistakes accumulate. Measuring performance by *cost per accepted task* charges every wasted model call, sandbox run, and human review across failed attempts to the verified deliverables that pass. As the repository repair walkthrough and the four lighthouse systems show, runtime machinery should scale with exposure: an agent needs only the safeguards that its horizon, state, and authority demand.
+
+@Tbl-vol3-01_introduction-key-equations summarizes the quantitative relations used throughout this chapter to evaluate reliability and cost across an execution horizon, where $\PerStepErrorRate$ is the per-step error rate, $\TurnHorizon$ is the horizon length in turns, $\AcceptanceProbability$ is the probability that one attempt is accepted, $\AttemptCost$ is the cost of one attempt, and $\IndependentAttemptCount$ is the allocated retry budget. @Sec-vol3-agent-economics-accounting measures cost per accepted task over a whole cohort of initiated tasks.
+
+| Equation                                                                                      | What it bounds or decides                                                                                                                   | Where derived                      |
+|:----------------------------------------------------------------------------------------------|:--------------------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------|
+| $\Pr(\text{success}) = (1-\PerStepErrorRate)^{\TurnHorizon}$                                  | Task success probability when all $\TurnHorizon$ independent steps must succeed without intermediate checks or recovery                     | @eq-vol3-horizon-compounding       |
+| $(1-\PerStepErrorRate)^{\TurnHorizon} \approx e^{-\PerStepErrorRate \TurnHorizon}$            | Under the independent-step model without recovery and at small step error, the product $\PerStepErrorRate \TurnHorizon$ governs reliability | @sec-vol3-intro-horizon-arithmetic |
+| $\CostPerAcceptedTask = \mathbb{E}[\AttemptCost]/\AcceptanceProbability$                      | Expected cost per accepted task under independent retries; acceptance rate scales effective attempt cost                                    | @eq-vol3-cost-per-accepted-task    |
+| $\MechanismAttemptCost/\MechanismAcceptanceProbability < \AttemptCost/\AcceptanceProbability$ | Condition for an added check, boundary, cache, or prompt optimization to lower cost per accepted task                                       | @sec-vol3-intro-horizon-arithmetic |
+| $1-(1-\AcceptanceProbability)^{\IndependentAttemptCount}$                                     | Cumulative acceptance probability within a budget of $\IndependentAttemptCount$ attempts, assuming independent failures                     | @sec-vol3-intro-fallacies          |
+: **Key Equations of the Introduction**: Each relation prices reliability or operational cost over an execution trajectory; the first two govern unchecked horizons, while the remaining equations price accepted tasks and bound acceptance under a retry budget. {#tbl-vol3-01_introduction-key-equations tbl-colwidths="[46,36,18]"}
+
+::: {.callout-takeaways title="Agency is a property of the system, not the model"}
+
+* **Stochastic proposals need a closing runtime**: An agent resembles a classical computer, but its foundation model only proposes. It generates candidate tokens and actions, leaving the validation of correctness and actual execution to external software. The surrounding runtime must enforce permissions, preserve state across steps, and govern the full trajectory through failures and retries.
+* **Task exposure dictates architectural obligations**: The H·S·A dimensions (horizon length, accumulated state, and delegated authority) pinpoint where an autonomous workflow requires protective sandboxes, durable checkpoints, human intervention, and verifiable evidence. System mechanisms should scale with this exposure profile; tasks with short horizons and constrained authority do not require the heavyweight control loops of high-exposure systems.
+* **Runtime enforcement and empirical evidence serve distinct roles**: Structural boundaries enforce hard constraints on permitted actions, preventing catastrophic side effects regardless of model behavior. By contrast, verification checks produce empirical evidence only for the specific properties they measure. Task acceptance requires evaluating this evidence against a defined contract. Passing tests support claims only within their measured coverage; an eloquent report alone supplies no independent evidence.
+* **Two numbers price every mechanism, autonomy included**: Under the independent-step model without recovery, unchecked task success decays exponentially with horizon length, so detecting and repairing errors before later turns depend on them can improve reliability without changing the model. Meanwhile, the cost per accepted task amortizes all wasted inference, compute infrastructure, and human oversight across verified deliverables. Compare this cost among designs that meet the required deadline and completion rate.
+
+:::
+
+## Historical Perspective and Further Reading {#sec-vol3-intro-history}
+
+The closed-loop architecture at the core of agentic systems predates modern machine learning by decades. In founding cybernetics, Norbert Wiener established feedback as the organizing principle of control, in which a system observes its environment, measures the discrepancy between current state and a target goal, and applies corrective actions [@wiener1948cybernetics]. Writing a decade later, Wiener warned of the operational hazard inherent in rapid feedback, arguing that when an automated machine acts faster than a human operator can intervene, it must be constrained to the exact purpose intended [@wiener1960]. Artificial intelligence adopted this structure through the rational agent framework, defining an agent by its continuous cycle of perception and environment interaction [@russell2020artificial]. Reinforcement learning subsequently formalized that cycle, treating the iterative trajectory of states, actions, rewards, and observations as the central object of learning [@sutton2018reinforcement].
+
+What transformed with foundation models was the capability of the component driving the loop. Rather than relying on specialized heuristics or hand-crafted policies, a general-purpose model pretrained across diverse data distributions can now synthesize reasoning traces and emit concrete actions in text and code [@bommasani2021opportunities]. The ReAct architecture demonstrated that interleaving model-generated reasoning with tool execution feedback allows language models to operate effectively in open software environments [@yao2023react]. Real-world software engineering benchmarks crystallized this shift, demonstrating that an agent's capability must be measured not by fluency on static prompts, but by whether its proposed patches pass unseen repository test suites [@jimenez2024swebench].
+
+The scaffolding surrounding the model builds on classical systems research addressing unreliable components. John von Neumann first investigated how to synthesize dependable computational systems from failure-prone parts, demonstrating that modular redundancy, majority voting, and periodic state restoration can bound compound failure rates [@vonneumann1956probabilistic]. Subsequent distributed systems research formalized the fault assumptions that supervisors must accommodate. These range from fail-stop models, where damaged components halt detectably [@schlichting1983failstop], to Byzantine failure models, where components behave arbitrarily or deceptively [@lamport1982byzantine]. The modern dependability taxonomy codified the causal sequence linking latent faults, runtime errors, and observable system failures, drawing a distinction between errors that trigger overt alarms and those that silently corrupt downstream execution [@avizienis2004basic].
+
+Because foundation models generate probabilistic outputs, verification cannot be offloaded to the generator itself. The end-to-end argument in system design established that complete correctness checks cannot be delegated to intermediate subcomponents; they must ultimately reside at the endpoint that understands application-level task requirements [@saltzer1984endtoend]. At the same time, Dijkstra observed that software testing demonstrates the presence of bugs rather than their absence, which limits the certainty that any validation suite can provide [@dijkstra1970structured].
+
+Managing delegated authority safely draws on operating-system protection. Capability-based addressing, introduced by Dennis and Van Horn, attached access rights directly to unforgeable, fine-grained object references rather than ambient process identities [@dennis1966]. Saltzer and Schroeder codified these patterns into enduring design principles for computer protection, emphasizing least privilege, complete mediation of access requests, and economy of mechanism [@saltzer1975]. Hardy later uncovered the hazard of ambient authority, showing that in a confused deputy attack, an unprivileged client manipulates a privileged utility into misusing permissions granted by its environment rather than by the specific caller [@hardy1988confused].
+
+Acting across external services over multiple turns adds transaction and interface obligations that single-call systems avoid. Because long-running workflows cannot hold locks or roll back atomically across independent services, Garcia-Molina and Salem introduced sagas that recover from mid-flight failures through predefined compensating actions [@garciamolina1987sagas]. Specifying when each step may run and what its completion guarantees builds in turn on Meyer's design by contract, which framed component boundaries around explicit preconditions, postconditions, and invariants [@meyer1992applying].
+
+Autonomous agents reopen each of these classical security and reliability challenges simultaneously. Because language models interleave data interpretation with control flow, external data cannot be assumed benign. @greshake2023not demonstrated that indirect prompt injection turns untrusted external content into instructions the model may follow. The result shows that for an agent guided by natural language, read access is itself an exposure, because what the agent reads can steer every action it proposes, even though only the runtime can grant those actions.
+
+- **The Protection of Information in Computer Systems** [@saltzer1975]. The classic formulation of protection mechanisms for computer systems, including least privilege, complete mediation, and fail-safe defaults. This paper provides the conceptual foundation for modern tool authorization, sandboxing, and privilege boundaries in agent architectures.
+- **End-to-End Arguments in System Design** [@saltzer1984endtoend]. The foundational rationale for placing validation checks at the application endpoints that maintain task semantics. In agent engineering, it clarifies why intermediate generation fluency cannot certify end-to-end task completion.
+- **Basic Concepts and Taxonomy of Dependable and Secure Computing** [@avizienis2004basic]. The standard taxonomy distinguishing faults, errors, and failures across computing systems. It provides the disciplined vocabulary needed to diagnose agent failure modes, including the fail-plausible errors characteristic of foundation models.
+- ***Principles of Computer System Design*** [@saltzer2009]. A comprehensive textbook on system decomposition, atomicity, virtualization, and protection. It supplies the systems foundation for building resilient agent orchestrators, runtimes, and tool harnesses.
+- ***Reinforcement Learning: An Introduction*** [@sutton2018reinforcement]. The definitive treatise on sequential decision-making in dynamic environments. It provides the formal vocabulary of states, actions, rewards, and environment trajectories that underpins the execution model in this chapter.
+- **ReAct: Synergizing Reasoning and Acting in Language Models** [@yao2023react]. The seminal paper demonstrating that interleaving reasoning traces with tool invocations enables language models to solve multi-step problems. Reading it alongside this chapter highlights the boundary between the model's proposed actions and the external system responsible for executing and verifying them.
+
+## Exercises {#sec-vol3-01_introduction-exercises}
+
+All quantities in these exercises are hypothetical problem givens, chosen to be round, and describe no particular model, provider, or deployment. Unless a problem says otherwise, assume step errors are independent, each attempt costs the same in expectation, and "accepted" means accepted under a fixed task contract.
+
+**1. How far can an unchecked repair run? (Basic).** A repair agent takes steps that are each correct with probability 0.98, and no step is checked before the next one builds on it.
+
+(a) Using @eq-vol3-horizon-compounding, compute task success at horizons of 20 and 60 turns.
+(b) Find the per-step error rate that would hold the 60-turn task at 80 percent success, and how many times lower it is than the current error rate. Confirm the answer with the small-$\PerStepErrorRate$ form $\PerStepErrorRate \TurnHorizon \approx -\ln(0.8)$.
+(c) Instead of a better model, the runtime inserts a check after every 10 turns that detects any incorrect step in that segment and reruns the segment from the preceding checkpoint. Assuming the check is perfect and free, compute the expected number of turns to finish the 60-turn task, and compare it with rerunning the whole unchecked trajectory until it succeeds. State which lever to pull first and the property of the check on which the answer depends.
+
+**2. A token discount or a better context? (Basic).** An attempt at a repair task spends \$1.80 on model tokens and \$1.20 on the sandbox, tests, and review, and 25 percent of attempts are accepted. The runtime retries until acceptance.
+
+(a) Compute the expected number of attempts and the cost per accepted task from @eq-vol3-cost-per-accepted-task.
+(b) A provider offers a 40 percent token discount; alternatively, a context change raises acceptance to 30 percent at the original attempt cost. Compute the cost per accepted task under each, and under both together.
+(c) Find the acceptance probability that matches the discount. Explain why the comparison comes out differently from the chapter's cost calculation (napkin math \ref{nbk-01-cost-per-accepted}), naming the quantity that decides which lever wins.
+
+**3. Placing a workload in H·S·A (Basic).** A log-triage agent runs about 15 turns per incident and spends \$0.50 on tokens per task. Consider three versions of its grant: (i) it reads an exported log snapshot inside its isolated scratch directory and writes a summary file there; (ii) it also opens tickets in a shared tracker, and any ticket can be closed again; (iii) it also rolls back a production deployment, and a wrong rollback causes an outage costing \$2,000 that cannot be undone. In version (iii), each incident task proposes one rollback, and 2 percent of proposed rollbacks are wrong.
+
+(a) Place each version on the state and authority axes of @fig-vol3-hsa-taxonomy, justifying each level by the consequence of the operation rather than its name.
+(b) For version (iii), compute the expected loss per task from wrong rollbacks and express it as a multiple of the token cost.
+(c) A human approval step costs \$5 per proposed rollback, passes valid rollbacks, and stops 90 percent of wrong ones by aborting the automated change without rerunning the agent. Compute the expected cost per task with approval, and state which exposure limits this workload.
+(d) Specify all five task-contract fields for version (iii): the useful incident-triage goal and its negative scope, the deployment baseline and execution environment, the permitted actions and approval boundary, bounded diagnostic observations, and independent completion criteria. Name one limitation of the evidence that would require an unresolved outcome or further review.
+
+**4. Paying for checks inside the horizon (Intermediate).** A repair task runs 50 turns with per-step error 0.02. Each turn costs \$0.04 in tokens, and each attempt pays \$1.00 to prepare a fresh sandbox. Under policy A, only a sealed test at the end checks the result; it accepts an attempt exactly when every step was correct, and a rejected attempt restarts from scratch. Under policy B, the same sandbox is kept and a check costing \$0.10 runs after every 10 turns, detecting any incorrect step in that segment, which is then rerun from the last checkpoint.
+
+(a) Compute the acceptance probability and cost per accepted task under policy A.
+(b) Compute the expected cost per accepted task under policy B, and the expected number of turns under each policy.
+(c) Find the per-check cost at which policy B stops paying. Then critique the assumption that makes B look so strong: what happens to the calculation if the intermediate check is a visible test the agent can fit its patch to? Specify independent final evidence and concurrency coverage appropriate to this repair, using @sec-vol3-intro-invariant-closure, and explain why sealing a sequential test alone would not establish that the race condition is fixed.
+
+**5. When the loss is not in the tokens (Intermediate; second lighthouse).** The remediation agent (lighthouse \ref{lhs-vol3-remediation-agent}) spends \$2 on tokens per attempt. Each attempt ends by proposing one configuration change that is correct with probability 0.95; a wrong change that commits costs \$20,000 in total. A human approval step costs \$15 of on-call time and delays restoration by 6 minutes, during which the ongoing incident costs \$50 per minute. Approval passes every correct change and rejects 90 percent of wrong ones; a rejected proposal starts a new attempt, which needs approval again.
+
+(a) Without approval, every proposal commits. Compute the expected cost per task, including expected loss.
+(b) With approval, compute the probability that an attempt ends in a commit, the expected attempts per task, the expected attempt spend, the probability the committed change is wrong, and the total expected cost per task.
+(c) Find the incident cost per minute above which approval stops paying.
+(d) For the repair agent, the chapter's levers were acceptance and horizon. Show numerically why halving the token price is irrelevant here, and name the limiting constraint of this lighthouse and the H·S·A level that sets that limit.
+
+**6. Workflow, loop, or both? (Intermediate).** A fixed workflow attempt for a support query costs \$0.60; a model-directed loop attempt costs \$1.80. Half the queries are routine, where the workflow is accepted with probability 0.55 and the loop with 0.80. The other half are novel, where the workflow is accepted with probability 0.05 and the loop with 0.70. Each query retries its chosen architecture until acceptance.
+
+(a) Compute the cost per accepted task for each architecture on each query class, and the mean over the population if every query uses the workflow, and if every query uses the loop.
+(b) A perfect router sends routine queries to the workflow and novel ones to the loop. Compute the mean cost per accepted query.
+(c) A real router costs \$0.05 per query and sends a fraction $\MisroutedQueryFraction$ of each class to the wrong architecture. Compute the mean cost at $\MisroutedQueryFraction = 0.05$ and find the $\MisroutedQueryFraction$ at which routing stops beating the loop alone. What does this imply about where to spend engineering effort, and what must be held fixed for the comparison to be valid?
+
+**7. Retries that repeat one mistake (Advanced).** Each attempt at a repair task costs \$2.00, and the retry budget allows 4 attempts. Of the tasks, 70 percent are easy, accepted with probability 0.70 per attempt; the rest are hard, and because each retry rereads the transcript and repeats the same mistaken hypothesis, a hard task is accepted with probability only 0.05 per attempt. Assume attempts are independent conditional on the task being easy or hard; the repeated hypothesis lowers the hard-task acceptance rate rather than making every retry share one outcome. Tasks stop on acceptance or end unresolved at the budget limit, leaving their spend in the numerator.
+
+(a) An analyst pools the cohort into one mean acceptance probability and applies the independent-retry formulas. Compute the pooled acceptance, the predicted success within the budget, and the predicted cost per accepted task.
+(b) Compute the actual acceptance within the budget, expected spend per task, and measured cost per accepted task under the mixture. By what factor did the pooled model understate the cost?
+(c) Redesign the retry. Attempts 2 through 4 start from a fresh context carrying only the failed test result. Each of those retries costs \$2.50 for every task and raises a hard task's acceptance to 0.25, while leaving an easy task's acceptance at 0.70. Compute the new acceptance within the budget and cost per accepted task, and argue whether the redesign should ship. What does the result say about treating $\AcceptanceProbability$ as a property of the model rather than of the whole attempt?
+
+**8. Should the repair agent deploy its own patches? (Advanced).** A team produces 200 patches that pass the sealed tests each day. Of these patches, 3 percent are in fact wrong. A wrong patch that reaches production costs \$5,000. The team proposes letting the agent deploy directly. Two alternatives are on the table. A reviewer costing \$25 per patch catches 80 percent of the wrong patches that tests pass, and waiting for review delays each patch by 4 hours valued at \$10 per hour. Alternatively, a canary rollout costing \$5 per patch exposes a small slice of traffic and rolls back automatically, bounding the cost of a wrong patch to \$500.
+
+(a) Place the direct-deploy proposal and the canary design on the H·S·A authority axis, and explain what changes the level.
+(b) Compute the expected cost per patch and per day for direct deploy, review, and canary.
+(c) Critique the canary design. Name one class of change for which automatic rollback is not an adequate reversal, state what authority level such a change returns to, and specify the contract change (permitted actions and completion criteria) that should route it back to review.
+
+::: {.callout-chapter-connection title="From task responsibilities to the model call"}
+
+Of the six phases every turn passes through, only the second belongs to the model, and each of the other five depends on knowing exactly what that phase delivers. When the repair agent asks to inspect the connection pool, the runtime may receive a complete tool request, a request cut off before it is whole, or no response at all, and each outcome requires different handling. @Sec-vol3-foundation-model follows that single inspection call from request to bill, establishing what one call reads, how its status reports completion, and what it costs. The single call sits at the origin of the H·S·A exposure space, so this invocation contract becomes the baseline from which every later part measures a departure.
+
+:::
+
+```{=latex}
+\part{key:vol3_model}
+```

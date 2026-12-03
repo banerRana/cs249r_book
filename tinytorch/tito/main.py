@@ -16,10 +16,24 @@ import sys
 from pathlib import Path
 from typing import Dict, Type, Optional, List
 
-# Fix encoding issues on Windows (emoji/unicode output)
+# Fix encoding issues on Windows (emoji/unicode output).
 # See: https://github.com/harvard-edge/cs249r_book/discussions/1145
+#
+# Setting PYTHONIOENCODING here has no effect: sys.stdout/sys.stderr are
+# already constructed by the time this module executes, using whatever
+# encoding the interpreter picked at startup (typically the console's
+# legacy codepage, e.g. cp1252, not UTF-8). Reading the env var again
+# after the fact changes nothing, so every emoji this CLI prints
+# (banners, checkmarks, error icons) raised an unhandled
+# UnicodeEncodeError and crashed with a raw traceback on most Windows
+# terminals. Reconfiguring the already-open streams directly is the
+# only way to actually fix the encoding for this process.
 if sys.platform == "win32" or os.name == "nt":
     os.environ.setdefault("PYTHONIOENCODING", "utf-8")
+    os.environ.setdefault("PYTHONUTF8", "1")
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            _stream.reconfigure(encoding="utf-8", errors="replace")
 
 # Set TINYTORCH_QUIET before any tinytorch imports to suppress autograd messages
 os.environ['TINYTORCH_QUIET'] = '1'
@@ -41,21 +55,52 @@ from .commands.benchmark import BenchmarkCommand
 from .commands.community import CommunityCommand
 from .commands.dev import DevCommand
 from .commands.olympics import OlympicsCommand
+from .commands.system.update import UpdateCommand
 
-# Get version from pyproject.toml (single source of truth)
-def _get_version() -> str:
-    """Read version from pyproject.toml."""
+def _version_from_pyproject(pyproject_path: Path):
+    """Return [project].version if this pyproject belongs to tinytorch, else None."""
     try:
-        # Try to find pyproject.toml relative to this file
-        tito_dir = Path(__file__).parent
-        pyproject_path = tito_dir.parent / "pyproject.toml"
-        if pyproject_path.exists():
-            content = pyproject_path.read_text()
-            for line in content.splitlines():
-                if line.strip().startswith("version"):
-                    # Parse: version = "0.1.4"
-                    return line.split("=")[1].strip().strip('"').strip("'")
-    except Exception:
+        content = pyproject_path.read_text(encoding='utf-8')
+    except (OSError, UnicodeDecodeError):
+        return None
+    section, name, version = None, None, None
+    for raw in content.splitlines():
+        line = raw.strip()
+        if line.startswith("["):
+            section = line.strip("[]").strip()
+            continue
+        if section != "project" or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key, value = key.strip(), value.strip().strip('"').strip("'")
+        if key == "name":
+            name = value
+        elif key == "version":
+            version = value
+    return version if name == "tinytorch" and version else None
+
+
+# Same resolution as tinytorch.__version__ so `tito --version` and the package agree.
+def _get_version() -> str:
+    """Return the TinyTorch version for `tito --version`.
+
+    Order of precedence:
+      1. ``pyproject.toml`` next to the package, when it belongs to the
+         ``tinytorch`` project (a repo checkout / editable install -- the file
+         is the source of truth and may be ahead of stale install metadata).
+      2. ``importlib.metadata.version("tinytorch")`` (an installed wheel, which
+         ships no pyproject.toml).
+    """
+    version = _version_from_pyproject(Path(__file__).parent.parent / "pyproject.toml")
+    if version:
+        return version
+    try:
+        from importlib.metadata import version as _dist_version, PackageNotFoundError
+        try:
+            return _dist_version("tinytorch")
+        except PackageNotFoundError:
+            pass
+    except ImportError:
         pass
     return "unknown"
 
@@ -66,7 +111,7 @@ logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
     handlers=[
-        logging.FileHandler('tito-cli.log'),
+        logging.FileHandler('tito-cli.log', encoding='utf-8'),
         logging.StreamHandler(sys.stderr)
     ]
 )
@@ -85,6 +130,7 @@ class TinyTorchCLI:
         self.commands: Dict[str, Type[BaseCommand]] = {
             # Essential
             'setup': SetupCommand,
+            'update': UpdateCommand,
             # Workflow (student-facing)
             'system': SystemCommand,
             'module': ModuleWorkflowCommand,
@@ -127,27 +173,35 @@ class TinyTorchCLI:
 
     def _generate_welcome_text(self) -> str:
         """Generate dynamic welcome text for interactive mode."""
+        from rich.text import Text
         lines = []
+        # Pad by visible width: the commands carry Rich markup tags of different
+        # lengths, so padding the raw string misaligns the description column.
+        width = max(Text.from_markup(cmd).cell_len
+                    for section in self.welcome_sections.values() for cmd, _ in section)
+
+        def pad(cmd: str) -> str:
+            return " " * (width - Text.from_markup(cmd).cell_len)
 
         # Quick Start
         lines.append(f"[{Theme.SECTION}]Quick Start:[/{Theme.SECTION}]")
         for cmd, desc in self.welcome_sections['quick_start']:
-            lines.append(f"  {cmd:<38} {desc}")
+            lines.append(f"  {cmd}{pad(cmd)} {desc}")
 
         # Track Progress
         lines.append(f"\n[{Theme.SECTION}]Track Progress:[/{Theme.SECTION}]")
         for cmd, desc in self.welcome_sections['track_progress']:
-            lines.append(f"  {cmd:<38} {desc}")
+            lines.append(f"  {cmd}{pad(cmd)} {desc}")
 
         # Community
         lines.append(f"\n[{Theme.SECTION}]Community:[/{Theme.SECTION}]")
         for cmd, desc in self.welcome_sections['community']:
-            lines.append(f"  {cmd:<38} {desc}")
+            lines.append(f"  {cmd}{pad(cmd)} {desc}")
 
         # Help & Docs
         lines.append(f"\n[{Theme.SECTION}]Help & Docs:[/{Theme.SECTION}]")
         for cmd, desc in self.welcome_sections['help_docs']:
-            lines.append(f"  {cmd:<38} {desc}")
+            lines.append(f"  {cmd}{pad(cmd)} {desc}")
 
         return "\n".join(lines)
 
@@ -168,21 +222,20 @@ class TinyTorchCLI:
 
         welcome_text = f"""[{Theme.EMPHASIS}]🎓 LEARNING APPROACH[/{Theme.EMPHASIS}]
 
-Solutions are included in the notebooks. [bold]This is intentional![/bold]
+[bold]Don't just import Torch. Build it.[/bold]
 
-The best way to learn:
-  [{Theme.SUCCESS}]1.[/{Theme.SUCCESS}] Read the module and run the code
-  [{Theme.SUCCESS}]2.[/{Theme.SUCCESS}] Study how the solutions work
-  [{Theme.SUCCESS}]3.[/{Theme.SUCCESS}] Try implementing from scratch
-     [{Theme.DIM}](reset with: tito module reset)[/{Theme.DIM}]
+The learning cycle for each module:
+  [{Theme.SUCCESS}]1.[/{Theme.SUCCESS}] Start a module: [{Theme.INFO}]tito module start 01[/{Theme.INFO}]
+  [{Theme.SUCCESS}]2.[/{Theme.SUCCESS}] Implement your code in the notebook ([{Theme.DIM}]# YOUR CODE HERE[/{Theme.DIM}])
+  [{Theme.SUCCESS}]3.[/{Theme.SUCCESS}] Test, export, and record progress: [{Theme.INFO}]tito module complete 01[/{Theme.INFO}]
 
-[{Theme.WARNING}]🐛 PRE-RELEASE:[/{Theme.WARNING}] We're looking for bugs and feedback!
-   Found something? → [{Theme.INFO}]github.com/harvard-edge/cs249r_book/discussions[/{Theme.INFO}]"""
+[{Theme.WARNING}]🐛 FEEDBACK:[/{Theme.WARNING}] Found an issue or have a suggestion?
+   Discussions → [{Theme.INFO}]github.com/harvard-edge/cs249r_book/discussions[/{Theme.INFO}]"""
 
         self.console.print()
         self.console.print(Panel(
             welcome_text,
-            title="[bold]Welcome to TinyTorch (Pre-release)[/bold]",
+            title="[bold]Welcome to TinyTorch[/bold]",
             border_style=Theme.BORDER_WELCOME,
             box=box.ROUNDED
         ))
@@ -227,7 +280,7 @@ The best way to learn:
         """Create the main argument parser."""
         parser = argparse.ArgumentParser(
             prog="tito",
-            description="Tiny🔥Torch CLI - Build ML systems from scratch",
+            description="Tiny🔥Torch CLI - Don't just import Torch. Build it.",
             formatter_class=argparse.RawDescriptionHelpFormatter,
             epilog=self._generate_epilog()
         )
@@ -303,7 +356,7 @@ The best way to learn:
             table.add_row(cmd_name, cmd.description)
 
         self.console.print()
-        self.console.print(f"[{Theme.SECTION}]Tiny🔥Torch CLI[/{Theme.SECTION}] - Build ML systems from scratch")
+        self.console.print(f"[{Theme.SECTION}]Tiny🔥Torch CLI[/{Theme.SECTION}] - Don't just import Torch. Build it.")
         self.console.print()
         self.console.print(f"[{Theme.EMPHASIS}]Usage:[/{Theme.EMPHASIS}] [{Theme.INFO}]tito[/{Theme.INFO}] [{Theme.OPTION}]COMMAND[/{Theme.OPTION}] [{Theme.DIM}][OPTIONS][/{Theme.DIM}]")
         self.console.print()
@@ -414,7 +467,8 @@ The best way to learn:
             # Handle no command
             if not parsed_args.command:
                 # Show ASCII logo first
-                print_ascii_logo()
+                is_first = self._is_first_run()
+                print_ascii_logo(animate=is_first)
 
                 # Show first-run welcome (only once, ever)
                 self._show_first_run_welcome()

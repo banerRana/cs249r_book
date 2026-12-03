@@ -1,0 +1,45 @@
+- file: infiniband-switch-cables.jpg
+  title: "File:Infiniband switch & cables (2717795166).jpg"
+  source: https://commons.wikimedia.org/wiki/File:Infiniband_switch_%26_cables_(2717795166).jpg
+  author: "ChrisDag"
+  license: "CC BY 2.0"
+  credit: "ChrisDag, CC BY 2.0, Wikimedia Commons"
+- file: nvidia-hgx-b200-board.jpg
+  title: "File:Nvidia DGX-B200-HGX.jpg"
+  source: https://commons.wikimedia.org/wiki/File:Nvidia_DGX-B200-HGX.jpg
+  author: "Pokiiri"
+  license: "CC BY-SA 4.0"
+  credit: "Pokiiri, CC BY-SA 4.0, Wikimedia Commons"
+- file: photo-p100-gp100.jpg
+  title: "File:Nvidia@16nm@Pascal@GP100@Tesla P100@T Taiwan 1912A1 PN9G70.S6W GP100-897-A1 DSC06333-DSC06333.jpg"
+  source: https://commons.wikimedia.org/wiki/File:Nvidia@16nm@Pascal@GP100@Tesla_P100@T_Taiwan_1912A1_PN9G70.S6W_GP100-897-A1_DSC06333-DSC06333.jpg
+  author: "FritzchensFritz"
+  license: "CC0"
+  credit: "FritzchensFritz, CC0, Wikimedia Commons"
+- file: qsfp-optical-module.jpg
+  title: "File:QSFP-40G-SR4 Transceiver.jpg"
+  source: https://commons.wikimedia.org/wiki/File:QSFP-40G-SR4_Transceiver.jpg
+  author: "Jesseschulman"
+  license: "CC BY-SA 3.0"
+  credit: "Jesseschulman, CC BY-SA 3.0, Wikimedia Commons"
+- file: cscs-alps-hall.jpg
+  title: "File:CSCS Supercomputer Alps 1.jpg"
+  source: https://commons.wikimedia.org/wiki/File:CSCS_Supercomputer_Alps_1.jpg
+  author: "Marco Abram, CSCS"
+  license: "CC BY-SA 3.0"
+  credit: "Marco Abram, CSCS, CC BY-SA 3.0, Wikimedia Commons"
+- file: horovod_trace_step*.svg
+  title: "Redrawn Horovod Timeline (Sergeev and Del Balso 2018, Figure 5)"
+  source: https://arxiv.org/abs/1802.05799
+  author: "Alexander Sergeev and Mike Del Balso (Uber)"
+  credit: "Sergeev and Del Balso 2018, Figure 5 (phase edges read to ~2 ms and vector-redrawn)"
+- file: horovod_step*.svg
+  title: "Redrawn from Sergeev and Del Balso 2018, Figure 6"
+  source: https://arxiv.org/abs/1802.05799
+  credit: "Images per second at 128 Pascal GPUs over 25GbE TCP, read from Figure 6 (about +/-250 images/s); efficiency text from Section 8"
+- file: (code on the slide) Horovod Listing 1
+  source: https://arxiv.org/abs/1802.05799
+  credit: "Sergeev and Del Balso 2018, Listing 1 (abridged)"
+- file: (code on the slide) PyTorch DDP bucket default
+  source: https://github.com/pytorch/pytorch/blob/v2.4.0/torch/nn/parallel/distributed.py
+  credit: "PyTorch v2.4.0, torch/nn/parallel/distributed.py, lines 793 to 799 (BSD-3-Clause)"

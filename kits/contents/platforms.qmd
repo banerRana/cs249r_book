@@ -1,6 +1,6 @@
 # Hardware Platforms {.unnumbered}
 
-This chapter provides detailed technical specifications for the four hardware platforms used in these laboratories. Each platform represents a different point along the spectrum of embedded computing capabilities, from ultra-low-power microcontrollers to full-featured edge computers.
+This chapter provides detailed technical specifications for the five hardware platforms used in these laboratories. Each platform represents a different point along the spectrum of embedded computing capabilities, from ultra-low-power microcontrollers to full-featured edge computers.
 
 These platforms were selected because they illustrate distinct engineering trade-offs in power consumption, computational capability, and development complexity. All are widely used in commercial applications, ensuring that skills developed here transfer directly to professional embedded systems work.
 
@@ -8,75 +8,78 @@ These platforms were selected because they illustrate distinct engineering trade
 
 ![Complete XIAOML Kit with all components](seeed/xiao_esp32s3/images/png/xiaoml_kit_complete.png){fig-align="center"}
 
-The [XIAOML Kit](https://www.seeedstudio.com/blog/2025/08/05/introducing-the-xiaoml-kit-your-tinyml-journey-starts-here/) is the most recent addition to our educational hardware platforms (released on July 31st, 2025). It offers a comprehensive TinyML development environment for learning about ML systems, featuring integrated wireless connectivity, a camera, multiple sensors, and extensive documentation. This compact board exemplifies how contemporary embedded systems can efficiently provide advanced machine learning capabilities within a cost-effective framework.
+The [XIAOML Kit](https://www.seeedstudio.com/blog/2025/08/05/introducing-the-xiaoml-kit-your-tinyml-journey-starts-here/), released on July 31, 2025, is a complete TinyML development environment with wireless connectivity, a camera, several sensors, and documentation. The compact board shows that a low-cost embedded system can run useful machine learning models.
 
 ## Platform Overview {#sec-hardware-kits-hardware-platform-overview-9f77}
 
-Our curriculum features four carefully selected platforms that span the full spectrum of embedded computing capabilities. Each platform shown in @tbl-platform-selection has been chosen to illustrate specific engineering trade-offs and learning objectives.
+The labs use five platforms that range from ultra-low-power microcontrollers to full Linux computers. Each platform shown in @tbl-platform-selection has been chosen to illustrate specific engineering trade-offs and learning objectives.
 
-+---------------------+----------------------------+----------+-------------------+----------------------------+
-| **Platform**        | **Primary Learning Focus** | **Cost** | **Power Profile** | **Best For**               |
-+:====================+:===========================+=========:+:==================+:===========================+
-| **XIAOML Kit**      | IoT & Wireless ML          | ~$40     | Low Power         | Cost-sensitive deployments |
-+---------------------+----------------------------+----------+-------------------+----------------------------+
-| **Arduino Nicla**   | Ultra-low Power Design     | ~$95     | Ultra-low         | Battery-powered devices    |
-+---------------------+----------------------------+----------+-------------------+----------------------------+
-| **Grove Vision AI** | Hardware Acceleration      | ~$25     | Medium            | Industrial applications    |
-+---------------------+----------------------------+----------+-------------------+----------------------------+
-| **Raspberry Pi**    | Full ML Frameworks         | $60-145  | High              | Advanced edge computing    |
-+---------------------+----------------------------+----------+-------------------+----------------------------+
++---------------------+----------------------------+----------+-------------------+-------------------------------+
+| **Platform**        | **Primary Learning Focus** | **Cost** | **Power Profile** | **Best For**                  |
++:====================+:===========================+=========:+:==================+:==============================+
+| **XIAOML Kit**      | IoT & Wireless ML          | ~$40     | Low Power         | Cost-sensitive deployments    |
++---------------------+----------------------------+----------+-------------------+-------------------------------+
+| **Arduino Nicla**   | Ultra-low Power Design     | ~$95     | Ultra-low         | Battery-powered devices       |
++---------------------+----------------------------+----------+-------------------+-------------------------------+
+| **Grove Vision AI** | Hardware Acceleration      | ~$25     | Medium            | Industrial applications       |
++---------------------+----------------------------+----------+-------------------+-------------------------------+
+| **Raspberry Pi**    | Full ML Frameworks         | $60-145  | High              | Advanced edge computing       |
++---------------------+----------------------------+----------+-------------------+-------------------------------+
+| **Arduino UNO Q**   | Linux + MCU Co-design      | $59-79   | Medium            | Edge GenAI with real-time I/O |
++---------------------+----------------------------+----------+-------------------+-------------------------------+
 
 : Platform selection strategy table. {#tbl-platform-selection}
 
 ## Platform Comparison {#sec-hardware-kits-platform-comparison-2ad7}
 
-@tbl-platform-comparison provides a comprehensive technical comparison of all four platforms.
+@tbl-platform-comparison compares the five platforms side by side.
 
-+-----------------------+----------------+------------------+-------------------+------------------------+
-| **Characteristic**    | **XIAOML Kit** | **Raspberry Pi** | **Arduino Nicla** | **Grove Vision AI V2** |
-+:======================+:===============+:=================+:==================+:=======================+
-| **Cost Range (USD)**  | ~$40           | $60-145          | ~$95              | ~$25                   |
-+-----------------------+----------------+------------------+-------------------+------------------------+
-| **Power Consumption** | Low            | High             | Ultra-low         | Medium                 |
-+-----------------------+----------------+------------------+-------------------+------------------------+
-| **Processing Power**  | Medium         | Very High        | Low               | High (NPU)             |
-+-----------------------+----------------+------------------+-------------------+------------------------+
-| **Memory Capacity**   | 8MB            | 1-16GB           | 2MB               | 16MB                   |
-+-----------------------+----------------+------------------+-------------------+------------------------+
-| **Primary Use Case**  | IoT networks   | Edge computing   | Battery devices   | Industrial AI          |
-+-----------------------+----------------+------------------+-------------------+------------------------+
-| **ML Framework**      | TF Lite        | TensorFlow,      | TensorFlow Lite   | SenseCraft AI          |
-|                       |                | PyTorch          |                   |                        |
-+-----------------------+----------------+------------------+-------------------+------------------------+
-| **Development Env.**  | Arduino/       | Python/Linux     | Arduino IDE       | Visual/Code            |
-|                       | PlatformIO     |                  |                   |                        |
-+-----------------------+----------------+------------------+-------------------+------------------------+
++-----------------------+----------------+------------------+-------------------+------------------------+-------------------+
+| **Characteristic**    | **XIAOML Kit** | **Raspberry Pi** | **Arduino Nicla** | **Grove Vision AI V2** | **Arduino UNO Q** |
++:======================+:===============+:=================+:==================+:=======================+:==================+
+| **Cost Range (USD)**  | ~$40           | $60-145          | ~$95              | ~$25                   | $59-79            |
++-----------------------+----------------+------------------+-------------------+------------------------+-------------------+
+| **Power Consumption** | Low            | High             | Ultra-low         | Medium                 | Medium            |
++-----------------------+----------------+------------------+-------------------+------------------------+-------------------+
+| **Processing Power**  | Medium         | Very High        | Low               | High (NPU)             | High              |
++-----------------------+----------------+------------------+-------------------+------------------------+-------------------+
+| **Memory Capacity**   | 8MB            | 1-16GB           | 2MB               | 16MB                   | 2-4GB             |
++-----------------------+----------------+------------------+-------------------+------------------------+-------------------+
+| **Primary Use Case**  | IoT networks   | Edge computing   | Battery devices   | Industrial AI          | Edge GenAI and    |
+|                       |                |                  |                   |                        | physical control  |
++-----------------------+----------------+------------------+-------------------+------------------------+-------------------+
+| **ML Framework**      | TF Lite        | TensorFlow,      | TensorFlow Lite   | SenseCraft AI          | llama.cpp,        |
+|                       |                | PyTorch          |                   |                        | Edge Impulse      |
++-----------------------+----------------+------------------+-------------------+------------------------+-------------------+
+| **Development Env.**  | Arduino/       | Python/Linux     | Arduino IDE       | Visual/Code            | Python/Linux +    |
+|                       | PlatformIO     |                  |                   |                        | Arduino sketch    |
++-----------------------+----------------+------------------+-------------------+------------------------+-------------------+
 
 : Platform comparison matrix. {#tbl-platform-comparison}
 
 ## Platform Selection Guidelines {#sec-hardware-kits-platform-selection-guidelines-325e}
 
-Selecting the appropriate platform depends on specific learning objectives and project requirements. @tbl-platform-capabilities provides a systematic mapping to guide these decisions.
+The right platform depends on what you want to learn and build. @tbl-platform-capabilities maps each learning objective to the platforms that support it.
 
-+------------------------------------+----------------+------------+-------------------+------------------------+
-| **Learning Objective/Application** | **XIAOML Kit** | **Ras Pi** | **Arduino Nicla** | **Grove Vision AI V2** |
-+:===================================+:===============+:===========+:==================+:=======================+
-| **Embedded Systems Basics**        | ✓              | Limited    | ✓                 | ✓                      |
-+------------------------------------+----------------+------------+-------------------+------------------------+
-| **Wireless Connectivity**          | ✓              | ✓          |                   | ✓                      |
-+------------------------------------+----------------+------------+-------------------+------------------------+
-| **Ultra-Low Power Design**         |                |            | ✓                 |                        |
-+------------------------------------+----------------+------------+-------------------+------------------------+
-| **Full ML Frameworks**             |                | ✓          |                   |                        |
-+------------------------------------+----------------+------------+-------------------+------------------------+
-| **Hardware Acceleration**          |                |            |                   | ✓                      |
-+------------------------------------+----------------+------------+-------------------+------------------------+
-| **Real-time Vision**               | Limited        | ✓          | ✓                 | ✓                      |
-+------------------------------------+----------------+------------+-------------------+------------------------+
-| **Edge-Cloud Integration**         | ✓              | ✓          |                   | ✓                      |
-+------------------------------------+----------------+------------+-------------------+------------------------+
-| **Production Deployment**          | ✓              |            | ✓                 | ✓                      |
-+------------------------------------+----------------+------------+-------------------+------------------------+
++------------------------------------+----------------+------------+-------------------+------------------------+-----------+
+| **Learning Objective/Application** | **XIAOML Kit** | **Ras Pi** | **Arduino Nicla** | **Grove Vision AI V2** | **UNO Q** |
++:===================================+:===============+:===========+:==================+:=======================+:==========+
+| **Embedded Systems Basics**        | ✓              | Limited    | ✓                 | ✓                      | ✓         |
++------------------------------------+----------------+------------+-------------------+------------------------+-----------+
+| **Wireless Connectivity**          | ✓              | ✓          |                   | ✓                      | ✓         |
++------------------------------------+----------------+------------+-------------------+------------------------+-----------+
+| **Ultra-Low Power Design**         |                |            | ✓                 |                        |           |
++------------------------------------+----------------+------------+-------------------+------------------------+-----------+
+| **Full ML Frameworks**             |                | ✓          |                   |                        | ✓         |
++------------------------------------+----------------+------------+-------------------+------------------------+-----------+
+| **Hardware Acceleration**          |                |            |                   | ✓                      |           |
++------------------------------------+----------------+------------+-------------------+------------------------+-----------+
+| **Real-time Vision**               | Limited        | ✓          | ✓                 | ✓                      | Limited   |
++------------------------------------+----------------+------------+-------------------+------------------------+-----------+
+| **Edge-Cloud Integration**         | ✓              | ✓          |                   | ✓                      | ✓         |
++------------------------------------+----------------+------------+-------------------+------------------------+-----------+
+| **Production Deployment**          | ✓              |            | ✓                 | ✓                      |           |
++------------------------------------+----------------+------------+-------------------+------------------------+-----------+
 
 : Platform capabilities matrix. {#tbl-platform-capabilities}
 
@@ -87,10 +90,10 @@ This section provides detailed technical specifications for each platform, inclu
 ### XIAOML Kit (Seeed Studio) {#sec-hardware-kits-xiaoml-kit-seeed-studio-572a}
 
 ::: {.callout-tip title="Best For: IoT & Wireless ML"}
-The XIAOML Kit excels at wireless connectivity and cost-sensitive deployments. It's perfect for learning IoT sensor networks, remote monitoring systems, and wireless ML inference where you need reliable connectivity in a compact, affordable package.
+The XIAOML Kit excels at wireless connectivity and cost-sensitive deployments. It suits IoT sensor networks, remote monitoring systems, and wireless ML inference, where a device needs reliable connectivity in a compact, low-cost package.
 :::
 
-The XIAOML Kit bundles the XIAO ESP32S3 Sense board with an expansion board, providing a complete TinyML development environment. The XIAO ESP32S3 Sense alone provides camera and microphone capabilities (vision and sound), while the kit's expansion board adds a 6-axis IMU for motion classification. The name "XIAO" (小) translates to "tiny" in Chinese, reflecting the board's 21×17.5mm form factor.
+The XIAOML Kit bundles the XIAO ESP32S3 Sense board with an expansion board, providing a complete TinyML development environment. The XIAO ESP32S3 Sense alone provides camera and microphone capabilities (vision and sound), while the kit's expansion board adds a 6-axis IMU for motion classification. The name "XIAO" (小) translates to "tiny" in Chinese, reflecting the board's $21{\times}17.5$ mm form factor.
 
 ![XIAOML Kit with expansion board](seeed/xiao_esp32s3/images/png/xiaoml_kit_complete.png){width=400}
 
@@ -112,7 +115,7 @@ WiFi 802.11 b/g/n and Bluetooth 5.0
 3.3V operation with multiple low-power modes
 
 **Development Environment:**
-Arduino IDE and PlatformIO support with extensive library ecosystem. Supports C/C++ programming with Arduino-style abstractions and direct ESP-IDF for advanced users.
+Arduino IDE and PlatformIO support, with a large library collection. Supports C/C++ programming with Arduino-style abstractions and direct ESP-IDF for advanced users.
 
 **Application Focus:**
 IoT sensor networks, remote monitoring systems, wireless ML inference, cost-sensitive deployments
@@ -120,10 +123,10 @@ IoT sensor networks, remote monitoring systems, wireless ML inference, cost-sens
 ### Arduino Nicla Vision {#sec-hardware-kits-arduino-nicla-vision-4fc9}
 
 ::: {.callout-tip title="Best For: Ultra-Low Power Design"}
-The Arduino Nicla Vision is optimized for battery-powered devices and always-on sensing applications. It's ideal for learning ultra-low power design, image classification systems, and object detection applications where battery life is measured in months, not hours.
+The Arduino Nicla Vision is optimized for battery-powered devices and always-on sensing applications. It suits ultra-low-power design, image classification, and object detection, where battery life is measured in months, not hours.
 :::
 
-The Nicla Vision exemplifies professional-grade embedded vision systems built around the STM32H7 microcontroller. This platform demonstrates how specialized hardware design enables sophisticated ML inference within severe resource constraints.
+The Nicla Vision is a professional-grade embedded vision board built around the STM32H7 microcontroller. It runs ML inference within tight memory and power limits.
 
 ![Arduino Nicla Vision with camera module](arduino/nicla_vision/images/jpg/nicla_vision_quarter.jpeg){width=400}
 
@@ -131,7 +134,7 @@ The Nicla Vision exemplifies professional-grade embedded vision systems built ar
 STM32H747 dual-core ARM Cortex-M7/M4 running at 480MHz
 
 **Memory Hierarchy:**
-2MB integrated RAM and 16MB Flash storage
+1MB integrated SRAM and 2MB Flash storage, plus 16MB external QSPI Flash
 
 **Integrated Sensors:**
 GC2145 camera sensor, MP34DT05 digital microphone, 6-axis IMU
@@ -148,10 +151,10 @@ Battery-powered devices, image classification systems, object detection applicat
 ### Grove Vision AI V2 {#sec-hardware-kits-grove-vision-ai-v2-5525}
 
 ::: {.callout-tip title="Best For: Hardware Acceleration"}
-The Grove Vision AI V2 features dedicated neural processing hardware for orders-of-magnitude performance improvements. It's perfect for learning industrial inspection systems, real-time video analytics, and advanced object detection where you need NPU-accelerated inference capabilities.
+The Grove Vision AI V2 has a dedicated neural processing unit (NPU) that runs inference much faster than software alone. It suits industrial inspection, real-time video analytics, and object detection that needs NPU-accelerated inference.
 :::
 
-The Grove Vision AI V2 incorporates dedicated neural processing hardware (NPU) to demonstrate hardware-accelerated ML inference. This platform illustrates how specialized AI processors achieve orders-of-magnitude performance improvements over software-only implementations.
+The Grove Vision AI V2 includes a neural processing unit (NPU) for hardware-accelerated inference. This platform shows how a specialized AI processor runs inference much faster than a software-only implementation.
 
 ![Grove Vision AI V2 with NPU](seeed/grove_vision_ai_v2/images/jpeg/grove_vision_ai_v2.jpeg){width=400}
 
@@ -179,10 +182,10 @@ Industrial inspection systems, real-time video analytics, advanced object detect
 ### Raspberry Pi (Models 4/5 and Zero 2W) {#sec-hardware-kits-raspberry-pi-models-45-zero-2w-f209}
 
 ::: {.callout-tip title="Best For: Full ML Frameworks"}
-The Raspberry Pi bridges embedded systems and traditional computing, providing a complete Linux environment for advanced ML applications. It's ideal for learning edge AI gateways, advanced computer vision systems, language model deployment, and multi-modal AI applications where you need full computing capabilities.
+The Raspberry Pi bridges embedded systems and traditional computing, providing a complete Linux environment for advanced ML applications. It suits edge AI gateways, advanced computer vision, language model deployment, and multi-modal applications that need a full computer.
 :::
 
-The Raspberry Pi family bridges embedded systems and traditional computing, providing a full Linux environment while maintaining educational accessibility. This platform demonstrates how increased computational resources enable sophisticated ML applications.
+The Raspberry Pi family bridges embedded systems and traditional computing, providing a full Linux environment at a price students can afford. Its extra compute and memory allow more demanding ML applications.
 
 ![Raspberry Pi 5 and Pi Zero 2W comparison](raspi/images/jpeg/raspis.jpg){width=400}
 
@@ -210,13 +213,44 @@ Full Linux development environment with native Python, C/C++, and JavaScript sup
 **Application Focus:**
 Edge AI gateways, advanced computer vision systems, language model deployment, multi-modal AI applications
 
+### Arduino UNO Q {#sec-hardware-kits-arduino-uno-q-8c41}
+
+::: {.callout-tip title="Best For: Linux and Microcontroller Co-design"}
+The Arduino UNO Q pairs a Linux microprocessor with a real-time microcontroller on one board. It suits small language and vision-language models, agents that act on hardware, and vision applications where the model runs on Linux while the microcontroller drives LEDs, sensors, and actuators.
+:::
+
+The UNO Q is a hybrid single-board computer in the classic UNO form factor. Its two processors talk through Bridge, an RPC library that lets Python code on Linux call functions in an Arduino sketch, so one board shows the split between AI inference and real-time control found in many edge products.
+
+![Arduino UNO Q](arduino/uno_q/images/jpeg/uno-q.jpg){width=400}
+
+**Processor Architecture:**
+Qualcomm Dragonwing QRB2210 quad-core Arm Cortex-A53 at 2.0 GHz with Adreno 702 GPU (MPU), plus STMicroelectronics STM32U585 Arm Cortex-M33 at 160 MHz (MCU)
+
+**Memory Hierarchy:**
+2 GB or 4 GB LPDDR4X RAM with 16 GB or 32 GB eMMC storage
+
+**Connectivity:**
+Dual-band WiFi 5, Bluetooth 5.1, and a single USB-C port for power, data, and video
+
+**Onboard I/O:**
+8×13 LED matrix, RGB LEDs, Qwiic connector, and UNO-compatible headers (camera through USB or MIPI-CSI)
+
+**Operating System:**
+Debian Linux on the MPU; Arduino Core on Zephyr OS on the MCU
+
+**Development Environment:**
+SSH and `arduino-app-cli` (or Arduino App Lab) for dual-brain apps that combine Python and an Arduino sketch. Supports llama.cpp for generative models and Edge Impulse for vision models.
+
+**Application Focus:**
+Small language and vision-language models, agentic AI with physical actions, image classification and object detection with real-time I/O
+
 ## Getting Started {#sec-hardware-kits-getting-started-b984}
 
 To get started with the hardware kits used in this course, you can purchase them directly from the following official sources:
 
 * [Seeed Studio – XIAOML Kit](https://www.seeedstudio.com/The-XIAOML-Kit.html) and [Grove Vision AI V2 Module](https://wiki.seeedstudio.com/grove_vision_ai_v2/)
-* [Arduino Store – Nicla Vision](https://store.arduino.cc/products/nicla-vision)
+* [Arduino Store – Nicla Vision](https://store.arduino.cc/products/nicla-vision) and [UNO Q](https://store.arduino.cc/products/uno-q)
 * [Raspberry Pi Foundation – Boards and Kits](https://www.raspberrypi.com/products/)
-* [DigiKey](https://www.digikey.com/), [Mouser](https://www.mouser.com/), [SparkFun](https://www.sparkfun.com/) — Alternative distributors for a variety of components and kits
+* [DigiKey](https://www.digikey.com/), [Mouser](https://www.mouser.com/), [SparkFun](https://www.sparkfun.com/): alternative distributors for a variety of components and kits
 
 Check each site for educational discounts, bundles, and regional availability. Most kits are available as starter packages that include the board and basic accessories.

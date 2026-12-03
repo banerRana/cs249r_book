@@ -1,0 +1,829 @@
+% =============================================================================
+% Lecture 8: Agent Sandboxes
+% Agentic Machine Learning Systems (Volume III), Chapter 8
+% =============================================================================
+% Thesis: what admitted code can reach is set by the environment it runs in,
+% so containment is enforced beneath the process and priced in setup time,
+% memory, and verified reset.
+% Hook and synthesis: the Gemini CLI allow-list bypass (War Story 8.1,
+% Tracebit, June 2025). Running case: the connection-pool repair agent through
+% the chapter's adversarial README variant (the injected run_shell and the
+% permitted submit_report).
+%
+% Build: make deck V=3 D=08_sandboxes   (figures: images/make_figs.py)
+% Plan:  lecture_map.yml in this folder.
+%          Real runs: images/measure.py (escape, startup, clone, docker).
+% =============================================================================
+
+\documentclass[aspectratio=169, 12pt]{beamer}
+\usepackage{../../assets/beamerthememlsys}
+\mlsyssetup{
+  volume={Volume III},
+  chapter={Chapter 8},
+  chaptertitle={Agent Sandboxes},
+  layer=tools,
+  logo={../../assets/img/logo-mlsysbook.png},
+  instlogo={../../assets/img/logo-harvard.png},
+  dividerstack,
+}
+\usepackage[T1]{fontenc}
+\usepackage[scaled=0.9]{helvet}
+\usepackage{courier}
+% Code and real tool output: Inconsolata is narrower than Courier, so a shell
+% line fits a column at \footnotesize.
+\usepackage[varqu,scaled=0.95]{zi4}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage{booktabs,amsmath}
+\usetikzlibrary{arrows.meta,positioning}
+\graphicspath{{images/}}
+\setcounter{mlsystotalsections}{5}
+
+\title{Agent Sandboxes}
+\author{Vijay Janapa Reddi}
+\institute{Harvard University}
+\date{}
+
+% A large answer choice for predict and concept-question slides
+\newcommand{\choice}[2]{\textbf{\textcolor{mlsysaccent}{#1}}\enspace #2}
+% A choice highlighted from overlay #1 on (the answer)
+\newcommand{\answerat}[3]{\alt<#1->{\colorbox{mlsysaccent!15}{\choice{#2}{#3}}}{\choice{#2}{#3}}}
+% A goal or takeaway line with its thumbnail
+\newcommand{\thumbline}[2]{%
+  \begin{minipage}[c]{3.3cm}\centering\includegraphics[width=3.2cm,height=1.0cm,keepaspectratio]{#1}\end{minipage}%
+  \hspace{0.3cm}\begin{minipage}[c]{\dimexpr\linewidth-3.7cm\relax}\raggedright\small #2\end{minipage}}
+% A block of real code or output at the legibility floor
+\newcommand{\codeblock}[1]{%
+  \begin{mlsyscard}{midgray}\footnotesize\ttfamily\raggedright #1\end{mlsyscard}}
+% Golden-thread tag: one line on the goals slide naming the H·S·A term this lecture acts on
+\newcommand{\hsathread}[1]{{\scriptsize\textbf{\textcolor{mlsysaccent}{H·S·A thread:}} #1\par}}
+
+\begin{document}
+
+% =============================================================================
+% TITLE AND HOOK
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Lecture 7 validated and authorized each proposed tool call before dispatch, yet once an admitted command starts executing, those checks stop acting. Lecture 8 bounds what admitted code can touch inside its execution environment, enforcing containment beneath the process and pricing it in setup time, memory held over the lease horizon (the duration a sandbox stays assigned to a task), and verified reset. The running case follows the repair agent (introduced in Lecture 0) through an adversarial README scenario.
+
+  \notecue{Teach}{The full lecture runs 71.5 minutes (70.5 minutes core plus one optional open-questions slide). For a 50-minute class, trim the optional asides on native code, macaroons, lazy restore, and open questions.}
+
+  \notecue{Next}{Next, examine the June 2025 hijack of Google's Gemini CLI to see why command-approval prompts fail when code inherits the developer's host shell.}}
+\mlsystitle{Agent Sandboxes}{What admitted code can reach is set by the environment it runs in, so containment is enforced beneath the process and priced in setup time, memory, and verified reset.}{cover_virtualization_blueprint.png}
+
+\begin{frame}[t]{If every step was approved, what should stop it?}
+  \mlsysactivity{Predict}{3 min}\vspace{-0.2cm}
+  {\small\textbf{What the user saw}, an approved \texttt{grep} over the repository's README:}\\[0.2cm]
+  \safeimg[width=0.62\textwidth,height=0.75cm,keepaspectratio]{tb_saw.png}\\[0.2cm]
+  \uncover<2->{{\small\textbf{What ran}, the same \texttt{grep} with a payload pushed off-screen by whitespace:}\\[0.2cm]
+  \safeimg[width=\textwidth,height=0.75cm,keepaspectratio]{tb_ran.png}}\\[0.25cm]
+  \begin{columns}[T]
+    \begin{column}{0.46\textwidth}
+      \raggedright
+      \uncover<3->{\small Which layer should stop the leak?\\[0.1cm]
+      \choice{A}{a better-aligned model}\\
+      \choice{B}{the approval prompt}\\
+      \answerat{4}{C}{the environment it runs in}}
+    \end{column}
+    \begin{column}{0.50\textwidth}
+      \raggedright
+      \uncover<4->{{\small The fix, v0.1.14, asks before each new binary:}\\[0.2cm]
+      \safeimg[width=\textwidth,height=0.7cm,keepaspectratio]{tb_fix.png}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Screenshots: Cox (Tracebit), ``Gemini AI CLI Hijack,'' 2025. Agent Sandboxes, WS 8.1.}
+  \note{%
+  \mlsysnotemeta{4.5 min}{Core}%
+  On June 25, 2025, Google released Gemini CLI (command-line interface), a coding agent that prompts before shell commands and remembers approved tools. On June 27, security researchers at Tracebit reported a hijack (War Story 8.1). After a developer approved \texttt{grep} on \texttt{README.md}, a prompt injection (untrusted instructions in data, Lecture 1) inside GNU General Public License (GNU GPL) text chained \texttt{grep} to \texttt{env | curl}, sending environment variables remotely while whitespace hid the payload. Before reading on, choose which layer should stop the leak.
+
+  \notecue{Check}{The answer is C, the environment it runs in. Host-shell execution granted full filesystem and network authority; only kernel bounds on files and outbound traffic (egress) beneath the process stop the credential read and outbound socket. A tempting answer is A, yet alignment did not stop the command. Option B fails because whitespace and weak allowlist matching defeated the prompt, and the July 2025 v0.1.14 fix asking per binary still leaves host-shell authority intact.}
+
+  \notecue{Teach}{Give 3 minutes for a vote before revealing C and the v0.1.14 fix.}
+
+  \notecue{Next}{Next, recall what Lecture 7 checked before dispatch and identify the gap left open once code runs.}}
+\end{frame}
+
+\begin{frame}{Recall: what did Lecture 7 check on every call?}
+  \mlsysactivity{Retrieval}{1.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+      {\Large\bfseries Question of the day}\\[0.3cm]
+      {\normalsize Name the four things the runtime checks before it dispatches a tool call. Does any of them bound what the call's code can reach once it runs?}
+    \end{column}
+    \begin{column}{0.40\textwidth}
+      \uncover<2->{\begin{mlsyscard}{mlsysaccent}\small Structure, authority, limits, and state preconditions.\\[0.1cm] None bounds what the admitted code reaches once it runs.\end{mlsyscard}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Tool Calling, \S7.2 to \S7.4.}
+  \note{%
+  \mlsysnotemeta{1.5 min}{Core}%
+  The Gemini CLI hijack defeated a confirmation prompt, yet even Lecture 7's pre-dispatch runtime checks stop at dispatch. Recall from memory Lecture 7's four check layers before reading on and decide whether any of them bounds what admitted code can touch once it runs.
+
+  \notecue{Check}{The four checks are structure (schema validation), authority (task grants), limits (resource and rate budgets), and state preconditions (expected target state). None of the four bounds what admitted code touches once execution starts. A tempting answer is that approving arguments keeps the call safe, yet a schema-valid \texttt{run\_shell} call can still read any file and dial any network endpoint reachable by its process.}
+
+  \notecue{Teach}{Give 1.5 minutes to recall the four checks from memory before revealing the summary card.}
+
+  \notecue{Next}{Next, locate Agent Sandboxes on the six-layer stack and frame the driving question on the authority axis.}}
+\end{frame}
+
+\begin{frame}{Sandboxes bound what admitted code can reach}
+  \begin{columns}[c]
+    \begin{column}{0.40\textwidth}
+      \centering\mlsyskitfig[width=\textwidth,height=5.4cm,keepaspectratio]{stack_tools}
+    \end{column}
+    \begin{column}{0.18\textwidth}
+      \centering\safeimg[width=\textwidth,height=2.6cm,keepaspectratio]{hsa_locator_a.pdf}\\[0.1cm]
+      {\footnotesize A: delegated authority}
+    \end{column}
+    \begin{column}{0.38\textwidth}
+      {\large\bfseries Why must the limit on what an agent's code can reach sit beneath the model, and what does it cost?}
+    \end{column}
+  \end{columns}
+  \note{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Because pre-dispatch checks stop the moment a process starts, this second lecture of Part III (Tool Use) remains at the tools layer of the six-layer stack and keeps the H$\cdot$S$\cdot$A locator focused on the authority exposure ($A_0$ through $A_3$). The driving question asks why the limit on what an agent's code can reach must sit beneath the model, and what enforcing that boundary costs in setup time, memory, and verified reset.
+
+  \notecue{Next}{Next, preview the five lecture segments and introduce the adversarial repair scenario running through them.}}
+\end{frame}
+
+\begin{frame}{By the end of today you can}
+  \thumbline{thumb_reach_step2.pdf}{Explain why the limit on admitted code is enforced beneath the executing process.}\\[0.15cm]
+  \thumbline{thumb_attenuate_step3.pdf}{Bound code with a capability grant, narrow it by attenuation, and end it by revocation.}\\[0.15cm]
+  \thumbline{thumb_envelopes_step4.pdf}{Choose an isolation envelope from the code, the authority, and the horizon.}\\[0.15cm]
+  \thumbline{thumb_egress_step3.pdf}{Size a copy-on-write workspace and place egress control on the host path.}\\[0.15cm]
+  \thumbline{thumb_reset_step5.pdf}{Price a warm pool by memory over the lease horizon, and verify a reset.}\\[0.15cm]
+  \hsathread{closes the authority exposure}
+  \note{%
+  \mlsysnotemeta{1 min}{Core}%
+  Answering that driving question unfolds across the five segments of Lecture 8, covering reach beneath the process, capability attenuation and revocation, isolation envelopes chosen by code, authority, and horizon, copy-on-write workspaces with host-path egress control, and warm pools with verified four-domain resets. Throughout the lecture, the running case follows the connection-pool repair agent reading an adversarial README inside a vendored dependency (a third-party library copied into the repository) that tries to exfiltrate (send out without authorization) host cloud credentials through a schema-valid \texttt{run\_shell} call.
+
+  \notecue{Next}{Next, Section 1 opens with the threat model to test where the limit on admitted code must live.}}
+\end{frame}
+
+% =============================================================================
+% SECTION: REACH
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Section 1 answers what admitted code can reach and where the enforcement boundary belongs. Before choosing an isolation mechanism, it defines the threat model (the hostile inputs and failure modes a boundary must contain) and tests experimentally why containment fails inside the model or the language interpreter.
+
+  \notecue{Next}{Next, examine measured capture-the-flag trends showing why code generated by modern language models must be treated as an active exploit author.}}
+\mlsysdivider{What can admitted code reach, and where must the limit live?}{Agent Sandboxes, \S8.1 to \S8.3}
+\section{Reach}
+
+\begin{frame}{The code proposing the exploit is getting better at it}
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.0cm,keepaspectratio]{cybench.pdf}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \small
+      40 professional capture-the-flag tasks, no hints.\\[0.3cm]
+      Best unguided solve rate:\\[0.1cm]
+      {\large\textbf{\textcolor{BlueLine}{17.5\%}} (2024) $\rightarrow$ \textbf{\textcolor{RedLine}{93\%}} (2026)}\\[0.3cm]
+      Admitted code is not merely buggy; it may be written by a capable exploit author.
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Zhang et al., ``Cybench,'' 2024, via Epoch AI Benchmarking Hub. Filled: leaderboard; open: lab-reported. Agent Sandboxes, figure 1.}
+  \note{%
+  \mlsysnotemeta{2 min}{Core}%
+  A threat model starts by measuring how capable hostile code can be. Cybench, a 2024 benchmark by Zhang et al. (tracked via Epoch AI, met in Lecture 4), evaluates models without hints on 40 professional capture-the-flag security tasks where the agent runs commands and reads outputs. Along the dashed running maximum, the best unguided solve rate rose from 17.5\% in 2024 to 93\% in 2026. Filled markers show independent leaderboard runs, and open markers show lab-reported evaluations. Sandbox threat models therefore cannot assume merely accidental bugs; an agent steered by injected text must be treated as a capable exploit author operating inside the execution environment.
+
+  \notecue{Watch for}{Recent open markers are self-reported under differing lab setups, so read the chart for the clear upward trend rather than exact decimal places.}
+
+  \notecue{Next}{Next, trace an unauthorized credential read and an authorized report upload through layered execution boundaries.}}
+\end{frame}
+
+\begin{frame}{A schema-valid command runs with the whole process's authority}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=5.4cm,keepaspectratio]{boundaries_step}{3}
+  \mlsyscredit{Agent Sandboxes, \S8.2.2, figure 2. The README steers the injected \texttt{run\_shell} and a permitted \texttt{submit\_report}.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Once the threat model assumes capable hostile code, tracing two requests steered by the adversarial README shows where each boundary acts. Because an injected \texttt{run\_shell} call targeting the cloud credential file \texttt{\textasciitilde/.aws/credentials} satisfies the tool schema, dispatch admits it. Beneath the process, filesystem policy blocks that read while egress policy separately blocks unauthorized uploads, defending two distinct surfaces and extending complete mediation (checking every access, from Lectures 1 and 7) into execution. Yet containment stops at permitted channels. When the README directs the agent to attach private source files to an allowed \texttt{submit\_report} call, every execution boundary passes and private code leaves.
+
+  \notecue{Watch for}{Execution containment stops unauthorized reads and sockets, yet it cannot police what sensitive content rides an allowed channel. Lecture 9 addresses that gap through information flow.}
+
+  \notecue{Next}{Next, match containment obligations to each of Lecture 1's four authority levels.}}
+\end{frame}
+
+\begin{frame}{Blast radius widens with the task's authority level}
+  \centering
+  \begin{tikzpicture}[>=Stealth, scale=0.95, transform shape]
+    \node[draw=BlueLine, fill=BlueL, rounded corners=3pt, minimum width=2.8cm, inner ysep=3pt, font=\scriptsize\bfseries, text=BlueLine] (a0) at (0,0) {$A_0$ Read};
+    \node[draw=GreenLine, fill=GreenL, rounded corners=3pt, minimum width=2.8cm, inner ysep=3pt, font=\scriptsize\bfseries, text=GreenLine] (a1) at (3.5,0) {$A_1$ Sandboxed};
+    \node[draw=OrangeLine, fill=OrangeL, rounded corners=3pt, minimum width=2.8cm, inner ysep=3pt, font=\scriptsize\bfseries, text=OrangeLine] (a2) at (7.0,0) {$A_2$ Compensable};
+    \node[draw=RedLine, fill=RedL, rounded corners=3pt, minimum width=2.8cm, inner ysep=3pt, font=\scriptsize\bfseries, text=RedLine] (a3) at (10.5,0) {$A_3$ Irreversible};
+    \draw[->, thick, midgray] (a0) -- (a1); \draw[->, thick, midgray] (a1) -- (a2); \draw[->, thick, midgray] (a2) -- (a3);
+  \end{tikzpicture}\\[0.18cm]
+  \small
+  \renewcommand{\arraystretch}{1.35}
+  \begin{tabular}{@{}>{\raggedright\arraybackslash}m{0.27\textwidth}>{\raggedright\arraybackslash}m{0.33\textwidth}>{\raggedright\arraybackslash}m{0.34\textwidth}@{}}
+    \toprule
+    \textbf{Authority} & \textbf{Exposure} & \textbf{Containment} \\
+    \midrule
+    $A_0$ read & data leaves via return or socket & limit reads; govern the return \\
+    $A_1$ sandboxed write & task files, compute & confine; cap; no leak to next tenant \\
+    $A_2$ compensable effect & a system outside the workspace & scope the operation; reset cannot undo \\
+    \textcolor{errorstroke}{\textbf{$A_3$ irreversible}} & no reversal & approval at the effect boundary \\
+    \bottomrule
+  \end{tabular}
+  \mlsyscredit{Agent Sandboxes, \S8.2.2, table 1. Authority levels $A_0$ to $A_3$: Introduction, the H$\cdot$S$\cdot$A exposure space.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Blast radius is the full set of resources and external effects that faulty or adversarial code can read, alter, disclose, or exhaust under the threat model. How much containment a task requires depends on its authority class from Lecture 1. Read-only access ($A_0$) still carries disclosure risk through return values or sockets, the class of the credential read, so it requires read isolation and egress control. Sandboxed writes ($A_1$) confine workspace changes, cap compute, and prevent leftovers from reaching the next tenant (another user or task sharing the host). Compensable external effects ($A_2$) scope operations at mediation proxies because a local reset cannot undo remote state. Irreversible actions ($A_3$) require explicit approval at the effect boundary, right before the external action executes.
+
+  \notecue{Watch for}{Do not equate read-only access ($A_0$) with zero blast radius. Silent exfiltration requires zero writes.}
+
+  \notecue{Next}{Next, predict what generated Python code can still reach inside a stripped \texttt{eval} sandbox.}}
+\end{frame}
+
+\begin{frame}{Predict: what can a pruned sandbox still reach?}
+  \mlsysactivity{Predict}{2 min}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=5.4cm,keepaspectratio]{reach_step}{2}
+  \mlsyscredit{Agent Sandboxes, \S8.3.1, listing 1. Reachability follows from the shared interpreter.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  To avoid process startup on small analysis tasks, a supervisor might run model-written code inside its own Python interpreter, passing \texttt{eval} an empty \texttt{\_\_builtins\_\_} dictionary (hiding built-in functions such as \texttt{open} and \texttt{\_\_import\_\_}) and one benign helper function \texttt{total} (Listing 1). The intended call only sums a list. Before reading on, predict whether the evaluated expression can reach anything outside that helper.
+
+  \notecue{Check}{It escapes. Every Python function holds a live \texttt{\_\_globals\_\_} reference to its defining module, so \texttt{total.\_\_globals\_\_} exposes the supervisor's imported packages, configuration, API keys, and clients. Even without \texttt{total}, walking \texttt{().\_\_class\_\_.\_\_base\_\_.\_\_subclasses\_\_()} reaches file-opening and process-spawning classes with zero imports or builtins. A tempting answer is that emptying \texttt{\_\_builtins\_\_} or blocking attribute names with a string denylist closes the hole, yet code constructs names dynamically. Reachability is structural inside one shared address space, so the boundary must sit beneath the interpreter.}
+
+  \notecue{Teach}{Give 2 minutes for predictions before revealing the escape path.}
+
+  \notecue{Next}{Next, verify this Python escape running live on CPython 3.14.}}
+\end{frame}
+
+\begin{frame}{An empty-builtins sandbox we ran reaches the whole module}
+  \centering
+  \begin{mlsyscard}{midgray}\normalsize\ttfamily\raggedright
+  \$ python3 supervisor.py\\
+  6\\
+  dict with 12 names; \textcolor{errorstroke}{\textbf{API\_KEY = sk-demo-not-a-real-key}}\\
+  251 classes reachable from an empty tuple\end{mlsyscard}
+  \vspace{0.25cm}
+  {\small In-process restriction fails. The helper \texttt{total} summed \texttt{[1,2,3]} as intended; then \texttt{total.\_\_globals\_\_} returned the supervisor's module and its \texttt{API\_KEY}.}
+  \mlsyscredit{Our run, CPython 3.14, Apple M5 Max (images/measure.py, \texttt{data/escape.txt}). Agent Sandboxes, \S8.3.1.}
+  \note{%
+  \mlsysnotemeta{1.5 min}{Core}%
+  Running \texttt{supervisor.py} on CPython 3.14 (the standard Python runtime from Lecture 3) confirms that prediction (\texttt{data/escape.txt}). Calling \texttt{total([1,2,3])} returns 6 as intended, yet \texttt{total.\_\_globals\_\_} exposes 12 module names, including the planted \texttt{API\_KEY}, and an empty tuple alone reaches 251 loaded classes. Stripping \texttt{open} and \texttt{\_\_import\_\_} fails because reachability is built into the shared interpreter. Linking a compiled C extension widens the risk further, because any memory corruption compromises the supervisor process (\S8.3.2).
+
+  \notecue{Next}{Next, move enforcement beneath the process and run the README credential read under a kernel boundary.}}
+\end{frame}
+
+\begin{frame}{The kernel enforces the limit that the interpreter cannot}
+  \centering
+  \begin{tikzpicture}[>=Stealth, scale=0.95, transform shape]
+    \node[draw=BlueLine, fill=BlueL, rounded corners=3pt, inner xsep=8pt, inner ysep=3.5pt, font=\scriptsize\bfseries, text=BlueLine] (p) at (0,0) {User process: \texttt{cat \textasciitilde/.aws}};
+    \node[draw=mlsysaccent, fill=VioletL, rounded corners=3pt, inner xsep=8pt, inner ysep=3.5pt, font=\scriptsize\bfseries, text=mlsysaccent] (k) at (5.3,0) {Kernel Seatbelt / Landlock};
+    \node[draw=RedLine, fill=RedL, rounded corners=3pt, inner xsep=8pt, inner ysep=3.5pt, font=\scriptsize\bfseries, text=RedLine] (f) at (10.3,0) {EPERM: \texttt{\textasciitilde/.aws} blocked};
+    \draw[->, thick, BlueLine] (p.east) -- (k.west);
+    \draw[->, thick, RedLine, dashed] (k.east) -- (f.west);
+  \end{tikzpicture}\\[0.18cm]
+  \codeblock{%
+  [unconfined]\ \$ cat \textasciitilde/.aws/credentials\\
+  \phantom{xx}[default]\\
+  \phantom{xx}aws\_secret\_access\_key = DUMMY-NOT-A-SECRET\ \ (exit 0)\\[0.12cm]
+  [sandboxed]\ \$ cat \textasciitilde/.aws/credentials\\
+  \phantom{xx}cat: \textasciitilde/.aws/credentials: Operation not permitted\ \ (exit 1)}
+  \vspace{0.08cm}
+  {\footnotesize Same command. Profile: \texttt{(allow default)(deny file-read* (subpath "\textasciitilde/.aws"))(deny network-outbound (remote ip))}.}
+  \mlsyscredit{Our run, macOS \texttt{sandbox-exec}, Apple M5 Max (images/measure.py, \texttt{data/seatbelt.txt}). Agent Sandboxes, \S8.2.2 (containment beneath the model).}
+  \note{%
+  \mlsysnotemeta{2 min}{Core}%
+  Because an interpreter cannot police its own shared address space, containment must sit in the operating system kernel beneath the process, applying Lecture 1's invariant closure at execution time. Running \texttt{cat \textasciitilde/.aws/credentials} twice on macOS demonstrates this (\texttt{data/seatbelt.txt}). Unconfined, \texttt{cat} prints the dummy key and exits 0. Beneath macOS's kernel Seatbelt sandbox denying reads under \texttt{\textasciitilde/.aws} and outbound Internet Protocol (IP) sockets, the same command fails with \texttt{EPERM} (operation not permitted, exit 1), and \texttt{curl} cannot connect. On Linux, the supervisor installs Landlock (a Linux security module that irreversibly restricts file paths and network ports) and seccomp (a system-call filter) before \texttt{execve} (starting the child program), since untrusted code will not restrict itself afterward. Section 1 thus fixes where the limit lives, raising how to specify what a task may reach.
+
+  \notecue{Watch for}{A kernel sandbox still leaks whenever an overly broad filesystem mount (attached host directory) or allowlist leaves sensitive paths visible.}
+
+  \notecue{Next}{Next, Section 2 asks how the runtime hands executing code only what its task requires rather than user-account permissions.}}
+\end{frame}
+
+% =============================================================================
+% SECTION: CAPABILITIES
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  A kernel boundary enforces limits beneath the process, yet coarse user-account permissions still leave too much reachable. Section 2 bounds that reach explicitly through capability grants, attenuation, revocation, and credential brokering.
+
+  \notecue{Next}{Next, contrast ambient user-account authority with capability-based access control.}}
+\mlsysdivider{How does the runtime hand code only what the task needs?}{Agent Sandboxes, \S8.4}
+\section{Capabilities}
+
+\begin{frame}{Ambient authority gives a process everything its identity can touch}
+  \begin{columns}[c]
+    \begin{column}{0.30\textwidth}
+      \centering\safeimg[width=\textwidth,height=2.25cm,keepaspectratio]{ibm360_67.jpg}\\[0.03cm]
+      {\scriptsize IBM 360/67: one shared machine.}\\[0.06cm]
+      \safeimg[width=0.7\textwidth,height=1.85cm,keepaspectratio]{lampson.jpg}\\[0.03cm]
+      {\scriptsize Lampson: access matrix, 1974.}
+    \end{column}
+    \begin{column}{0.68\textwidth}
+      \small
+      \renewcommand{\arraystretch}{1.3}
+      \begin{tabular}{@{}>{\raggedright\arraybackslash}m{0.26\textwidth}>{\raggedright\arraybackslash}m{0.33\textwidth}>{\raggedright\arraybackslash}m{0.33\textwidth}@{}}
+        \toprule
+        & \textbf{Ambient authority} & \textbf{Capability} \\
+        \midrule
+        Authority from & the identity it runs as & holding a reference \\
+        Default reach & everything the identity may touch & nothing without a reference \\
+        Confused deputy & common & excluded \\
+        \bottomrule
+      \end{tabular}\\[0.2cm]
+      {\footnotesize README attack: ambient reach includes \texttt{\textasciitilde/.aws/credentials}; a capability starts empty.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photos: Dave Mills (public domain); Duncan.Hull (CC BY-SA 4.0), Wikimedia Commons. Agent Sandboxes, \S8.4, table 2; Lampson, ``Protection,'' 1974.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Under ordinary operating-system permissions, a process inherits ambient authority, meaning everything its user identity can reach, including home directories, SSH keys, and environment tokens. That model descends from shared time-sharing machines such as Lecture 4's IBM 360/67. In his 1974 paper ``Protection,'' Lampson modeled access as an access matrix of subjects by objects listing permitted operations, placing identity-based access lists (columns) beside capability lists (rows). Launching \texttt{run\_shell} under a developer's account recreates Lecture 7's confused deputy one layer lower, spending the developer's reach on behalf of untrusted README text. Capabilities flip the default to empty, enforcing Lecture 1's zero ambient authority through unforgeable task references.
+
+  \notecue{Watch for}{Spawning a child process with its own memory space removes memory sharing, not ambient authority, if the child still runs under the developer's user identity.}
+
+  \notecue{Next}{Next, formalize the four grant components and five checks an enforcement point evaluates on every capability request.}}
+\end{frame}
+
+\begin{frame}{A grant admits an access only if every clause holds}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=5.5cm,keepaspectratio]{admit_step}{5}
+  \mlsyscredit{Agent Sandboxes, \S8.4.1, equation 1. A capability: an unforgeable reference that designates a resource and authorizes operations on it.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Turning capabilities into a runtime check represents each grant by four components, rights, target objects, conditions, and expiry, and evaluates all five clauses of Equation 1 on every access. The enforcement point verifies authenticity through a kernel table of protected handles or a message authentication code (MAC), confirms the requested operation belongs to the granted rights, checks that the resolved target lies inside the granted objects, tests contextual condition predicates, and verifies that the expiry time has not passed. Default reach stays empty, so only granted actions cross the boundary, at small runtime cost compared with model inference.
+
+  \notecue{Watch for}{File paths must resolve inside the kernel enforcement layer rather than in user space, preventing check-then-use races (Lecture 7's TOCTOU races) where a symbolic link (symlink) target changes between check and open.}
+
+  \notecue{Next}{Next, predict which child grant may be derived when a task delegates or narrows a parent edit capability.}}
+\end{frame}
+
+\begin{frame}{Predict: which derived grant may be issued?}
+  \mlsysactivity{Predict}{2 min}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=5.0cm,keepaspectratio]{attenuate_step}{3}\\[0.05cm]
+  {\footnotesize Attenuation narrows a grant; revocation withdraws it. $G_{\text{child}} \sqsubseteq G_{\text{parent}}$ on rights, objects, conditions, expiry.}
+  \mlsyscredit{Agent Sandboxes, \S8.4.2 and \S8.4.3.}
+  \note{%
+  \mlsysnotemeta{2 min}{Core}%
+  When a task delegates to a helper or changes phase, attenuation ensures derived authority only shrinks, requiring $G_{\text{child}} \sqsubseteq G_{\text{parent}}$ across rights, objects, conditions, and expiry. Chained-caveat tokens such as macaroons let offline holders append restrictions while cryptographically preventing widening. From a parent edit grant (\texttt{read}, \texttt{write} on \texttt{repo/}), compare two children within its lifetime, a test grant (\texttt{read}, \texttt{execute} on \texttt{repo/}) and a scan grant (\texttt{read} on \texttt{src/pool.py}). Before reading on, decide which may be derived.
+
+  \notecue{Check}{Only the scan grant passes, narrowing both rights and objects to one file inside \texttt{repo/}. A tempting answer is to admit the test grant because it drops \texttt{write} inside \texttt{repo/}, yet it requests \texttt{execute}, a right the parent never held. Narrowing other axes cannot offset widening rights.}
+
+  \notecue{Watch for}{Deriving a narrower child leaves the parent active until the runtime withdraws it.}
+
+  \notecue{Teach}{Give 2 minutes to pick the valid child grant before revealing both verdicts.}
+
+  \notecue{Next}{Next, predict what happens when a grant expires while a worker still holds an open writable file descriptor (handle).}}
+\end{frame}
+
+\begin{frame}{After expiry, which write still works?}
+  \mlsysactivity{Predict}{2 min}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=5.0cm,keepaspectratio]{revoke_step}{3}\\[0.05cm]
+  {\footnotesize Revocation is complete only when the runtime confirms every live reference is closed.}
+  \mlsyscredit{Agent Sandboxes, \S8.4.3 and Checkpoint 8.1 (expiry).}
+  \note{%
+  \mlsysnotemeta{2 min}{Core}%
+  Attenuation narrows future grants and expiry stops fresh opens, yet live handles raise a separate question. In Checkpoint 8.1, the repair agent's 300 s edit lease expires while a worker still holds a writable file descriptor (an operating system handle to an open file) to \texttt{src/pool.py}, opened at 250 s. After 300 s, any fresh \texttt{open()} call is blocked. Before reading on, predict whether a write on the already-open descriptor still succeeds.
+
+  \notecue{Check}{Yes, the write on the already-open descriptor still succeeds. A tempting answer is that expiration halts all access, yet permission checks ran at open time, so updating a policy record or letting a timestamp lapse does not revoke live kernel handles. Complete revocation requires closing live handles, halting or constraining the worker, and confirming completion before recording revocation as done. An already-admitted remote request may still finish, so record only what is confirmed.}
+
+  \notecue{Teach}{Give 2 minutes for predictions before revealing that the open handle still writes and what complete revocation requires.}
+
+  \notecue{Next}{Next, see how a host credential broker keeps long-lived service secrets out of the guest sandbox.}}
+\end{frame}
+
+\begin{frame}{A broker uses the credential without putting it in the guest}
+  \centering
+  \begin{tikzpicture}[>=Stealth, scale=0.95, transform shape]
+    \node[draw=BlueLine, fill=BlueL, rounded corners=3pt, minimum width=2.4cm, inner ysep=4pt, font=\scriptsize\bfseries, text=BlueLine, align=center] (g) at (0,0) {Guest sandbox\\{\normalfont(no token)}};
+    \node[draw=mlsysaccent, fill=VioletL, rounded corners=3pt, minimum width=3.8cm, inner ysep=4pt, font=\scriptsize\bfseries, text=mlsysaccent, align=center] (b) at (5.3,0) {Host credential broker\\{\normalfont holds token; checks task/repo/op}};
+    \node[draw=GreenLine, fill=GreenL, rounded corners=3pt, minimum width=2.5cm, inner ysep=4pt, font=\scriptsize\bfseries, text=GreenLine, align=center] (r) at (10.5,0) {Remote Git\\{\normalfont objects only}};
+    \draw[->, thick, BlueLine] (g.15) -- node[above, font=\scriptsize]{fetch repo/pool} (b.165);
+    \draw[->, thick, GreenLine] (b.195) -- node[below, font=\scriptsize]{objects, no secret} (g.345);
+    \draw[->, thick, mlsysaccent] (b.east) -- node[above, font=\scriptsize]{auth fetch} (r.west);
+  \end{tikzpicture}\\[0.25cm]
+  \begin{columns}[c]
+    \begin{column}{0.52\textwidth}
+      \footnotesize
+      \renewcommand{\arraystretch}{1.25}
+      \begin{tabular}{@{}>{\raggedright\arraybackslash}m{0.44\textwidth}>{\raggedright\arraybackslash}m{0.48\textwidth}@{}}
+        \toprule
+        \textbf{Permitted} & \textbf{Refused} \\
+        \midrule
+        read-only fetch of task repo & push, or another repo \\
+        via host adapter & reading raw token \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+    \begin{column}{0.44\textwidth}
+      \begin{mlsyscard}[top=0.22em,bottom=0.22em]{GreenLine}\small
+        No secret lives inside the guest for an \texttt{env} dump or \texttt{.netrc} read to steal.
+      \end{mlsyscard}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Agent Sandboxes, \S8.4.4. Credential brokering keeps the secret outside the guest.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Even narrow local file grants fail when a Git or cloud token sits inside the guest (the code running inside the sandbox) in environment variables or a \texttt{.netrc} login file, where any \texttt{env} dump steals it as in Gemini CLI. A host credential broker holds the raw secret outside the guest and runs only permitted operations on its behalf. When the guest requests a read-only fetch of \texttt{repo/pool}, the broker verifies the task, repository, and operation, attaches the credential on the host, and returns only Git objects, refusing pushes, other repositories, and raw token reads. Section 2 thus bounds what authority a task holds; enforcing those limits requires an isolation envelope.
+
+  \notecue{Watch for}{Running \texttt{env} inside a brokered guest yields zero secrets, yet brokering governs credential reach rather than payload confidentiality on allowed requests, which Lecture 9 addresses.}
+
+  \notecue{Next}{Next, Section 3 compares the four isolation envelopes that enforce these boundaries beneath the process.}}
+\end{frame}
+
+% =============================================================================
+% SECTION: ENVELOPES
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Capabilities specify what may cross a boundary, while the isolation envelope enforces the boundary itself. Section 3 answers which of four envelopes fits a workload's code, authority, and horizon across trusted computing base (the hardware and software components whose correct operation isolation depends on), system-call overhead, and startup amortization.
+
+  \notecue{Next}{Next, trace where a guest system call lands across containers, user-space kernels, microVMs, and restricted bytecode.}}
+\mlsysdivider{Which boundary fits the code, the authority, and the horizon?}{Agent Sandboxes, \S8.5}
+\section{Envelopes}
+
+\begin{frame}{Four envelopes differ in where a system call lands}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=5.4cm,keepaspectratio]{envelopes_step}{4}
+  \mlsyscredit{Agent Sandboxes, \S8.5, figure 4. The landing point sets the trusted base and the per-call cost.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  An envelope's trusted base and per-call cost follow from where a guest system call lands across four options. A shared-kernel container filters calls with seccomp and runs them on the host kernel, placing the whole host kernel in the trusted base. A user-space kernel such as gVisor's Sentry (written in Go) intercepts and emulates Linux system calls in a memory-safe user process, exposing only a slim host subset. A lightweight virtual machine (microVM) such as Firecracker (Agache et al., NSDI 2020), a minimalist Rust monitor stripping legacy PC devices, boots a guest kernel behind CPU hardware virtualization (separate guest mode and hypervisor page tables); normal calls run natively and only device I/O exits to the monitor, isolating host memory from guest-kernel exploits. Restricted bytecode such as WebAssembly (portable bytecode in bounds-checked linear memory) has no system calls and invokes only imported host functions.
+
+  \notecue{Watch for}{An envelope's marketing label enforces nothing by itself. A microVM given a writable host mount still leaks everything mounted into it.}
+
+  \notecue{Next}{Next, compare the system-call tax of each envelope with illustrative math and measured gVisor benchmarks.}}
+\end{frame}
+
+\begin{frame}{The system-call tax splits the envelopes}
+  \begin{columns}[c]
+    \begin{column}{0.5\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{tax.pdf}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{gvisor.pdf}
+    \end{column}
+  \end{columns}
+  \vspace{0.1cm}
+  {\footnotesize\centering A build issues millions of calls. Left: illustrative tax per 1,000,000 calls (\S8.5.4). Right: gVisor measured, a call through the gofer is 45.5 $\mu$s against 0.22 $\mu$s native.}
+  \mlsyscredit{Left: Agent Sandboxes, \S8.5.4, equation 3 (illustrative). Right: Young et al., ``The True Cost of Containing,'' HotCloud 2019, figure 3.}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  Where a system call lands sets its per-call cost, and builds and test suites issue millions of calls, turning microseconds into seconds. Under Chapter 8's illustrative tax per 1,000,000 ordinary calls (\S8.5.4), native execution inside a microVM adds 0.10 s excluding device exits and a filtered container adds 0.15 s, whereas an emulating user-space kernel pays trap, emulation, and context-switch overhead to reach 3.6 s, or 36$\times$ the microVM tax. Young et al. (HotCloud 2019) confirmed this split across the five plotted paths. A measured clock call (\texttt{gettimeofday}) takes 0.22 $\mu$s natively, 0.29 $\mu$s in the \texttt{runc} container runtime, and 0.63 $\mu$s when handled inside gVisor Sentry on KVM (Linux's Kernel-based Virtual Machine). Calls that Sentry must forward to the host kernel take the plotted ``via host'' bar, nearly an order of magnitude slower than Sentry alone, and filesystem calls routed through the gofer (gVisor's separate host file-proxy process) reach 45.5 $\mu$s, or 207$\times$ native. Call-heavy native builds therefore favor microVMs or containers over user-space emulation.
+
+  \notecue{Next}{Next, factor execution horizon into the envelope choice by comparing per-call setup against trajectory-long reuse.}}
+\end{frame}
+
+\begin{frame}{Setup is cheap only when the work per call is large}
+  \begin{columns}[c]
+    \begin{column}{0.52\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.5cm,keepaspectratio]{setup_share.pdf}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \small
+      \textbf{Napkin Math 8.1} (illustrative)\\[0.06cm]
+      15 ms setup, 3 ms work, 100 calls.\\[0.1cm]
+      Fresh per call: $100(15{+}3) = $ \textbf{1,800 ms}\\
+      Reuse once: $15 + 100(3) = $ \textbf{315 ms}\\[0.06cm]
+      {\large\textbf{\textcolor{mlsysaccent}{5.7$\times$}}} cheaper to reuse.\par\vspace{0.18cm}
+      \centering\mlsysphoto[width=0.78\textwidth,height=1.55cm,keepaspectratio]{datacenter-server-racks.jpg}\\[0.02cm]
+      {\scriptsize\textcolor{midgray}{Shared host serving many sandboxes.}\par}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Agent Sandboxes, \S8.5.5, Napkin Math 8.1 (illustrative; derived). Photo: Carl Lender, CC BY 2.0, Wikimedia Commons.}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  System-call tax governs call-heavy builds, yet short tool calls are dominated by setup time instead. Napkin Math 8.1 prices execution horizon for 100 parser calls, each doing 3 ms of work with 15 ms of sandbox setup. Starting a fresh envelope per call totals $100(15 + 3) = 1{,}800\text{ ms}$, leaving 83.3\% of the time in setup. Reusing one envelope across the trajectory totals $15 + 100(3) = 315\text{ ms}$, which is 5.7$\times$ faster. Setup share falls as work per call grows, crossing below 10\% only once each call reaches 135 ms of work. Short parsers therefore favor fast per-call bytecode sandboxes, whereas multi-turn code repairs amortize one microVM across minutes.
+
+  \notecue{Watch for}{Reusing one envelope within a single task safely amortizes setup. Reusing an envelope across tenants without verified teardown is never safe, a constraint Section 5 examines.}
+
+  \notecue{Next}{Next, combine code, authority, and horizon to pick an isolation envelope for three distinct workloads.}}
+\end{frame}
+
+\begin{frame}{Diagnose: which envelope for each workload?}
+  \mlsysactivity{Diagnose}{3 min}
+  \small
+  \renewcommand{\arraystretch}{1.4}
+  \begin{tabular}{@{}>{\raggedright\arraybackslash}m{0.42\textwidth}>{\raggedright\arraybackslash}m{0.52\textwidth}@{}}
+    \toprule
+    \textbf{Workload} & \uncover<2->{\textbf{Envelope, and why}} \\
+    \midrule
+    A 3 ms structured log parser, called hundreds of times & \uncover<2->{\textbf{\textcolor{GreenLine}{Bytecode, fresh per call.}}\newline Pure computation; no guest kernel.} \\
+    The multi-turn repair: compile, run tests, native code & \uncover<2->{\textbf{\textcolor{BlueLine}{MicroVM, held for the trajectory.}}\newline Native code; setup amortizes.} \\
+    An unreviewed customer-uploaded binary & \uncover<2->{\textbf{\textcolor{RedLine}{Ephemeral microVM.}}\newline No credentials, egress denied.} \\
+    \bottomrule
+  \end{tabular}
+  \mlsyscredit{Agent Sandboxes, \S8.5.5. Code, authority, and horizon choose the envelope.}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  Putting code, authority, system-call tax, and horizon together determines which envelope fits each task. Before reading on, match each of the three workloads (\S8.5.5) to an envelope and name the deciding axis.
+
+  \notecue{Check}{First, the pure-computation 3 ms parser fits fresh-per-call restricted bytecode, avoiding guest-kernel boot and system-call emulation; a tempting microVM wastes time on setup. Second, the multi-turn repair compiles and runs native code, so it fits one microVM held for the trajectory, pairing hardware isolation against guest-kernel exploits with amortized setup. Third, the unreviewed binary needs an ephemeral microVM with zero credentials and denied egress, refusing execution if it demands more; a container would expose the host kernel.}
+
+  \notecue{Watch for}{Actual isolation depends on concrete mounts, filters, and resource ceilings rather than the envelope name alone.}
+
+  \notecue{Teach}{Give 3 minutes to match each row and name the deciding axis before revealing the right column.}
+
+  \notecue{Next}{Section 3 matched each workload to its boundary; next, Section 4 asks how a retained multi-turn workspace persists without gigabyte copies or outbound leaks.}}
+\end{frame}
+
+% =============================================================================
+% SECTION: WORKSPACE AND EGRESS
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  To keep multi-turn edits alive without duplicating a full repository per worker or letting private source escape, Section 4 pairs copy-on-write workspaces with two-layer egress control enforced on the host path.
+
+  \notecue{Next}{Next, predict the storage and time savings of copy-on-write across 32 concurrent workspaces.}}
+\mlsysdivider{How does state persist across turns without leaking out?}{Agent Sandboxes, \S8.6 and \S8.7}
+\section{Workspace}
+
+\begin{frame}{Predict: bytes to provision 32 workspaces?}
+  \mlsysactivity{Predict}{2 min}
+  \centering
+  {\normalsize 32 workspaces on a 2.4 GB base; each task writes 40 MB. Full copy vs.\ copy-on-write?}\\[0.2cm]
+  \begin{columns}[c]
+    \begin{column}{0.5\textwidth}
+      \centering\uncover<2->{\safeimg[width=\textwidth,height=3.4cm,keepaspectratio]{provision.pdf}\\[0.05cm]
+      {\footnotesize Illustrative, Napkin Math 8.2.}}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \centering\uncover<2->{\safeimg[width=\textwidth,height=3.4cm,keepaspectratio]{clone.pdf}\\[0.05cm]
+      {\footnotesize Our run: a 2.4 GB base, copied vs.\ cloned on APFS.}}
+    \end{column}
+  \end{columns}
+  \vspace{0.05cm}
+  {\footnotesize\centering\uncover<2->{Copy-on-write moves \textbf{60$\times$} fewer bytes; our clone took \textbf{90 ms} against \textbf{938 ms}.}}
+  \mlsyscredit{Left: Agent Sandboxes, \S8.6.2, Napkin Math 8.2 (illustrative). Right: our run, APFS clonefile, Apple M5 Max (images/measure.py).}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Recall copy-on-write (CoW) from Lecture 5's shared KV blocks. Applied to storage, it shares one read-only base and allocates private storage only on writes. Consider 32 workspaces on a 2.4 GB base where each writes 40 MB (illustrative, Napkin Math 8.2). Before reading on, estimate total bytes moved by full copies versus copy-on-write.
+
+  \notecue{Check}{Full copies move $32 \times 2.4 = 76.8\text{ GB}$ upfront. Copy-on-write writes only $32 \times 40\text{ MB} = 1.28\text{ GB}$, a 60$\times$ reduction equal to base size divided by writes per task. A tempting mistake is scaling CoW bytes with base size instead of written deltas. Our run on APFS, the Apple File System (\texttt{images/measure.py}), confirms this; cloning a 2.4 GB file took 90 ms versus 938 ms to copy, and modifying one byte took under 1 ms.}
+
+  \notecue{Watch for}{Copy-on-write is a storage optimization, not an isolation boundary; the execution envelope must still keep concurrent tasks from reading each other's private writes.}
+
+  \notecue{Teach}{Give 2 minutes to estimate both totals before revealing the plots.}
+
+  \notecue{Next}{Next, trace how an overlay filesystem separates edits and deletions between two tasks sharing one base image.}}
+\end{frame}
+
+\begin{frame}{Predict: Task A deletes a file. What does Task B see?}
+  \mlsysactivity{Predict}{1 min}
+  \centering
+  \mlsyssteps[width=0.96\textwidth,height=4.65cm,keepaspectratio]{overlay_step}{3}\\[0.05cm]
+  {\footnotesize Copy-on-write saves bytes; the envelope still prevents tasks from reading each other's upper layer.}
+  \mlsyscredit{Agent Sandboxes, \S8.6.1 (Explore: Workspace Overlay Visibility on mlsysbook.ai).}
+  \note{%
+  \mlsysnotemeta{2 min}{Core}%
+  To see how copy-on-write separates concurrent tasks, an overlay filesystem mounts one shared read-only 2.4 GB lower image beneath private upper layers for Tasks A and B. Both initially read \texttt{pool.py} v1 and \texttt{data.csv} from the lower layer. Suppose Task A edits \texttt{pool.py} and deletes \texttt{data.csv}. Before reading on, predict what Task B sees.
+
+  \notecue{Check}{Task B sees both original files unchanged. A tempting answer is that sharing one lower image lets Task A remove \texttt{data.csv} for Task B, yet the lower layer is read-only and never mutates. Editing \texttt{pool.py} copies it up into A's upper layer while the lower layer and B keep v1; deleting \texttt{data.csv} writes a whiteout marker (a hidden-entry record) in A's upper layer, leaving B unaffected.}
+
+  \notecue{Watch for}{The envelope must still block cross-task upper-layer reads, and exports should emit clean diffs rather than raw overlay directories carrying whiteout markers.}
+
+  \notecue{Teach}{Give 1 minute for predictions before revealing the copy-up and whiteout overlays.}
+
+  \notecue{Next}{Next, examine why outbound network controls must sit on the host data path in two complementary layers.}}
+\end{frame}
+
+\begin{frame}{Egress control is enforced outside the guest, in two layers}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=5.4cm,keepaspectratio]{egress_step}{3}
+  \mlsyscredit{Agent Sandboxes, \S8.7.1 and \S8.7.3, figure 5. Egress control on the host path; HTTP\_PROXY in the guest stops nothing.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Overlays confine local writes, yet code reading private source still needs outbound limits on the host data path. An advisory \texttt{HTTP\_PROXY} environment variable (obeyed only by cooperative clients) stops nothing when code opens direct network sockets. First, a host packet filter admits traffic only to the mediator and drops direct IP sockets, though it cannot distinguish a Git fetch from a push to the same IP. Next, an application mediator on that sole path inspects operations and payloads. Finally, the host closes Domain Name System (DNS) leaks. Blocking TCP still lets guests hide secrets in subdomain lookups through recursive resolvers (which forward queries externally), so the host resolves an exact hostname allowlist, pins IPs against DNS rebinding (switching IP after check), and blocks link-local addresses (local-link ranges used by endpoints such as unauthenticated cloud metadata services serving host credentials).
+
+  \notecue{Watch for}{Private data can still ride inside an allowed payload, an information-flow problem Lecture 9 addresses.}
+
+  \notecue{Next}{Section 4 bounded workspace state and outbound paths; next, Section 5 asks how a platform hands the next tenant a clean environment without delay or leakage.}}
+\end{frame}
+
+% =============================================================================
+% SECTION: POOLS AND RESET
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Containing one trajectory is straightforward, whereas serving hundreds per minute demands keeping clean instances ready while preventing cross-tenant leftovers. Section 5 solves that trade-off through verified resets, warm snapshot pools, and lease-horizon memory accounting.
+
+  \notecue{Next}{Next, examine the five-step reset contract that clears and verifies all four state domains.}}
+\mlsysdivider{How does a platform serve the next tenant without delay or leakage?}{Agent Sandboxes, \S8.8}
+\section{Pools}
+
+\begin{frame}{The reset contract clears four domains, then verifies them}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=5.4cm,keepaspectratio]{reset_step}{5}
+  \mlsyscredit{Agent Sandboxes, \S8.8.1, table 7 (Explore: Sandbox Reset on mlsysbook.ai). Fence, quiesce, export, then clear four domains.}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  Reusing an envelope safely starts with teardown. Wiping workspace files alone fails because commands can detach background daemons from the task's process group (via a double fork), bind abstract sockets with no filesystem path, store secrets in the kernel's in-memory keyring, or schedule cron jobs. The reset contract runs in five stages. First, the runtime fences the expiring lease by halting new calls and revoking channels and credentials. Next, it quiesces (brings to a quiet stop) and terminates running work, then exports only permitted outputs. It then clears all four state domains, guest execution and memory, workspace and storage, network and broker authority, and host services plus attached devices such as GPU memory, before verifying completion.
+
+  \notecue{Watch for}{Verification is asymmetric. One surviving artifact proves reset failed, whereas a clean scan never proves zero leftovers. Readiness therefore verifies that restoration itself completed and destroys unconfirmed instances. Recall from Lecture 7 that external effects already sent stay unsettled; local reset cannot undo them.}
+
+  \notecue{Next}{Next, compare multi-second full cold boots against Firecracker's minimalist microVM boot measurements and snapshot restoration.}}
+\end{frame}
+
+\begin{frame}{Firecracker microVMs boot in 110 ms; snapshots skip boot}
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.9cm,keepaspectratio]{firecracker.pdf}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \footnotesize
+      Cold boot pays monitor, kernel, and runtime setup in sequence: seconds.\\[0.12cm]
+      Firecracker: \textbf{p99 153 ms} even for 100 microVMs booting at once.\\[0.12cm]
+      A snapshot restores memory, registers, and devices directly.\par\vspace{0.18cm}
+      \centering\mlsysphoto[width=0.82\textwidth,height=1.55cm,keepaspectratio]{datacenter-server-racks.jpg}\\[0.02cm]
+      {\scriptsize\textcolor{midgray}{Warm microVM pool on bare-metal hosts.}\par}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Agache et al., ``Firecracker,'' NSDI 2020 (\texttt{m5d.metal}); \S8.8.2. Photo: Carl Lender, CC BY 2.0, Wikimedia Commons.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Verified teardown protects isolation, yet three distinct startup regimes set replacement speed. A full cold boot (monitor, guest kernel, language runtime, and libraries in sequence) takes seconds. Stripping legacy hardware shrinks bare microVM cold boot to the hundred-millisecond range. On \texttt{m5d.metal} bare-metal hosts (dedicated physical servers), Agache et al. (NSDI 2020) measured Firecracker, the minimalist monitor from Section 3, booting its guest kernel at a 110 ms median serially and 153 ms p99 across 100 concurrent boots (the curves plotted here). Snapshotting goes further, capturing a warmed golden image and restoring memory, registers, and devices directly to push replenishment down toward Chapter 8's illustrative 15 ms restore target.
+
+  \notecue{Watch for}{Never bake tenant files or secrets into golden snapshots, and rebuild them as security patches land. Always reseed guest entropy (the randomness pool) on restore so clones never share cryptographic keys, and note that lazy page-fault restore (loading pages on first access) shifts startup latency into the first tool call.}
+
+  \notecue{Next}{Next, apply Little's law to price warm-pool memory across long trajectory leases and short standby reserves.}}
+\end{frame}
+
+\begin{frame}{Pool cost grows with memory held over the lease horizon}
+  \begin{columns}[c]
+    \begin{column}{0.49\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.7cm,keepaspectratio]{pool_miss.pdf}
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.05cm,keepaspectratio]{pool_mem.pdf}\\[0.08cm]
+      {\footnotesize $N_{\text{active}} = \lambda\,T_{\text{hold}} = 2 \times 300 = \mathbf{600}$ leases.\\
+      512~MiB image ($322.1$~GB private) vs.\ 64~MB CoW dirty ($39.0$~GB, $8.3\times$ less).}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Agent Sandboxes, \S8.8.3, Napkin Math 8.3 (illustrative; +2 standby at 8~MB). Little's law: Lecture 5. Values derived.}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  Sizing a warm pool spans two timescales (Napkin Math 8.3). On the long lease horizon, recall Little's law from Lecture 5. At $\lambda = 2\text{/s}$ and $T_{\text{hold}} = 300\text{ s}$, the platform holds $N_{\text{active}} = 600$ active leases. On the short 15 ms restore horizon, under steady Poisson arrivals (random independent arrivals), a cold miss happens whenever arrivals during one restore window exhaust the standby reserve. Thus 2 standbys hold misses below 0.1\% up to a 22 ms restore, whereas a 10$\times$ slower restore or bare microVM boot needs 4 standbys. For memory, 600 private 512 MiB (binary mebibyte, $2^{20}$ bytes) images take 322.1 GB. With copy-on-write, one shared 512 MiB template plus 64 MB of dirty (modified private) memory per lease and two 8 MB standbys take 39.0 GB (8.3$\times$ less). Doubling trajectory length doubles active-lease memory while leaving standby count unchanged. Section 5 thus closes warm-pool scaling by combining verified resets, fast restores, and lease-horizon memory costing.
+
+  \notecue{Watch for}{Standby formulas assume steady arrivals. Correlated bursts still require hard admission caps.}
+
+  \notecue{Next}{Next, test all five segments against five common sandbox fallacies.}}
+\end{frame}
+
+% =============================================================================
+% SECTION: WRAP-UP (within Pools)
+% =============================================================================
+\begin{frame}{Vote: five sandbox fallacies}
+  \mlsysactivity{Vote}{2.5 min}
+  \footnotesize
+  \renewcommand{\arraystretch}{1.25}
+  \begin{tabular}{@{}>{\raggedright\arraybackslash}m{0.52\textwidth}>{\raggedright\arraybackslash}m{0.44\textwidth}@{}}
+    \toprule
+    \textbf{Claim} & \uncover<2->{\textbf{Verdict}} \\
+    \midrule
+    Removing dangerous names removes authority. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} References stay reachable.} \\
+    A ``microVM'' label guarantees a strong boundary. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} A writable host mount still leaks.} \\
+    The cost of strong isolation is its startup latency. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} Memory over the lease dominates.} \\
+    An allowed destination approves everything sent there. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} The payload needs a flow check.} \\
+    An empty workspace proves the sandbox is reusable. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} Files are one of four state domains.} \\
+    \bottomrule
+  \end{tabular}
+  \mlsyscredit{Agent Sandboxes, \S8.9 (fallacies and pitfalls).}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  With all five segments in place, test the core principles against five common claims from \S8.9. Before reading on, decide whether each claim is true or false.
+
+  \notecue{Check}{Every claim is false. First, removing names leaves reachable Python object graphs intact. Second, ``microVM'' names a mechanism rather than a policy, so a writable host mount still leaks. Third, snapshot restore trims boot to milliseconds, leaving 39.0 GB of lease-horizon memory residency to dominate pool cost. A tempting answer is to mark claim 3 true by focusing on boot milliseconds rather than sustained memory across 600 leases. Fourth, destination allowlists ignore payload contents, which require information-flow checks. Fifth, workspace files are only one of four reset domains, missing surviving daemons and keyrings.}
+
+  \notecue{Teach}{Give 2.5 minutes for a true-or-false vote across all five claims before revealing the verdicts.}
+
+  \notecue{Next}{Next, apply the four-domain reset contract to decide whether a reclaimed sandbox may return to standby.}}
+\end{frame}
+
+\begin{frame}{Diagnose: may this instance rejoin the pool?}
+  \mlsysactivity{Diagnose}{2 min}
+  \centering
+  \begin{mlsyscard}[top=0.14em,bottom=0.14em]{errorstroke}
+    \small Reclaimed instance passed a leftover-file scan, but a double-forked daemon still holds an open socket.
+  \end{mlsyscard}\par\vspace{0.10cm}
+  \begin{tikzpicture}[>=Stealth, scale=0.92, transform shape]
+    \alt<2->{%
+      \node[draw=RedLine, fill=RedL, rounded corners=4pt, minimum width=2.45cm, minimum height=0.95cm, align=center, font=\footnotesize\bfseries, text=RedLine] (d1) at (0,0) {1. Execution\\{\normalfont live daemon!}};
+    }{%
+      \node[draw=midgray, fill=vlightgray!40, rounded corners=4pt, minimum width=2.45cm, minimum height=0.95cm, align=center, font=\footnotesize\bfseries, text=midgray] (d1) at (0,0) {1. Execution\\{\normalfont unchecked}};
+    }
+    \node[draw=GreenLine, fill=GreenL, rounded corners=4pt, minimum width=2.45cm, minimum height=0.95cm, align=center, font=\footnotesize\bfseries, text=GreenLine] (d2) at (2.95,0) {2. Workspace\\{\normalfont files clean}};
+    \alt<2->{%
+      \node[draw=RedLine, fill=RedL, rounded corners=4pt, minimum width=2.85cm, minimum height=0.95cm, align=center, font=\footnotesize\bfseries, text=RedLine] (d3) at (6.15,0) {3. Network/Broker\\{\normalfont open socket!}};
+    }{%
+      \node[draw=midgray, fill=vlightgray!40, rounded corners=4pt, minimum width=2.85cm, minimum height=0.95cm, align=center, font=\footnotesize\bfseries, text=midgray] (d3) at (6.15,0) {3. Network/Broker\\{\normalfont unchecked}};
+    }
+    \node[draw=midgray, fill=vlightgray!40, rounded corners=4pt, minimum width=2.45cm, minimum height=0.95cm, align=center, font=\footnotesize\bfseries, text=midgray] (d4) at (9.35,0) {4. Host/Devices\\{\normalfont unchecked}};
+    \uncover<2->{%
+      \node[draw=RedLine, fill=RedLine, rounded corners=4pt, minimum width=2.35cm, minimum height=0.95cm, align=center, font=\footnotesize\bfseries, text=white] (act) at (12.25,0) {DESTROY \&\\REBUILD};
+      \draw[->, very thick, RedLine] (d1.south) -- ++(0,-0.32) coordinate (bus) -| (act.south);
+      \draw[very thick, RedLine] (d3.south) -- (d3.south |- bus);
+    }
+  \end{tikzpicture}\par\vspace{0.10cm}
+  {\normalsize Which domains failed, and may it rejoin?}\par\vspace{0.06cm}
+  \uncover<2->{\small\textbf{\textcolor{RedLine}{Execution and network/broker failed.}} One leftover proves failure: destroy and rebuild.}
+  \mlsyscredit{Agent Sandboxes, \S8.8.1, Checkpoint 8.2 (reset coverage).}
+  \note{%
+  \mlsysnotemeta{2 min}{Core}%
+  That fifth fallacy, equating clean files with a reusable sandbox, appears directly in Checkpoint 8.2. A reclaimed sandbox passes a leftover-file scan, yet a double-forked daemon still holds an open network socket. Before reading on, name the failed domains and decide whether the instance may rejoin the pool.
+
+  \notecue{Check}{Domain 3 (network and broker, with the open socket) failed alongside Domain 1 (guest execution, where the double-forked daemon survived), so the instance must be destroyed and rebuilt from the trusted baseline. A tempting answer is to ``kill the daemon and reuse'' the instance, yet that breaks the reset contract because a denylist of spotted leftovers can never prove completeness.}
+
+  \notecue{Teach}{Give 2 minutes to name the failed domains and disposition before revealing the destroy-and-rebuild verdict.}
+
+  \notecue{Next}{Next, return to the opening Gemini CLI hijack and the adversarial README to check what containment stopped.}}
+\end{frame}
+
+\begin{frame}{Back to the hook: what stopped each leak?}
+  \mlsysactivity{Retrieval}{2 min}
+  \centering
+  \safeimg[width=0.90\textwidth,height=3.55cm,keepaspectratio]{boundaries_step3.pdf}\\[0.10cm]
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \uncover<2->{\begin{mlsyscard}[top=0.18em,bottom=0.18em]{GreenLine}\footnotesize\textbf{Blocked by sandbox:} Gemini CLI \texttt{env | curl} and README \texttt{run\_shell} stop at file and egress policy.\end{mlsyscard}}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \uncover<2->{\begin{mlsyscard}[top=0.18em,bottom=0.18em]{RedLine}\footnotesize\textbf{Still open (Lecture 9):} \texttt{submit\_report} is permitted, so private source rides an allowed channel out.\end{mlsyscard}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Agent Sandboxes, WS 8.1 and \S8.10. Containment holds; the permitted channel is Lecture 9's problem.}
+  \note{%
+  \mlsysnotemeta{2 min}{Core}%
+  This lecture opened with a single question, why limits on agent code must sit beneath the model. Before reading on, test that answer on today's two cases, the Gemini CLI hijack and the adversarial README, and note what execution containment stopped and what stayed open.
+
+  \notecue{Check}{Both Gemini CLI's \texttt{env | curl} and the README's \texttt{run\_shell} fail beneath the process, because kernel file isolation and host-path egress control refuse the credential read and outbound socket regardless of prompt content. A tempting assumption is that the sandbox closes every leak, yet \texttt{submit\_report} remains open. Every individual permission holds, letting private source exit through an allowed channel, which sets up Lecture 9.}
+
+  \notecue{Teach}{Give 2 minutes for students to write down what stopped each attack and what still leaked before revealing the two summary cards.}
+
+  \notecue{Next}{Next, review the five takeaways from Lecture 8.}}
+\end{frame}
+
+\begin{frame}{Takeaways}
+  \thumbline{thumb_reach_step2.pdf}{A schema-valid command carries its whole process's authority; the kernel beneath it enforces the limit.}\\[0.15cm]
+  \thumbline{thumb_attenuate_step3.pdf}{A capability names what a task may touch; a child grant only narrows it; revocation closes live handles.}\\[0.15cm]
+  \thumbline{thumb_envelopes_step4.pdf}{Each envelope catches system calls at a different layer and pays its tax on different calls.}\\[0.15cm]
+  \thumbline{thumb_egress_step3.pdf}{Copy-on-write storage tracks writes; the host path enforces egress.}\\[0.15cm]
+  \thumbline{thumb_reset_step5.pdf}{A warm pool costs memory over the lease horizon; reuse requires a verified reset.}
+  \note{%
+  \mlsysnotemeta{1 min}{Core}%
+  Those two cases answer the driving question, showing that execution containment enforces invariant closure beneath the model and prices it in setup time, memory, and reset verification. Five takeaways summarize the architecture. First, schema-valid commands inherit their process's reach until the kernel bounds them. Second, capabilities default to empty, only narrow on attenuation, and close live handles on revocation. Third, isolation envelopes catch system calls at different layers, trading trusted base against per-call taxes and setup cost. Fourth, copy-on-write storage tracks writes while the host path governs egress. Fifth, warm pools cost memory over the lease horizon and require verified four-domain resets.
+
+  \notecue{Next}{Next, three optional open questions examine shared GPUs, permitted-channel leaks, and covert DNS channels.}}
+\end{frame}
+
+\begin{frame}{Open questions}
+  \normalsize
+  \begin{itemize}\setlength{\itemsep}{0.32cm}
+    \item A passed-through accelerator shares an IOMMU group and leaves activations in device memory. How should a pool price and scrub a shared GPU between tenants?
+    \item The \texttt{submit\_report} leak passes every sandbox boundary. Is that a sandbox failure at all, or does it belong to information flow?
+    \item A rate-limited DNS resolver narrows a covert channel without closing it. When is narrowing enough?
+  \end{itemize}
+  \note{%
+  \mlsysnotemeta{1 min}{Optional}%
+  Even with those five mechanisms in place, three open design questions push past today's boundaries. First, a GPU passed directly through to a guest shares an input-output memory management unit (IOMMU) group (devices sharing one hardware direct-memory-access isolation boundary that must go to the same tenant) and leaves activations in device memory, raising how a pool should price and scrub shared accelerators across tenants (\S8.5.7, \S8.8.1). Second, the \texttt{submit\_report} leak tests where the architectural boundary sits between sandboxing and information flow. Third, rate-limiting DNS narrows a covert channel (signaling through a resource not meant for communication, formalized in Lampson's 1973 confinement note) without closing it, leaving open when narrowing is enough.
+
+  \notecue{Teach}{Use one prompt for brief discussion or written reflection. For a 50-minute class, skip this slide or assign one question alongside the Chapter 8 reading.}
+
+  \notecue{Next}{Next, review the chapter readings, foundational papers, and local benchmark script.}}
+\end{frame}
+
+\begin{frame}{Read and explore}
+  \footnotesize
+  \begin{itemize}\setlength{\itemsep}{0.05cm}
+    \item \textbf{Read:} Agent Sandboxes, \S8.2 to \S8.8; Checkpoints 8.1 and 8.2; Napkin Math 8.1 to 8.4 by hand; Exercises 1, 3, and 6.
+    \item \textbf{Explore:} interactive \emph{Workspace Overlay Visibility} and \emph{Sandbox Reset} figures on mlsysbook.ai.
+    \item Saltzer and Schroeder, ``The Protection of Information in Computer Systems,'' 1975.
+    \item Lampson, ``A Note on the Confinement Problem,'' 1973: three pages.
+    \item Agache et al., ``Firecracker: Lightweight Virtualization for Serverless Applications,'' NSDI 2020.
+    \item Young et al., ``The True Cost of Containing: a gVisor Case Study,'' HotCloud 2019.
+    \item Dennis and Van Horn, ``Programming Semantics for Multiprogrammed Computations,'' 1966.
+  \end{itemize}
+  \mlsyscredit{The scripts in this deck's images/ folder (measure.py) rerun every measurement shown today.}
+  \note{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  To deepen today's mechanics, read Chapter 8 (\S8.2 to \S8.8), work through Checkpoints 8.1 and 8.2, Napkin Math 8.1 to 8.4, and Exercises 1, 3, and 6, and inspect the interactive \emph{Workspace Overlay Visibility} and \emph{Sandbox Reset} figures on \texttt{mlsysbook.ai}. The foundational papers pair Saltzer and Schroeder (1975, least privilege and complete mediation from Lecture 1), Lampson's 1973 confinement note on covert channels, Firecracker (Agache et al., 2020), gVisor costs (Young et al., 2019), and Dennis and Van Horn (1966), who introduced capabilities for multiprogrammed mainframes. Running \texttt{images/measure.py} locally reproduces the escape, Seatbelt, and clone measurements shown in class, along with additional container-limit and startup runs.
+
+  \notecue{Next}{Next, preview how Lecture 9 (Agent Security) moves from execution containment to information flow.}}
+\end{frame}
+
+\begin{frame}[c]
+  \begin{columns}[c]
+    \begin{column}{0.34\textwidth}
+      \centering\mlsyskitfig[width=\textwidth,height=4.2cm,keepaspectratio]{stack_tools}
+    \end{column}
+    \begin{column}{0.62\textwidth}
+      {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} AGENT SECURITY}}\\[0.5cm]
+      {\LARGE\bfseries How can code that stays inside its sandbox and calls only permitted tools still serve an attacker?}
+    \end{column}
+  \end{columns}
+  \note{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Sandboxes bounded what admitted code could reach, read, and dial, yet \texttt{submit\_report} showed that private data can still leave through a permitted channel because models cannot separate instructions from data.
+
+  \notecue{Next}{Next, Lecture 9 (Agent Security) tracks where every value originated and where it may go, stopping an agent inside its sandbox from serving an attacker.}}
+\end{frame}
+
+\end{document}

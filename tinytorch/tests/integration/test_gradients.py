@@ -16,6 +16,7 @@ Test Categories:
 import sys
 import os
 import numpy as np
+rng = np.random.default_rng(7)
 import pytest
 
 # Add project root to path
@@ -23,44 +24,12 @@ project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '../..'))
 sys.path.insert(0, project_root)
 
 from tinytorch.core.tensor import Tensor
-from tinytorch.core.layers import Linear
+from tinytorch.core.layers import Linear, Sequential
 from tinytorch.core.activations import ReLU, Sigmoid, Tanh
 from tinytorch.core.losses import MSELoss, CrossEntropyLoss
 from tinytorch.core.optimizers import SGD, Adam
-from tinytorch.core.spatial import Conv2d
+from tinytorch.core.spatial import Conv2d, MaxPool2d
 from tinytorch.core.transformers import TransformerBlock
-
-class Sequential:
-    """Simple sequential container for testing."""
-    def __init__(self, layers):
-        self.layers = layers
-    def __call__(self, x):
-        for layer in self.layers:
-            x = layer(x)
-        return x
-    def parameters(self):
-        params = []
-        for layer in self.layers:
-            if hasattr(layer, 'parameters'):
-                params.extend(layer.parameters())
-        return params
-
-class F:
-    """Functional interface for testing."""
-    @staticmethod
-    def relu(x):
-        from tinytorch.core.activations import ReLU
-        return ReLU()(x)
-    @staticmethod
-    def max_pool2d(x, kernel_size):
-        from tinytorch.core.spatial import MaxPool2d
-        return MaxPool2d(kernel_size)(x)
-    @staticmethod
-    def flatten(x, start_dim=1):
-        import numpy as np
-        shape = x.shape
-        new_shape = shape[:start_dim] + (np.prod(shape[start_dim:]),)
-        return x.reshape(*new_shape)
 
 
 # ============== Gradient Existence Tests ==============
@@ -71,8 +40,8 @@ def test_gradient_exists_single_layer():
     # Create optimizer to enable requires_grad on layer parameters (real usage pattern)
     optimizer = SGD(layer.parameters(), lr=0.01)
 
-    x = Tensor(np.random.randn(3, 10))
-    y_true = Tensor(np.random.randn(3, 5))
+    x = Tensor(rng.standard_normal((3, 10)))
+    y_true = Tensor(rng.standard_normal((3, 5)))
 
     y_pred = layer(x)
     loss = MSELoss()(y_pred, y_true)
@@ -99,8 +68,8 @@ def test_gradient_exists_deep_network():
     # Create optimizer to enable requires_grad on layer parameters
     optimizer = SGD(model.parameters(), lr=0.01)
 
-    x = Tensor(np.random.randn(4, 10))
-    y_true = Tensor(np.random.randn(4, 5))
+    x = Tensor(rng.standard_normal((4, 10)))
+    y_true = Tensor(rng.standard_normal((4, 5)))
 
     y_pred = model(x)
     loss = MSELoss()(y_pred, y_true)
@@ -119,14 +88,16 @@ def test_gradient_exists_cnn():
         def __init__(self):
             self.conv1 = Conv2d(1, 16, kernel_size=3)
             self.conv2 = Conv2d(16, 32, kernel_size=3)
+            self.pool = MaxPool2d(2)
+            self.relu = ReLU()
             self.fc = Linear(32 * 5 * 5, 10)
 
         def forward(self, x):
-            x = F.relu(self.conv1(x))
-            x = F.max_pool2d(x, 2)
-            x = F.relu(self.conv2(x))
-            x = F.max_pool2d(x, 2)
-            x = F.flatten(x, start_dim=1)
+            x = self.relu(self.conv1(x))
+            x = self.pool(x)
+            x = self.relu(self.conv2(x))
+            x = self.pool(x)
+            x = x.reshape(x.shape[0], -1)
             return self.fc(x)
 
         def parameters(self):
@@ -140,8 +111,8 @@ def test_gradient_exists_cnn():
     # Create optimizer to enable requires_grad on layer parameters
     optimizer = SGD(model.parameters(), lr=0.01)
 
-    x = Tensor(np.random.randn(2, 1, 28, 28))
-    y_true = Tensor(np.random.randn(2, 10))
+    x = Tensor(rng.standard_normal((2, 1, 28, 28)))
+    y_true = Tensor(rng.standard_normal((2, 10)))
 
     y_pred = model.forward(x)
     loss = MSELoss()(y_pred, y_true)
@@ -166,8 +137,8 @@ def test_gradient_not_vanishing():
     # Create optimizer to enable requires_grad on layer parameters
     optimizer = SGD(model.parameters(), lr=0.01)
 
-    x = Tensor(np.random.randn(5, 20))
-    y_true = Tensor(np.random.randn(5, 1))
+    x = Tensor(rng.standard_normal((5, 20)))
+    y_true = Tensor(rng.standard_normal((5, 1)))
 
     y_pred = model(x)
     loss = MSELoss()(y_pred, y_true)
@@ -182,7 +153,7 @@ def test_gradient_not_vanishing():
 def test_gradient_not_exploding():
     """Gradients don't explode in deep network."""
     # Use fixed seed for reproducibility
-    np.random.seed(123)
+    rng = np.random.default_rng(7)
 
     # Build network that could have exploding gradients
     layers = []
@@ -200,10 +171,10 @@ def test_gradient_not_exploding():
     for layer in model.layers:
         if hasattr(layer, 'weight'):
             scale = np.sqrt(2.0 / layer.weight.shape[0])  # He initialization
-            layer.weight.data = np.random.randn(*layer.weight.shape) * scale
+            layer.weight.data = rng.standard_normal(layer.weight.shape) * scale
 
-    x = Tensor(np.random.randn(5, 20))
-    y_true = Tensor(np.random.randn(5, 1))
+    x = Tensor(rng.standard_normal((5, 20)))
+    y_true = Tensor(rng.standard_normal((5, 1)))
 
     y_pred = model(x)
     loss = MSELoss()(y_pred, y_true)
@@ -225,8 +196,8 @@ def test_gradient_reasonable_magnitude():
     # Create optimizer to enable requires_grad on layer parameters
     optimizer = SGD(model.parameters(), lr=0.01)
 
-    x = Tensor(np.random.randn(8, 10))
-    y_true = Tensor(np.random.randn(8, 5))
+    x = Tensor(rng.standard_normal((8, 10)))
+    y_true = Tensor(rng.standard_normal((8, 5)))
 
     y_pred = model(x)
     loss = MSELoss()(y_pred, y_true)
@@ -248,12 +219,12 @@ def test_chain_rule_linear_relu():
     # Create optimizer to enable requires_grad on layer parameters
     optimizer = SGD(linear.parameters(), lr=0.01)
 
-    x = Tensor(np.random.randn(2, 5))
-    y_true = Tensor(np.random.randn(2, 3))
+    x = Tensor(rng.standard_normal((2, 5)))
+    y_true = Tensor(rng.standard_normal((2, 3)))
 
     # Forward
     z = linear(x)
-    y = F.relu(z)
+    y = ReLU()(z)
     loss = MSELoss()(y, y_true)
 
     loss.backward()
@@ -271,12 +242,12 @@ def test_chain_rule_multiple_paths():
     # Create optimizer to enable requires_grad on layer parameters
     optimizer = SGD(linear1.parameters() + linear2.parameters(), lr=0.01)
 
-    x = Tensor(np.random.randn(4, 10))
-    y_true = Tensor(np.random.randn(4, 10))
+    x = Tensor(rng.standard_normal((4, 10)))
+    y_true = Tensor(rng.standard_normal((4, 10)))
 
     # Forward with residual connection
     z1 = linear1(x)
-    z2 = linear2(F.relu(z1))
+    z2 = linear2(ReLU()(z1))
     y = z1 + z2  # Residual connection
 
     loss = MSELoss()(y, y_true)
@@ -294,11 +265,11 @@ def test_gradient_accumulation():
     model = Linear(5, 3)
     optimizer = SGD(model.parameters(), lr=0.01)
 
-    x1 = Tensor(np.random.randn(2, 5))
-    y1 = Tensor(np.random.randn(2, 3))
+    x1 = Tensor(rng.standard_normal((2, 5)))
+    y1 = Tensor(rng.standard_normal((2, 3)))
 
-    x2 = Tensor(np.random.randn(2, 5))
-    y2 = Tensor(np.random.randn(2, 3))
+    x2 = Tensor(rng.standard_normal((2, 5)))
+    y2 = Tensor(rng.standard_normal((2, 3)))
 
     # First backward
     loss1 = MSELoss()(model(x1), y1)
@@ -321,8 +292,8 @@ def test_zero_grad():
     model = Linear(5, 3)
     optimizer = SGD(model.parameters(), lr=0.01)
 
-    x = Tensor(np.random.randn(2, 5))
-    y = Tensor(np.random.randn(2, 3))
+    x = Tensor(rng.standard_normal((2, 5)))
+    y = Tensor(rng.standard_normal((2, 3)))
 
     # Accumulate gradient
     loss = MSELoss()(model(x), y)
@@ -349,8 +320,8 @@ def test_sgd_updates_parameters():
     # Save initial weights
     initial_weights = np.array(model.weight.data).copy()
 
-    x = Tensor(np.random.randn(4, 5))
-    y_true = Tensor(np.random.randn(4, 3))
+    x = Tensor(rng.standard_normal((4, 5)))
+    y_true = Tensor(rng.standard_normal((4, 3)))
 
     # Forward and backward
     y_pred = model(x)
@@ -377,8 +348,8 @@ def test_adam_updates_parameters():
 
     initial_weights = np.array(model.weight.data).copy()
 
-    x = Tensor(np.random.randn(4, 5))
-    y_true = Tensor(np.random.randn(4, 3))
+    x = Tensor(rng.standard_normal((4, 5)))
+    y_true = Tensor(rng.standard_normal((4, 3)))
 
     # Multiple steps to see momentum effect
     for _ in range(3):
@@ -402,8 +373,8 @@ def test_transformer_gradient_flow():
     # Create optimizer to enable requires_grad on layer parameters
     optimizer = SGD(block.parameters(), lr=0.01)
 
-    x = Tensor(np.random.randn(2, 10, 64))  # (batch, seq, embed)
-    y_true = Tensor(np.random.randn(2, 10, 64))
+    x = Tensor(rng.standard_normal((2, 10, 64)))  # (batch, seq, embed)
+    y_true = Tensor(rng.standard_normal((2, 10, 64)))
 
     y_pred = block(x)
     loss = MSELoss()(y_pred, y_true)
@@ -457,8 +428,8 @@ def test_dead_relu_detection():
     if hasattr(first_layer, 'bias'):
         first_layer.bias.data = np.ones(20) * -10
 
-    x = Tensor(np.random.randn(4, 10) * 0.1)  # Small inputs
-    y_true = Tensor(np.random.randn(4, 5))
+    x = Tensor(rng.standard_normal((4, 10)) * 0.1)  # Small inputs
+    y_true = Tensor(rng.standard_normal((4, 5)))
 
     y_pred = model(x)
     loss = MSELoss()(y_pred, y_true)
@@ -479,8 +450,8 @@ def test_gradient_clipping():
     optimizer = SGD(model.parameters(), lr=0.01)
 
     # Create artificially large gradient scenario
-    x = Tensor(np.random.randn(2, 10) * 100)
-    y_true = Tensor(np.random.randn(2, 10) * 100)
+    x = Tensor(rng.standard_normal((2, 10)) * 100)
+    y_true = Tensor(rng.standard_normal((2, 10)) * 100)
 
     y_pred = model(x)
     loss = MSELoss()(y_pred, y_true)
@@ -504,7 +475,7 @@ def test_gradient_clipping():
 if __name__ == "__main__":
     # When run directly, use pytest
     import subprocess
-    result = subprocess.run(["pytest", __file__, "-v"], capture_output=True, text=True)
+    result = subprocess.run(["pytest", __file__, "-v"], capture_output=True, text=True, encoding='utf-8', errors='replace')
     print(result.stdout)
     if result.stderr:
         print(result.stderr)

@@ -1,0 +1,859 @@
+% =============================================================================
+% Lecture 14b: ML Operations, Part 2: Watching and Acting
+% Introduction to Machine Learning Systems (Volume I), Chapter 14
+% =============================================================================
+% Thesis: once a model is live, operations learns that it has gone wrong only
+% as fast as evidence arrives, so every monitor, alert threshold, retraining
+% interval, and incident response is a choice priced in samples, days, false
+% alarms, and dollars.
+% Hook and synthesis: Unity's Audience Pinpointer, 2022 (Q1 2022 earnings call).
+%
+% Build: make -C slides build-14b_ml_ops   (figures: images/make_figs.py)
+% Plan:  lecture_map.yml and storyboard.md in this folder.
+% Numbers: the rendered chapter and cited sources; derived values say so.
+% =============================================================================
+
+\documentclass[aspectratio=169, 12pt]{beamer}
+\usepackage{../../assets/beamerthememlsys}
+\mlsyssetup{
+  volume={Volume I},
+  chapter={Chapter 14},
+  chaptertitle={ML Operations, Part 2},
+  layer=operations,
+  logo={../../assets/img/logo-mlsysbook.png},
+  instlogo={../../assets/img/logo-harvard.png},
+  dividerstack,
+}
+\usepackage[T1]{fontenc}
+\usepackage[scaled=0.9]{helvet}
+\usepackage{courier}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage{booktabs,amsmath}
+\usetikzlibrary{arrows.meta,positioning}
+\graphicspath{{images/}}
+\setcounter{mlsystotalsections}{5}
+
+\title{ML Operations, Part 2}
+\author{Vijay Janapa Reddi}
+\institute{Harvard University}
+\date{}
+
+% A large answer choice for predict and concept-question slides
+\newcommand{\choice}[2]{\textbf{\textcolor{mlsysaccent}{#1}}\enspace #2}
+% A choice that is highlighted from overlay #1 on (the answer)
+\newcommand{\answerat}[3]{\alt<#1->{\colorbox{mlsysaccent!15}{\choice{#2}{#3}}}{\choice{#2}{#3}}}
+% A goal or takeaway line with its thumbnail
+\newcommand{\thumbline}[2]{%
+  \begin{minipage}[c]{2.6cm}\centering\includegraphics[width=2.5cm,height=0.95cm,keepaspectratio]{#1}\end{minipage}%
+  \hspace{0.3cm}\begin{minipage}[c]{0.74\textwidth}\raggedright\small #2\end{minipage}}
+% One line of a worked example: shown from overlay #1 on
+\newcommand{\wstep}[2]{\uncover<#1->{#2}\\[0.12cm]}
+% A candidate-cause card on the diagnose slide: color, text
+\newcommand{\causecard}[2]{%
+  \begin{tikzpicture}
+    \node[draw=#1, fill=#1!12, line width=1.2pt, rounded corners=3pt,
+          minimum width=2.75cm, minimum height=1.05cm, align=center, font=\footnotesize\bfseries,
+          text width=2.5cm] {#2};
+  \end{tikzpicture}}
+
+
+\begin{document}
+
+% =============================================================================
+% TITLE AND HOOK
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Part 1 (Lecture 14) of machine learning (ML) operations made releases traceable and reversible. Part 2 watches the live model after release. Once a model serves traffic, operations learns that it has gone wrong only as fast as evidence arrives, so every monitor, alert threshold, retraining interval, and incident response is a choice priced in samples, days, false alarms, and dollars.
+
+  \notecue{Teach}{Read the thesis aloud once to frame the lecture. The full deck runs 71 minutes, and skipping the slides marked Optional leaves a complete 50-minute Core lecture.}
+
+  \notecue{Next}{To see what that waiting costs in dollars, examine a 2022 ad-targeting failure at Unity Software and predict which monitor could have caught it.}
+}
+\mlsystitle{ML Operations, Part~2}{Once a model is live, operations learns it has gone wrong only as fast as evidence arrives, so every monitor, alert, and retraining run is priced in samples, days, and dollars.}{cover_ml_ops_blueprint.png}
+
+\begin{frame}{Predict: what could have caught Unity's bad data?}
+  \mlsysactivity{Predict}{2 min}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=4.95cm,keepaspectratio]{unity_step}{2}\\[0.0cm]
+  {\small\choice{A}{GPU utilization}\quad\choice{B}{p99 latency}\quad\answerat{2}{C}{a check on each incoming batch}\quad\choice{D}{the revenue report}}
+  \mlsyscredit{Unity Software, Q1 2022 earnings call, 10 May 2022 (transcript, The Motley Fool): J.~Riccitiello and L.~Visoso. No detection date was stated.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    In 2022, Unity Software ran Audience Pinpointer inside its Operate division, an ML ad-targeting tool choosing which mobile-game players saw an advertiser's game. On Unity's Q1 2022 earnings call (10 May 2022), executives reported that Operate started January strong before slowing sharply in February and March (the shaded band on the timeline) from a platform accuracy fault and lost training data ``due in part to us ingesting bad data from a large customer.'' Predict which signal could have caught it.
+
+    \notecue{Check}{Answer C, checking each incoming batch, needs zero labels and fires at ingest before training. Tempting choices are A (GPU utilization) and B (p99 tail latency), which stay green during data corruption, while D (revenue) surfaced damage months later. The quarterly bars add the estimated \$110 million 2022 headwind, roughly 60 percent in Q2, 30 percent in Q3, and 10 percent in Q4.}
+
+    \notecue{Watch for}{Unity published no internal detection date, so the shaded band marks only the reported slowdown.}
+
+    \notecue{Teach}{Have students vote A through D before revealing choice C and the quarterly bars.}
+
+    \notecue{Next}{Examine Unity's own earnings excerpts to see why recovery required rebuilding data before retraining.}
+  }
+\end{frame}
+
+\begin{frame}{Every server answered on time; the model learned from bad data}
+  \begin{columns}[c]
+    \begin{column}{0.74\textwidth}
+      \centering
+      {\fontsize{34}{38}\selectfont\bfseries\textcolor{mlsysaccent}{about \$110 million}}\\[0.06cm]
+      {\normalsize estimated 2022 revenue impact, with no carryover to 2023}
+    \end{column}
+    \begin{column}{0.24\textwidth}
+      \centering\mlsysphoto[width=\textwidth,height=1.60cm,keepaspectratio]{smartphone-in-hand.jpg}\\[0.02cm]
+      {\scriptsize Mobile game ad bids}
+    \end{column}
+  \end{columns}
+  \vspace{0.10cm}
+  \centering
+  \fcolorbox{midgray}{white}{\begin{minipage}{0.9\textwidth}\raggedright
+    {\scriptsize\textcolor{midgray}{\textsc{Transcript excerpt} \quad Unity Software Q1 2022 earnings call, 10 May 2022 \quad John Riccitiello, CEO}}\\[0.08cm]
+    \footnotesize ``\ldots a fault in our platform that resulted in reduced accuracy for our Audience Pinpointer tool''\\[0.07cm]
+    \uncover<2->{``\ldots data rebuilding, model training and improvement''}\\[0.07cm]
+    \uncover<3->{\textbf{``We are deploying monitoring, alerting and recovery systems and processes to promptly mitigate future complex data issues.''}}
+  \end{minipage}}
+  \mlsyscredit{Unity Software, Q1 2022 earnings call, 10 May 2022 (The Motley Fool), J.~Riccitiello; excerpts exact. Photo: Dennis Cort\'es (CC0), Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    Why could Unity not recover simply by rolling back weights or triggering a quick retrain? On the Q1 2022 earnings call, chief executive officer (CEO) John Riccitiello traced the estimated \$110 million 2022 revenue impact, with no carryover to 2023, to reduced accuracy while every server stayed up, echoing Part 1's Zillow Offers home-buying failure. Recovery therefore had to run in strict sequence, rebuilding data first, then retraining models, and only then rebuilding advertiser spend, because redeploying weights alone cannot restore lost training data. His closing statement names monitoring, alerting, and recovery. Part 1 built release and recovery, and this lecture builds and prices monitoring and alerting before returning to Unity's timeline at the close.
+
+    \notecue{Next}{Before lighting up the monitoring half of the operations loop, check what you remember from Part 1.}
+  }
+\end{frame}
+
+\begin{frame}{Recall: Part 1 guarded the release}
+  \mlsysactivity{Retrieval}{1.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.44\textwidth}
+      {\Large\bfseries Question of the day}\\[0.3cm]
+      {\normalsize Name the five steps of the operations loop, and the three controls every release needs.}\\[0.3cm]
+      \uncover<2->{\small\textbf{\textcolor{mlsysaccent}{Staged exposure}}: shadow, canary, ramp\\
+      \textbf{\textcolor{mlsysaccent}{Every node verified}} before traffic\\
+      \textbf{\textcolor{mlsysaccent}{Rehearsed rollback}} that restores state}
+    \end{column}
+    \begin{column}{0.54\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=5.2cm,keepaspectratio]{loopring_step}{2}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Lecture 14 (Part 1): ML Operations, \S14.1, table 1, and \S14.5.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Part 1 built the release and recovery half of the operations loop. Try from memory to name all five steps of the loop and the three controls every release requires.
+
+    \notecue{Check}{The five steps are detect, diagnose, decide, release, and recover. The three release controls are staged exposure (shadow, canary, and ramp), verification on every node before traffic arrives (the lesson of Knight Capital), and rehearsed state-aware rollback, which costs a second 100 GB copy for the Deep Learning Recommendation Model (DLRM). A tempting omission is treating rollback as code-only, which fails when serving state also changed. Today's lecture lights up Detect, Diagnose, and Decide, where no tool speeds up Detect once it waits on delayed labels.}
+
+    \notecue{Teach}{Give 60 seconds of closed-note recall before revealing the five steps and three release controls.}
+
+    \notecue{Next}{With both halves of the loop in view, lay out the driving question, four lecture goals, and the ranking-service parameters.}
+  }
+\end{frame}
+
+\begin{frame}{Once a model is live, how do we learn it has gone wrong?}
+  \thumblinesm{thumb_layers_step4.pdf}{Say what each monitoring layer sees and its detection delay, and read outcomes that have not arrived.}\\[0.2cm]
+  \thumblinesm{thumb_delay_step2.pdf}{Compute how long a drop takes to confirm: 16.7 minutes at 1 label a second, 10 days at 100 a day.}\\[0.2cm]
+  \thumblinesm{thumb_psi_ladder_step2.pdf}{Set an alert that fires on changes that matter (PSI 0.1, 0.25) and reaches someone who can act.}\\[0.2cm]
+  \thumblinesm{thumb_saw_step3.pdf}{Derive the retraining interval that costs least (about 3 days here), and triage an incident data first.}\par\vspace{0.25cm}
+  \threadstrip{1}{0}{1}{0}{0}
+  \note{%
+    \mlsysnotemeta{1 min}{Core}%
+    Once a model is live, operations must learn that it has gone wrong, measure how long confirmation takes, and decide when to retrain, roll back, or wait. Four milestones answer that driving question across today's lecture. Worked calculations return throughout to Part 1's illustrative DLRM ranking service, which handles 1,000,000 requests/day, launches at 94 percent accuracy, slides to 88 percent by week four, and costs \$5,000 per retraining run. At the bottom, the course strip highlights the trustworthy-results half of the dual mandate and the data axis.
+
+    \notecue{Next}{Enter Section 1 to answer the first milestone, starting with the layers that watch a live model.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: WHAT TO WATCH
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Section 1 asks what a monitor can see and when it can see it. Because observability, inferring internal system health from emitted signals, spans several layers, this segment maps which failures each layer detects, how much delay separates them, and how to read outcomes that have not yet arrived.
+
+  \notecue{Next}{Begin with the four-layer monitoring stack, ordered from fastest telemetry down to delayed outcomes.}
+}
+\mlsysdivider{What can a monitor see, and when can it see it?}{ML Operations, \S14.6 and \S14.6.2}
+\section{What to Watch}
+
+\begin{frame}{Each monitoring layer sees a different failure at a different delay}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=5.6cm,keepaspectratio]{layers_step}{4}
+  \mlsyscredit{After ML Operations, figure 11 (the uptime iceberg) and \S14.6.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Part 1 showed that green serving gauges hide data and model failures beneath the surface. The uptime iceberg on the left puts service uptime above the waterline and data and model health below, and the four monitoring layers on the right match those failures from fastest to slowest. At the top, infrastructure telemetry checks uptime, latency, and whether processors or memory are saturated within seconds. Beneath it, input checks inspect every batch at ingest for missing columns, wrong types, nulls, and out-of-range values, which would have caught Unity's bad customer batch immediately. Next, drift statistics compare serving input or prediction distributions against training distributions without labels, though they need hundreds of samples. At the base, outcome monitoring computes accuracy against ground-truth labels only after labels arrive, which is how Unity's revenue drop surfaced.
+
+    \notecue{Watch for}{The deepest layer is not ``best'' on its own. Each deeper layer is slower, so fast upper checks exist specifically to prevent business outcomes from becoming the first alarm.}
+
+    \notecue{Next}{Inspect a real infrastructure dashboard to see what that top layer actually shows and what it misses.}
+  }
+\end{frame}
+
+\begin{frame}{The top dashboard shows the service and none of its answers}
+  \centering
+  \includegraphics[width=0.97\textwidth]{grafana_panels.png}\\[0.15cm]
+  {\small Requests per server, page-load latency percentiles, memory and CPU.\\
+  Every panel can stay normal while every prediction is wrong.}
+  \mlsyscredit{Grafana sample dashboard (``Grafana Play Home''), screenshot by Joel Kennedy, 2018, public domain, Wikimedia Commons (File:Grafana screenshot (2018).png); upper panels cropped.}
+  \note{%
+    \mlsysnotemeta{1 min}{Core}%
+    To see why the top layer alone cannot protect a model, look at a real public demo dashboard from Grafana, a widely used tool for visualizing operational time-series metrics. Its panels track web queries per second (QPS), client page-load latency percentiles from p25 to p95, memory, CPU, and logins, the exact view on-call engineers inspect first. Not a single panel here would have moved when Unity trained on corrupted customer data, because every server stayed fast and healthy.
+
+    \notecue{Watch for}{A green infrastructure dashboard verifies service health, never model correctness. The next three monitoring layers close that blind spot.}
+
+    \notecue{Next}{Move one layer down to input validation and examine a month of production checks at Google.}
+  }
+\end{frame}
+
+\begin{frame}{Google's input checks fired on one pipeline in ten within a month}
+  \begin{columns}[c]
+    \begin{column}{0.72\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=4.75cm,keepaspectratio]{breck_bars_step}{2}
+    \end{column}
+    \begin{column}{0.26\textwidth}
+      \centering\mlsysphoto[width=\textwidth,height=2.6cm,keepaspectratio]{datacenter-server-racks.jpg}\\[0.08cm]
+      {\footnotesize 700+ Google production pipelines checked daily}
+    \end{column}
+  \end{columns}
+  \vspace{0.1cm}
+  \centering{\small Removing one skew found this way raised Google Play installs 2\%.}
+  \mlsyscredit{Breck, Polyzotis, Roy, Whang, and Zinkevich, ``Data Validation for Machine Learning,'' SysML 2019, Table 1 and \S6.2. Photo: Carl Lender (CC BY 2.0), Commons.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Optional}%
+    How often do input checks actually catch real faults in production? Extending Lecture 4's schema validation work, Breck et al. (SysML 2019, Table 1) measured 700+ Google production pipelines checked daily against declared schemas. Over 30 days, a new feature column fired alerts on 10 percent of pipelines, while out-of-domain categorical values and missing columns each fired on 6 percent. The right column gives the share fixed, defined as two clean days afterward. On Google Play's main landing page, catching features always present in training yet missing in serving raised app installs by 2 percent in an online test. Some alerts went unfixed because bad batches aged out or overloaded on-call engineers ignored them, foreshadowing alert fatigue in Section 3.
+
+    \notecue{Teach}{For a 50-minute class, skip Google's firing rates and note briefly that daily input checks catch schema errors before training.}
+
+    \notecue{Next}{Inspect real TensorFlow Data Validation output to see how a validator pinpoints those broken expectations.}
+  }
+\end{frame}
+
+\begin{frame}{A data validator names the feature and the broken expectation}
+  \raggedright
+  \vspace{-0.15cm}{\small\textbf{\textcolor{mlsysaccent}{Out-of-domain value}} (fired in 6\% of Google's pipelines): new data checked against the schema}\\[0.05cm]
+  \hspace{0.4cm}\includegraphics[width=0.74\textwidth]{tfdv_anomaly.png}\\[0.08cm]
+  {\small\textbf{\textcolor{mlsysaccent}{Missing column}} (6\%): serving data checked against the same schema}\\[0.05cm]
+  \hspace{0.4cm}\includegraphics[width=0.47\textwidth]{tfdv_serving_anomaly.png}
+  \mlsyscredit{TensorFlow Data Validation, ``Get started'' (docs/get\_started.md and docs/images/anomaly.png, serving\_anomaly.png), github.com/tensorflow/data-validation @ aaa0ae1, Apache 2.0. Rates: Breck et al.\ 2019, Table 1.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Optional}%
+    To make those 6 percent anomaly rates concrete, inspect the getting-started output of TensorFlow Data Validation (TFDV), the open-source descendant of Google's internal validator. The top table flags an out-of-domain categorical value, \texttt{Prcard}, in under 1 percent of rows, forcing a clear choice either to repair the bad data or to update the schema. The bottom table flags a missing \texttt{tips} column at serving time, an intentional training-only label handled by declaring a separate serving schema environment. Unity's corrupted batch would have surfaced at this ingest layer with zero labels.
+
+    \notecue{Watch for}{Schema validation catches broken structural rules, not plausible values whose distributions have shifted. Drift monitors handle those shifts.}
+
+    \notecue{Teach}{For a 50-minute class, skip this TFDV screenshot and proceed directly to joining predictions with delayed labels.}
+
+    \notecue{Next}{Because Lecture 4b already introduced single-feature drift statistics, move ahead to the outcome layer to see how delayed labels join back to predictions, before returning to one joint-drift blind spot.}
+  }
+\end{frame}
+
+\begin{frame}{A missing label is pending until its window closes}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=5.6cm,keepaspectratio]{join_step}{3}
+  \mlsyscredit{ML Operations, \S14.6.2, joining predictions to outcomes.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Input checks catch malformed batches at ingest, but confirming live accuracy requires joining predictions with outcomes that arrive later (\S14.6.2). First, the pipeline joins the prediction log (request ID, timestamp, score, and served model version) to the outcome log on request ID, crediting each outcome to the version that served it even after newer models deploy. Under a fixed conversion window, each request sits in one of three states, an observed purchase inside the window (positive), a closed window with no purchase (negative), or an open window (pending and still unknown). For example, a morning request under a 7-day window stays pending until next week. Every reported metric and slice must therefore display label coverage, the share of eligible predictions with resolved outcomes.
+
+    \notecue{Watch for}{Counting pending requests as negatives systematically depresses the apparent performance of every newly deployed candidate model.}
+
+    \notecue{Next}{Test this label-coverage rule on a 2-day-old candidate whose conversion rate looks 3 points worse.}
+  }
+\end{frame}
+
+\begin{frame}{Check: the candidate converts 3 points worse. Roll back?}
+  \mlsysactivity{Vote}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.46\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=5.0cm,keepaspectratio]{pending_step}{2}
+    \end{column}
+    \begin{column}{0.50\textwidth}
+      \fcolorbox{midgray}{white}{\begin{minipage}{0.94\linewidth}\raggedright
+        {\scriptsize\textcolor{midgray}{Google Ads Help, ``About conversion windows''}}\\[0.04cm]
+        \footnotesize ``A conversion window is the period of time after an ad interaction \ldots{} during which a conversion, such as a purchase, is recorded'' \ldots{} ``the default 30-day conversion window.''
+      \end{minipage}}\\[0.2cm]
+      \normalsize
+      \choice{A}{Roll back the candidate}\\[0.12cm]
+      \choice{B}{Retrain on recent data}\\[0.12cm]
+      \answerat{2}{C}{Neither yet}\\[0.15cm]
+      \uncover<2->{\small Compare cohorts whose outcome windows have closed, and report coverage.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Rule: ML Operations, \S14.6.2. Values illustrative. Quote: support.google.com/google-ads/answer/3123169, retrieved 19 Oct 2026.}
+  \note{%
+    \mlsysnotemeta{2 min}{Optional}%
+    Apply that label-coverage rule to an illustrative rollout paired with Google Ads' real 30-day default conversion window. The incumbent model covers 30 days with 10 percent conversion, while the new candidate has served for only 2 days and shows 7 percent. Before reading on, decide whether to roll back (A), retrain (B), or do neither yet (C).
+
+    \notecue{Check}{The answer is C, neither yet. The slide's illustrative bars reveal 95 percent of incumbent requests resolved versus only 20 percent for the candidate, and under a strict 30-day window a 2-day candidate has actually resolved only its early positive conversions, leaving every non-conversion pending. A tempting answer is A, rolling back on a 3-point drop, yet that treats unequal label coverage as evidence; choice B fails for the same reason. Compare only matured cohorts at matched horizons and coverage.}
+
+    \notecue{Teach}{Run a vote, give one minute of pair discussion, and revote before revealing C. For a 50-minute class, skip this slide and bridge to Section 2 by noting that incomplete windows bias new candidates downward.}
+
+    \notecue{Next}{Before turning to confirmation speed, return to the middle drift layer for one blind spot that single-feature checks miss.}
+  }
+\end{frame}
+
+\begin{frame}{Per-feature monitors miss a reversed relationship}
+  \centering
+  \mlsyssteps[width=0.88\textwidth,height=5.5cm,keepaspectratio]{joint_step}{3}
+  \mlsyscredit{ML Operations, \S14.6.2 (feature distribution monitoring).}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Optional}%
+    Even with clean input checks and mature outcome windows, single-feature drift monitors have a blind spot. Suppose two binary sensors each stay 50/50 in training and serving, so Lecture 4b's single-feature Kolmogorov-Smirnov (K-S) and Population Stability Index (PSI) checks report zero drift. In training the flags always matched, both off or both on, whereas in serving they flipped to disagreeing, A on and B off or the reverse. Even Part 1's training-serving parity replay misses this shift because the population changed rather than the transform code. Teams catch such joint shifts by tracking key feature pairs or cohorts. Separately, because frozen pipelines can keep emitting valid, in-distribution values that are out of date, teams add data-freshness rules such as Listing 4's 6-hour staleness fallback to a default value. Section 1 thus mapped what each layer sees and why open windows stay pending.
+
+    \notecue{Teach}{For a 50-minute class, skip this joint-shift counterexample and note that single-feature checks can miss changing relationships between features before moving to Section 2.}
+
+    \notecue{Next}{Knowing which layer sees each fault, Section 2 measures the delay before outcomes confirm a drop.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: HOW FAST
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Section 1 showed that only ground-truth outcomes confirm that accuracy actually fell. Section 2 asks how long that confirmation takes, deriving the required sample count, adding label delay, comparing label-free speed, and pricing each waiting day.
+
+  \notecue{Next}{Confirmation speed starts with sample size, asking how many labeled outcomes separate a real drop from noise.}
+}
+\mlsysdivider{How long before we can confirm the model got worse?}{ML Operations, \S14.6.2, Napkin Math 14.2 and 14.3}
+\section{How Fast}
+
+\begin{frame}{Half the drop needs about four times the evidence}
+  \centering
+  \mlsyssteps[width=0.78\textwidth,height=4.85cm,keepaspectratio]{evidence_step}{2}\\[0.05cm]
+  {\small 95\% confidence, 80\% power, from 95\% accuracy (derived).}
+  \mlsyscredit{Counts derived with the binomial sizing of Lecture 12b. Budget: ML Operations, Napkin Math 14.2.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Starting from a 95 percent accuracy baseline, extend Lecture 12b's binomial sample-sizing formula to require both 95 percent confidence ($z = 1.96$) and 80 percent statistical power (adding $z_\beta \approx 0.84$, as in Part 1's A/B formula, which explains why a 1-point drop takes more than twice Lecture 12b's 1,825 confidence-only count). Confirming a 5-point drop takes 185 labeled outcomes, a 2-point drop takes 1,031, and a 1-point drop takes 3,932. Required evidence grows as $1/\Delta^2$, so halving the drop quadruples the sample count, pushing a 0.5-point drop to 15,329 derived outcomes, roughly 4x 3,932. Above that floor, the dashed line marks the chapter's 1,000-outcome operational budget for a 5-point drop (Napkin Math 14.2), leaving margin for noisy labels, correlated events, and per-slice checks.
+
+    \notecue{Watch for}{The 1,000-outcome budget is an operational safety policy set above the 185-outcome statistical floor, not a mathematical constant.}
+
+    \notecue{Next}{Convert that 1,000-outcome budget into wall-clock confirmation time across three real domains.}
+  }
+\end{frame}
+
+\begin{frame}[t]{Estimate: how long until a drop is confirmed?}
+  \mlsysactivity{Estimate}{2 min}
+  \centering
+  \only<1|handout:0>{\vspace{0.6cm}\begin{mlsyscard}{mlsysaccent}\normalsize
+    \textbf{Given:} 1,000 labeled outcomes confirm a 5-point drop.\\[0.1cm]
+    How long at 1 label per second? At 100 per day? For a fraud model?
+  \end{mlsyscard}}%
+  \only<2-|handout:1>{{\small Time to confirm = label delay + outcomes needed / label rate (derived)}\\[0.1cm]
+  \only<2|handout:0>{\includegraphics[width=0.95\textwidth,height=4.6cm,keepaspectratio]{delay_step1}}%
+  \only<3-|handout:1>{\includegraphics[width=0.95\textwidth,height=4.6cm,keepaspectratio]{delay_step2}}}
+  \mlsyscredit{ML Operations, Napkin Math 14.2, \S14.1. Visa Core Rules, 18 April 2026, table 11-29. Zillow Group Q3 2021 shareholder letter.}
+  \note{%
+    \mlsysnotemeta{3.5 min}{Core}%
+    Turning that 1,000-outcome budget into wall time adds label delay to outcomes needed divided by label rate (Napkin Math 14.2, \S14.1). Before reading on, estimate how long 1,000 labeled outcomes take at 1 label/s, at 100 labels/day, and for a fraud model.
+
+    \notecue{Check}{At 1 label/s, 1,000 outcomes take 1,000 s, about 16.7 minutes; at 100 labels/day they take 10 days, an 864x spread on identical tooling. Upstream label delay widens the gap further. Ranking clicks arrive in hours (about 17 min plus hours), Visa Core Rules allow up to 120 days for card-absent fraud disputes (about 4 months plus collection), and Part 1's Zillow Offers resales took 3 to 6 months. A tempting answer is ``one day because we run a daily job,'' confusing check cadence with evidence arrival.}
+
+    \notecue{Watch for}{No dashboard removes upstream label delay. Only input checks and label-free drift tests can fire earlier.}
+
+    \notecue{Teach}{Give one minute to compute all three confirmation times by hand before revealing collection times and label delays.}
+
+    \notecue{Next}{Check how few unlabeled samples a label-free detector needs to fire ahead of delayed outcomes.}
+  }
+\end{frame}
+
+\begin{frame}{Label-free tests see a large shift in 20 samples}
+  \centering
+  \mlsyssteps[width=0.88\textwidth,height=5.5cm,keepaspectratio]{rabanser_step}{2}
+  \mlsyscredit{Rabanser, G\"unnemann, and Lipton, ``Failing Loudly,'' NeurIPS 2019, Table 2a: label-free detection (univariate tests on softmax outputs), MNIST and CIFAR-10, simulated shifts. Time rows derived.}
+  \note{%
+    \mlsysnotemeta{2 min}{Optional}%
+    Because ground-truth labels can lag by months, teams rely on label-free detectors that run at traffic speed. In their NeurIPS 2019 benchmark study ``Failing Loudly'' (Table 2a), Rabanser, G\"unnemann, and Lipton evaluated single-variable (univariate) tests on softmax class probabilities across simulated shifts on MNIST and CIFAR-10. The lower axes pair sample counts with derived collection times at 1/s and 100/day. Large shifts exceed 50 percent detection in 20 samples, and medium shifts pass that mark in about 500 samples. Small shifts reach only 40 percent detection at 1,000 samples and 54 percent at 10,000, taking about 100 days at 100/day to beat a coin flip slightly.
+
+    \notecue{Watch for}{Label-free monitors detect at traffic speed that inputs or scores shifted, supplying early warning while ground-truth outcomes later confirm accuracy harm.}
+
+    \notecue{Teach}{For a 50-minute class, skip Rabanser et al. and note that label-free tests catch large shifts quickly before moving to silent-failure cost or Section 3.}
+
+    \notecue{Next}{Price the dollar gap between monthly and daily detection on a \$50M recommender.}
+  }
+\end{frame}
+
+\begin{frame}[t]{Estimate: a month of silent failure costs 28 times a day}
+  \mlsysactivity{Estimate}{2 min}
+  \centering
+  \begin{mlsyscard}{mlsysaccent}\small
+    \textbf{Given:} a recommender earns \$50M a year. A skew bug cuts conversions 5\%.\\
+    It is found at a monthly review (28 days), or by a daily check (1 day).
+  \end{mlsyscard}
+  \vspace{0.1cm}
+  \uncover<2->{\safeimg[width=0.85\textwidth,height=2.4cm,keepaspectratio]{silent_cost.pdf}\\[0.05cm]
+  {\small \$184,932 more per incident; about \$739,726 a year at 4 incidents.}}
+  \mlsyscredit{ML Operations, Napkin Math 14.3.}
+  \note{%
+    \mlsysnotemeta{2 min}{Optional}%
+    Faster detection matters because every waiting day accrues loss. In Napkin Math 14.3, a skew bug cuts conversions 5 percent on a \$50M/year recommender. Before reading on, compute the loss over 28 days versus 1 day.
+
+    \notecue{Check}{Over 28 days, silent failure loses $\$50\text{M} \times 0.05 \times (28/365) = \$191{,}781$, whereas a 1-day check trims it to \$6,849, saving \$184,932 per incident or about \$739,726/year across four incidents. A tempting mistake omits $28/365$ and gives the \$2.5M annual loss. When outcomes lag by 120 days, only input or label-free checks capture this saving. Section 2 thus priced waiting, showing confirmation equals label delay plus evidence divided by rate.}
+
+    \notecue{Watch for}{This assumes the incident starts right after a check and fixes instantly; label delay, diagnosis, and rollout add cost.}
+
+    \notecue{Teach}{Give pairs one minute to compute both losses before revealing the bars. For a 50-minute class, skip this estimate and move to Section 3.}
+
+    \notecue{Next}{Section 3 sets alert thresholds that catch real harm without waking engineers on harmless noise.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: WHEN TO ALERT
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Fast detection fails if constant false alarms desensitize on-call engineers. Section 3 asks when a monitor should wake someone up, balancing effect sizes, false-alarm budgets, severity routing, and observability costs.
+
+  \notecue{Next}{First see why statistical significance alone triggers on harmless shifts once traffic reaches a million samples.}
+}
+\mlsysdivider{When should a monitor wake someone up?}{ML Operations, \S14.6.2 and \S14.8.1}
+\section{When to Alert}
+
+\begin{frame}{At a million samples, almost any shift is significant}
+  \centering
+  \mlsyssteps[width=0.78\textwidth,height=5.3cm,keepaspectratio]{ks_step}{2}
+  \mlsyscredit{Critical value $1.36\sqrt{2/n}$, 95\% (Lecture 4b, Napkin Math 4.5); the value at 1,000,000 derived. Threshold: ML Operations, listing 2.}
+  \note{%
+    \mlsysnotemeta{2 min}{Optional}%
+    Why does a significance test fail as an alert rule at production scale? Recall from Lecture 4b that the Kolmogorov-Smirnov (K-S) test's 95 percent critical gap ($1.36\sqrt{2/n}$) already shrank from 0.061 at $n=1{,}000$ to 0.006 at $n=100{,}000$, forcing monitors to pair p-values with an effect-size cutoff. Extending that curve to $n=1{,}000{,}000$ daily samples shrinks the derived threshold to 0.0019. Against the chapter's 0.10 operational release threshold (Listing 2), the K-S test at one million samples flags shifts 52x smaller than action-worthy drift (derived). A 0.002 shift is statistically real yet practically trivial, and never worth retraining or paging.
+
+    \notecue{Watch for}{At production scale, statistical significance is nearly free, so alerts must enforce a meaningful effect size rather than $p < 0.05$ alone.}
+
+    \notecue{Teach}{For a 50-minute class, skip K-S scaling, note that large sample sizes make trivial shifts significant, and open Section 3 with false-alarm fatigue.}
+
+    \notecue{Next}{Even with sensible thresholds, see how many false pages a multi-metric monitor fires each day when nothing is wrong.}
+  }
+\end{frame}
+
+\begin{frame}{A monitor with nothing to find still pages every day}
+  \begin{columns}[c]
+    \begin{column}{0.55\textwidth}
+      \centering
+      \safeimg[width=\textwidth,height=3.4cm,keepaspectratio]{falsealarm.pdf}\\[0.15cm]
+      \uncover<2->{{\small\textbf{Measured:} ICU monitor alarms,\\461 patients, 31 days}\\[0.05cm]
+      \safeimg[width=\textwidth,height=1.0cm,keepaspectratio]{icu.pdf}}
+    \end{column}
+    \begin{column}{0.43\textwidth}
+      \centering
+      \uncover<2->{\includegraphics[width=\textwidth]{icu_central_station.jpg}\\[0.05cm]
+      {\footnotesize A central ICU station: every bed's heart monitor on one desk (USNS Comfort, 2003)}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{False alerts derived from Napkin Math 14.5's 150 series. Drew et al., PLOS ONE 2014. Photo: U.S. Navy, PH1 Shane T. McCoy, 2003, public domain, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Even when a model is healthy, testing many metrics together multiplies false alarms. In Napkin Math 14.5, monitoring 1 model across 3 variants and 50 metrics yields 150 daily series. At a 0.05 per-test false-positive rate, those series fire 7.5 false alerts a day. Tightening the rate to 0.01 gives 1.5/day, and 0.001 gives 0.15/day, about 1.05/week (derived), trading away sensitivity to smaller real shifts. To see the human cost, Drew et al. (PLOS ONE 2014) audited 461 intensive care unit (ICU) patients over 31 days and logged 2,558,760 alarms; 88.8 percent of 12,671 annotated arrhythmia, or irregular heart-rhythm, alarms were false, causing alarm fatigue where staff stop responding.
+
+    \notecue{Watch for}{Teams counter alert fatigue by consolidating correlated alerts, using seasonal thresholds, retiring unactionable rules, and requiring a follow-up ticket before silencing any alert (\S14.8.1).}
+
+    \notecue{Teach}{If short on time, omit the ICU alarm study and stay on the 150-series false-alarm bars.}
+
+    \notecue{Next}{Inspect a real alerting rule to see how production systems encode effect size, hold duration, and severity.}
+  }
+\end{frame}
+
+\begin{frame}[fragile]{A real alert rule: a threshold, a hold time, and a severity}
+  \begin{mlsyscard}{mlsysaccent}
+\begin{semiverbatim}\footnotesize
+  - alert: HighRequestLatency
+    expr: job:request_latency_seconds:mean5m\{job="myjob"\} \alert<2->{> 0.5}
+    \alert<3->{for: 10m}
+    keep_firing_for: 5m
+    labels:
+      \alert<4->{severity: page}
+\end{semiverbatim}
+  \end{mlsyscard}
+  \vspace{0.15cm}
+  \small
+  \uncover<2->{\textbf{\textcolor{mlsysaccent}{expr}}: the effect size that matters, mean latency over 5 minutes above 0.5 s}\\[0.15cm]
+  \uncover<3->{\textbf{\textcolor{mlsysaccent}{for}}: the alert stays pending until the condition has held 10 minutes; shorter blips never page}\\[0.15cm]
+  \uncover<4->{\textbf{\textcolor{mlsysaccent}{severity}}: a label that routing turns into a page for the on-call, or a ticket}
+  \mlsyscredit{Prometheus docs, ``Alerting rules'' (docs/configuration/alerting\_rules.md), github.com/prometheus/prometheus @ v3.15.0, Apache 2.0; one rule quoted exactly, group header and annotations omitted.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Optional}%
+    How do engineers turn a false-alarm budget into running configuration? This rule from the v3.15.0 documentation of Prometheus, the time-series monitor queried by Part 1's rollout check, shows three levers. The \texttt{expr} clause sets the effect-size threshold, requiring 5-minute mean latency above 0.5 s. Next, \texttt{for: 10m} holds the alert pending until the condition persists for 10 minutes, trading 10 minutes of detection delay to suppress brief blips, while \texttt{keep\_firing\_for: 5m} prevents flapping (rapidly firing and clearing). Finally, \texttt{severity: page} routes the alert to on-call paging rather than a ticket. Cutting the prior slide's 7.5 daily false alarms means raising \texttt{expr} or lengthening \texttt{for}.
+
+    \notecue{Watch for}{ML drift rules follow this same structure, substituting a drift statistic for latency and setting \texttt{for} long enough to gather sufficient samples.}
+
+    \notecue{Teach}{For a 50-minute class, skip this Prometheus YAML rule and proceed directly to the PSI policy vote.}
+
+    \notecue{Next}{Apply that escalation logic to a Population Stability Index (PSI) policy ladder on the ranking service's illustrative user-age shift.}
+  }
+\end{frame}
+
+\begin{frame}{PSI is 0.029: which action under this policy?}
+  \mlsysactivity{Vote}{2 min}
+  \vspace{-0.26cm}
+  \begin{columns}[c]
+    \begin{column}{0.46\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.4cm,keepaspectratio]{psi_bars.pdf}\\[0.04cm]
+      {\small $\text{PSI} = \sum (s_i - t_i)\ln(s_i/t_i)$}\\[0.02cm]
+      {\footnotesize 66+: $0.03 \times \ln 1.3 = 0.0079$; six bins $= \mathbf{0.029}$}\\[0.08cm]
+      {\small\choice{A}{page}\quad\choice{B}{ticket}\quad\answerat{2}{C}{log}}\\[0.06cm]
+      \uncover<2->{\footnotesize\textcolor{GreenLine}{\textbf{C (log):}} $0.029 < 0.10$; drift alone never pages.}
+    \end{column}
+    \begin{column}{0.52\textwidth}
+      \centering\only<1|handout:0>{\safeimg[width=\textwidth,height=4.85cm,keepaspectratio]{psi_ladder_step1.pdf}}%
+      \only<2-|handout:1>{\safeimg[width=\textwidth,height=4.85cm,keepaspectratio]{psi_ladder_step2.pdf}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{ML Operations, table 13, \S14.6.2 (PSI bands; conventions, not laws), and table 19 (illustrative severity policy). $s_i$, $t_i$: serving and training shares of bin $i$ (Lecture 4b).}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    An alert rule needs a policy turning a drift number into an action. Recall Lecture 4b's Population Stability Index ($\text{PSI} = \sum (s_i - t_i)\ln(s_i/t_i)$), scored here on Table 13's user-age drift for the ranking service. Age 66+ adds $0.03\ln 1.3 = 0.0079$, and all six bins sum to 0.029. Choose A (page), B (ticket), or C (log).
+
+    \notecue{Check}{Answer C, log. Under the chapter's illustrative policy ladder (using Lecture 4b's conventional bands), $0.029 < 0.10$ logs the shift and watches outcomes and slices, 0.10 to 0.25 investigates pipelines and cohorts, and $\ge 0.25$ notifies the owning team. A tempting choice is A, mistaking a visible shift for confirmed harm. Paging requires confirmed impact and an assigned response service-level agreement (SLA), with response deadlines in Table 19 at P0 15 min, P1 1 h, P2 4 h, and P3 24 h. Alerts pair effect size, false-alarm budget, owner, and SLA; drift opens investigation, never automatic retraining.}
+
+    \notecue{Teach}{Have students vote A (page), B (ticket), or C (log) before revealing the policy ladder.}
+
+    \notecue{Next}{Price the monthly infrastructure bill of observability and see why high-cardinality tags multiply it.}
+  }
+\end{frame}
+
+\begin{frame}{Observability has an operating budget set by cardinality}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=4.85cm,keepaspectratio]{obs_budget_step}{2}\\[0.1cm]
+  \uncover<2->{\small\textbf{Monitoring ROI:} preventing 5 incidents at \$50K each against \$50K/year spend gives \textbf{\textcolor{mlsysaccent}{5$\times$}} return.}
+  \mlsyscredit{ML Operations, Napkin Math 14.5 and \S14.6.3 (illustrative unit costs: \$0.30/M points, \$1/GB-mo, \$0.02/query; total \$261.42/mo from unrounded terms).}
+  \note{%
+    \mlsysnotemeta{2 min}{Optional}%
+    Running those monitors carries an ongoing bill set by sampling, query load, and cardinality, the number of unique metric series (Napkin Math 14.5, \S14.6.3). Raw tracing at 1M QPS and 1 KB per trace generates 1.0 GB/s, whereas 1-in-60 sampling cuts volume 60-fold to 16.7 MB/s (batching only delays delivery); production policies keep 100 percent of errors and 1 percent of successes. On one ML node, 150 series at 15 s resolution emit 25.92M points/month (\$7.78 ingest, \$0.21 for 0.21 GB storage), while 12,672 auto-refreshing engineer dashboard queries add \$253.44, totaling \$261.42/month from unrounded terms. High-cardinality tags like \texttt{user\_id} or \texttt{request\_id} multiply series linearly even after hashing, so teams bucket tags and use tiered time-to-live (TTL) retention, keeping raw points briefly and rollups longer. Across a full multi-model platform with alerting overhead, \$50K/year still returns 5x by preventing five \$50K incidents, closing Section 3's cost and attention budgets.
+
+    \notecue{Teach}{For a 50-minute class, skip this budget, note that queries and high-cardinality tags drive cost, and move to Section 4.}
+
+    \notecue{Next}{With alerts calibrated and budgeted, Section 4 prices whether confirmed drift justifies a retraining run.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: RETRAIN OR WAIT
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Once monitors confirm that the world moved, Section 4 asks when retraining beats waiting and derives the lowest-cost retraining cadence.
+
+  \notecue{Next}{Begin with the economic decision rule weighing recovered value against full run cost, then compare three retraining policies.}
+}
+\mlsysdivider{When is a retraining run worth its cost?}{ML Operations, \S14.7}
+\section{Retrain or Wait}
+
+\begin{frame}{A drift alert opens a question; the decision rule decides}
+  \centering
+  \mlsyssteps[width=0.82\textwidth,height=5.4cm,keepaspectratio]{gate_step}{3}
+  \mlsyscredit{ML Operations, listing 5, equation 10, and \S14.7.1.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    A drift alert adds evidence rather than authorizing a run, because retraining is expensive and risky. Listing 5 and Equation 10 frame the decision as a balance, weighing estimated recovered value from quality drop, feature drift, and prediction shift against full run cost, including compute, validation, deployment, and expected rollout risk. The rule schedules retraining only when recovered value exceeds full cost and fresh validation data exist. Below the scale sit three retraining policies. Scheduled retraining is simple, yet wastes quiet runs and lags sudden shifts. Triggered retraining saves runs, yet depends on fast labels or proxies. Continuous retraining gives the lowest staleness, yet ingests corrupted data like Unity's fastest.
+
+    \notecue{Watch for}{Automating retraining runs does not justify automated promotion to production without validation checks.}
+
+    \notecue{Next}{Compare how often Facebook retrains different production workloads, from hourly to every few months.}
+  }
+\end{frame}
+
+\begin{frame}{Production teams retrain from hourly to every few months}
+  \begin{columns}[c]
+    \begin{column}{0.33\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.2cm,keepaspectratio]{fb_cadence.pdf}
+    \end{column}
+    \begin{column}{0.65\textwidth}
+      \centering\uncover<2->{\includegraphics[width=\textwidth,height=5.35cm,keepaspectratio]{he_fig2.png}\\[0.05cm]
+      {\footnotesize He et al., Figure 2: lower is better}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Left: Hazelwood et al., HPCA 2018, Table II. Right: He et al., ``Practical Lessons from Predicting Clicks on Ads at Facebook,'' ADKDD 2014, Figure 2 (the paper's image).}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Optional}%
+    Decay speed and run cost spread retraining schedules widely even inside one company. In their HPCA 2018 study of Facebook's production workloads (Table II), Hazelwood et al. reported that Search retrained hourly, Sigma anti-abuse several times daily, News Feed ranking daily, translation and speech weekly, and Lumos image understanding every few months. Earlier, He et al. (ADKDD 2014, Fig. 2) showed why Facebook's ad-click models retrained daily. Scoring a single-day click model across days 1 to 6 raised relative Normalized Entropy (NE), a prediction-error metric where lower is better, for decision trees plus a linear classifier (logistic regression, or LR) in blue and trees alone in hatched bars. Daily rather than weekly training saved about 1 percent NE, beating most gains from crafting new features.
+
+    \notecue{Watch for}{Relative NE changes look small, yet they carried larger revenue impact than typical modeling improvements.}
+
+    \notecue{Teach}{For a 50-minute class, skip Facebook's cadences, note that schedules span hourly to multi-monthly, and move to the optimal-interval derivation.}
+
+    \notecue{Next}{Turn that qualitative range into an equation by pricing the value lost between runs.}
+  }
+\end{frame}
+
+\begin{frame}{Each cycle without retraining loses a triangle of value}
+  \centering
+  \mlsyssteps[width=0.78\textwidth,height=4.5cm,keepaspectratio]{saw_step}{3}\\[0.05cm]
+  \uncover<4->{\small Cost per day $= \dfrac{C}{T} + \dfrac{1}{2}\,QVA_0\gamma\, T$\quad lowest where \textbf{triangle = C}}
+  \mlsyscredit{ML Operations, equations 8 to 12 and table 17 (illustrative ranking service: $QVA_0\gamma$ = \$1,107 per day per day).}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    To choose a retraining interval $T$ from numbers rather than habit, balance run cost against accuracy decay (Equations 8 to 12, Table 17). When accuracy decays as $A_0 e^{-\gamma t}$ with small $\gamma t$, $1 - e^{-\gamma t} \approx \gamma t$, so daily lost value grows linearly at $Q V A_0 \gamma$. On the ranking service, query volume $Q = 10^6$/day, value per query per unit accuracy $V = \$0.50$, fresh accuracy $A_0 = 0.94$, and decay rate $\gamma \approx 0.00236$/day yield $Q V A_0 \gamma \approx \$1{,}107$ per day per day before resetting. Over a cycle of length $T$, cumulative loss equals the shaded triangle $\frac{1}{2}(1{,}107)T^2$. Adding run cost $C = \$5{,}000$ and dividing cycle cost by $T$ gives daily cost $C/T + \frac{1}{2} Q V A_0 \gamma T$. Shrinking $T$ raises run cost, stretching $T$ raises staleness cost, and daily cost is minimized where the staleness triangle equals $C$.
+
+    \notecue{Watch for}{This sawtooth assumes steady, gradual decay. Sudden drops belong to incident response rather than routine retraining.}
+
+    \notecue{Next}{Solve that equality for the closed-form square-root law governing the optimal retraining interval.}
+  }
+\end{frame}
+
+\mlsysnote{%
+  \mlsysnotemeta{1 min}{Core}%
+  Setting the staleness triangle equal to run cost $C$ yields the lecture's central equation, $T^* \approx \sqrt{2C / (Q V A_0 \gamma)}$. Notice the square-root scaling summarized in Table 18. The optimal interval grows as $\sqrt{C}$ and shrinks as $1/\sqrt{Q V A_0 \gamma}$, so quadrupling any input changes $T^*$ by a factor of two. This approximation holds while fractional accuracy loss per cycle remains small (Equation 12).
+
+  \notecue{Next}{Apply $T^*$ to compute the ranking service's optimal retraining cadence and see where the run cost goes.}
+}
+\mlsysfocus{The optimal retraining interval}{%
+  $\displaystyle T^{*} \approx \sqrt{\frac{2\,C}{Q \cdot V \cdot A_0 \cdot \gamma}}$\\[0.6cm]
+  {\small\textcolor{white!75}{$C$: cost of one run \quad $Q$: queries per day \quad $V$: value per query per unit accuracy}}\\[0.15cm]
+  {\small\textcolor{white!75}{$A_0$: accuracy after retraining \quad $\gamma$: accuracy decay rate per day}}%
+}
+
+\begin{frame}{Estimate: retrain the ranking service every 3 days}
+  \mlsysactivity{Estimate}{3 min}
+  \vspace{-0.18cm}
+  \begin{columns}[c]
+    \begin{column}{0.45\textwidth}
+      \begin{mlsyscard}[top=0.14em, bottom=0.14em]{mlsysaccent}
+        \footnotesize\textbf{Given} (illustrative)\\[0.03cm]
+        $Q$ = 1,000,000/day; $V$ = \$0.50; $C$ = \$5,000\\
+        $A_0\!=\!0.94$;\enspace$\gamma\!=\!\ln(94/88)/28\!\approx\!0.00236$/d
+      \end{mlsyscard}
+      \vspace{0.05cm}\footnotesize
+      \uncover<2->{$QVA_0\gamma \approx$ \$1,107 per day per day\\[0.06cm]
+      $T^* = \sqrt{10{,}000 / 1{,}107} \approx$ \textbf{3.01 days}\\[0.08cm]}
+      \uncover<3->{$C$ = \$1,250: about 1.5 days.\\[0.06cm]
+      Accelerators: \$96 of the \$5,000 (1.9\%).}
+    \end{column}
+    \begin{column}{0.53\textwidth}
+      \centering
+      \only<1-2|handout:0>{\includegraphics[width=\textwidth,height=4.3cm,keepaspectratio]{tstar.pdf}}%
+      \only<3-|handout:1>{\includegraphics[width=\textwidth,height=3.35cm,keepaspectratio]{tcost.pdf}\\[0.06cm]
+      \mlsysphoto[height=1.25cm,keepaspectratio]{nvidia-h100-pcie-four.jpg}\hspace{0.2cm}%
+      \begin{minipage}[c]{0.54\linewidth}\raggedright\footnotesize Run: 4 H100s $\times$ 6 h = 24 GPU-h (\$96)\end{minipage}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{ML Operations, eq.~12, Napkin Math 14.6, tables 17, 18, \S14.7.2; costs derived. Photo: Geekerwan, CC BY 3.0, Commons.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Evaluate $T^*$ on the ranking service using $Q = 10^6$/day, $V = \$0.50$, $C = \$5{,}000$, $A_0 = 0.94$, and $\gamma = \ln(94/88)/28 \approx 0.002356$/day. Before reading on, compute $T^*$ at \$5,000 and again if $C$ drops to \$1,250.
+
+    \notecue{Check}{Multiplying the inputs yields $Q V A_0 \gamma = \$1{,}107$/day$^2$, giving $T^* = \sqrt{10{,}000 / 1{,}107} = 3.01$ days, where falling daily run cost $C/T$ meets rising staleness cost. Cutting $C$ to \$1,250 halves $T^*$ to about 1.5 days. A tempting answer is ``daily like Facebook's News Feed,'' ignoring cost structure. The cadence bars compare derived daily total costs, \$3,327 every 3 days versus \$5,554 daily, \$4,589 weekly, and \$16,774 monthly. Four H100 GPUs take 24 GPU-hours and cost \$96, only 1.9 percent of \$5,000; validation, deployment, and rollout risk take the rest, so speeding validation shortens cadence far more than faster GPUs.}
+
+    \notecue{Teach}{Give pairs two minutes to compute $T^*$ at \$5,000 and \$1,250 before revealing the curves and GPU breakdown.}
+
+    \notecue{Next}{Compare fixed schedules against drift triggers, and see what happens when confirmation lag from Section 2 intervenes.}
+  }
+\end{frame}
+
+\begin{frame}{Detection delay lowers the floor a trigger actually holds}
+  \centering
+  \mlsyssteps[width=0.86\textwidth,height=5.4cm,keepaspectratio]{rot_step}{3}
+  \mlsyscredit{After ML Operations, figure 9, redrawn from equation 8 with $\gamma$ = 0.00236/day. Days to 0.88 and the delayed resets derived.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Optional}%
+    Unlike a fixed calendar schedule, a drift trigger waits for observed decay, so Section 2's detection delay lowers the floor a trigger actually holds (Figure 9, $\gamma = 0.00236$/day). Under a 90-day schedule, accuracy sinks from 0.94 to 0.760 (derived), well below 0.88. An idealized zero-delay trigger at 0.88 fires every 28.0 days, matching Part 1's four-week slide. Confirmation lag pulls that floor down, resetting at 0.878 under a 1-day delay and 0.860 under a 10-day low-traffic delay (derived); holding 0.88 under a 10-day delay requires triggering early at about 0.901 (derived). Section 4 thus weighed retraining against gradual drift, scaled cadence by $\sqrt{C}$, and buffered triggers for delay, leaving sudden failures to incident response.
+
+    \notecue{Watch for}{Sudden internal drops from broken transforms or bad releases belong to incident response rather than retraining.}
+
+    \notecue{Teach}{For a 50-minute class, skip this delayed-floor plot, note that detection lag pulls a triggered floor downward, and move directly to Section 5.}
+
+    \notecue{Next}{Section 5 turns to sudden operational drops, triaging data-first and converting resolved incidents into permanent checks.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: RESPOND
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Retraining handles gradual drift, whereas sudden drops require incident response. When a real alert wakes the on-call engineer at 2 a.m., Section 5 lays out what to check first, what a complete repair restores, and how to prevent recurrence.
+
+  \notecue{Next}{Diagnose a sudden 12 percent click-through drop with zero error logs.}
+}
+\mlsysdivider{Once an alert fires, what do we check first and what does a fix restore?}{ML Operations, \S14.8.1 and \S14.9.1}
+\section{Respond}
+
+\begin{frame}{Diagnose: click-through fell 12 percent at 2 AM}
+  \mlsysactivity{Diagnose}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.40\textwidth}
+      \centering
+      \alt<2->{\causecard{GreenLine}{Data pipeline\\broke}}{\causecard{midgray}{Data pipeline\\broke}}\hspace{0.05cm}%
+      \causecard{midgray}{Model\\drift}\\[0.12cm]
+      \causecard{midgray}{Seasonal\\traffic}\hspace{0.05cm}%
+      \causecard{midgray}{Statistical\\noise}\\[0.2cm]
+      {\footnotesize With no stack trace and no crashed process, which cause do you check first?}\\[0.15cm]
+      \uncover<2->{\footnotesize\textbf{Order:} pipeline, skew replay, slices, time pattern, then the model.}
+    \end{column}
+    \begin{column}{0.56\textwidth}
+      \centering
+      \only<1|handout:0>{\vspace{4.3cm}}%
+      \only<2|handout:0>{\mlsyskitfig[width=\textwidth,height=4.3cm,keepaspectratio]{dam_D}}%
+      \only<3-|handout:1>{\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{slices.pdf}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{ML Operations, \S14.8.1, the debugging decision tree, and table 20 (illustrative).}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    In this 2 a.m. incident (\S14.8.1), ranking click-through rate (CTR) falls 12 percent in one hour with zero crashes or stack traces. Before reading on, decide which candidate cause to check first and why.
+
+    \notecue{Check}{Check the data pipeline first, the Data vertex of D$\cdot$A$\cdot$M. Schema breaks, nulls, and changed transforms propagate globally and verify in minutes, whereas drift seldom drops 12 percent in an hour. A tempting reaction is ``retrain,'' baking broken inputs into new weights. Triage runs pipeline integrity, Part 1's training-serving skew replay, slice analysis, time and seasonality, and only last the model. Feature attribution, measuring which input features the model relied on rather than what broke them, sits last (Lecture 15b prices explanations). To illustrate slice analysis, Table 20 shows a separate case where 91 percent overall accuracy hides tablets at 62 percent on 5 percent of traffic.}
+
+    \notecue{Teach}{Give pairs two minutes to choose the first check and rationale before revealing the Data vertex, triage order, and slice bars.}
+
+    \notecue{Next}{Trace the 2 a.m. repair restoring transform and cache namespace together, then verifying with parity replay.}
+  }
+\end{frame}
+
+\begin{frame}{A repair restores the transform, the cache, and the weights together}
+  \centering
+  \mlsyssteps[width=0.88\textwidth,height=5.6cm,keepaspectratio]{repair_step}{3}
+  \mlsyscredit{ML Operations, \S14.8.1 (the session-duration defect on the ranking service, illustrative).}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Walking that data-first tree on the 2 a.m. incident isolates a serving-transform release on one host while weights, runtime, and offline code stayed unchanged. Recall Part 1's request-keyed replay and session-length defect, which here reproduces the same 45 min offline wall-clock versus 12 min online foreground split. To restore the full contract, the engineer reverts both the serving transform and its matching feature-cache namespace from Part 1's rollback bundle, verifies exact parity on replayed requests, and ships through a bounded canary. Replay confirms contract recovery immediately, while business recovery awaits mature labels days later.
+
+    \notecue{Watch for}{Avoid two tempting traps. Rolling back weights alone leaves the broken transform active, and retraining immediately teaches the model around the bug.}
+
+    \notecue{Teach}{If short on time, make sure to cover the final comparison ruling out weights-only rollback and immediate retraining.}
+
+    \notecue{Next}{Close the incident by turning it into a permanent automated check and auditing readiness with the ML Test Score.}
+  }
+\end{frame}
+
+\begin{frame}{An incident ends when it becomes a check}
+  \mlsysactivity{Vote}{2 min}
+  \centering
+  {\footnotesize\textcolor{midgray}{Example postmortem, \emph{Site Reliability Engineering}, Appendix D (incident \#465; rows 1 to 6 of 9 omitted)}}\\[0.04cm]
+  \fbox{\includegraphics[width=0.82\textwidth]{sre_postmortem.png}}\par\vspace{0.12cm}
+  \begin{columns}[c]
+    \begin{column}{0.54\textwidth}
+      \small ML Test Score audit: data 6, model 7, infrastructure 5, monitoring 1; if we add two infrastructure tests, what is the score?\\[0.12cm]
+      \uncover<2->{\textbf{1.} The score is the weakest category. Add schema, skew, and staleness alerts.}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=2.45cm,keepaspectratio]{mlts_step}{2}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Beyer et al., \emph{Site Reliability Engineering}, 2016, sre.google/sre-book/example-postmortem (screenshot 19 Oct 2026; CC BY-NC-ND 4.0). ML Operations, \S14.8.1, \S14.9.1; Breck et al.\ 2017.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    An incident ends only when a new check blocks recurrence, closing the six-phase checklist (reproduce, isolate, narrow or bisect recent changes, attribute, validate, prevent). Appendix D of Google's Site Reliability Engineering (SRE) book shows a postmortem form naming Detection (HTTP 500s, or server errors) and an owned ``prevent'' regression test catching repeat faults. Chapter policy requires P0/P1 postmortems naming monitoring gaps, the practice behind Part 1's 96 Google postmortems. For readiness audits, the ML Test Score rubric (Breck et al. 2017) grades 28 tests, 7 per category, at 0.5 manual and 1 automated. Given Data 6, Model 7, Infrastructure 5, and Monitoring 1, predict the score after adding two infrastructure tests.
+
+    \notecue{Check}{The score stays 1, the weakest category. Adding two infrastructure tests raises Infrastructure from 5 to 7, yet leaves the minimum at 1. A tempting answer averages or sums categories, yet only monitoring tests (schema, skew, staleness) lift readiness. Section 5 thus joined data-first triage, contract repair, and permanent checks.}
+
+    \notecue{Teach}{Have students vote on the new composite score before revealing 1.}
+
+    \notecue{Next}{Return to Unity's 2022 timeline to map every control onto one incident.}
+  }
+\end{frame}
+
+% =============================================================================
+% CLOSING
+% =============================================================================
+\begin{frame}{Each instrument fires before the revenue report}
+  \mlsysactivity{Retrieval}{3 min}
+  \begin{columns}[c]
+    \begin{column}{0.63\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.0cm,keepaspectratio]{unity_synth.pdf}
+    \end{column}
+    \begin{column}{0.35\textwidth}
+      \footnotesize
+      \only<1|handout:0>{\normalsize For detect, diagnose, decide, and respond, name the control from today and when it would have fired.}%
+      \only<2-|handout:1>{\textbf{\textcolor{mlsysaccent}{Detect}}: schema and distribution check on each batch\\[0.08cm]
+      \textbf{\textcolor{mlsysaccent}{Diagnose}}: data first; lineage names the batch\\[0.08cm]
+      \textbf{\textcolor{mlsysaccent}{Decide}}: roll back to known-good data; retrain after the rebuild\\[0.08cm]
+      \textbf{\textcolor{mlsysaccent}{Respond}}: the bad batch becomes a validation rule}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Unity Software, Q1 2022 earnings call, 10 May 2022 (transcript, The Motley Fool).}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Return now to Unity's Audience Pinpointer outage to answer the driving question across one complete incident. From memory, name the control from today and its firing point for detect, diagnose, decide, and respond before reading on.
+
+    \notecue{Check}{Detect runs effect-size-thresholded schema and distribution checks at ingest, firing in minutes with zero labels and months ahead of the Q1 earnings disclosure and quarterly revenue loss (Sections 1 to 3). Diagnose checks data first, using Part 1's lineage hashes to pinpoint the bad customer batch. Decide rolls back to the last known-good-data model to stop serving poisoned weights immediately, while full recovery still rebuilds data before retraining as Unity's CEO described (Section 4); a tempting error is retraining before data repair, repeating the fault. Respond turns that batch into a permanent validation rule via postmortem (Section 5).}
+
+    \notecue{Watch for}{Unity's earnings call does not state which specific controls were absent. This exercise specifies what would have fired early.}
+
+    \notecue{Teach}{Give pairs two minutes of closed-note recall to name each control and firing point before revealing the answers.}
+
+    \notecue{Next}{Consolidate these controls into five takeaways spanning the whole lecture.}
+  }
+\end{frame}
+
+\begin{frame}{Takeaways}
+  \thumbline{thumb_layers_step4.pdf}{Each layer sees a different failure at a different delay.}\\[0.22cm]
+  \thumbline{thumb_delay_step2.pdf}{Confirmation waits for the label delay, then for the evidence (1,000 outcomes: 16.7 minutes or 10 days).}\\[0.22cm]
+  \thumbline{thumb_falsealarm.pdf}{An alert needs an effect size, a false-alarm budget (150 series at 0.05: 7.5 a day), and an owner.}\\[0.22cm]
+  \thumbline{thumb_saw_step3.pdf}{Retrain when a cycle's lost value equals a run's cost: $T^*$ = 3.01 days here.}\\[0.22cm]
+  \thumbline{thumb_repair_step3.pdf}{Check data first; restore the contract; add a check.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    Together, five principles answer today's driving question from detection through response, pairing each lesson with its anchor visual. Try recalling the evidence behind each line, especially the second takeaway (confirmation delay equals label delay plus evidence divided by rate) and the fourth (the optimal retraining interval $T^* = 3.01$ days).
+
+    \notecue{Teach}{Ask students which slide taught each takeaway. If short on time, emphasize the second and fourth items.}
+
+    \notecue{Next}{Finish by weighing three open operational policy questions where engineering judgment still rules.}
+  }
+\end{frame}
+
+\begin{frame}{Open questions}
+  \normalsize
+  \begin{itemize}\setlength{\itemsep}{0.3cm}
+    \item A fraud model's labels arrive within 120 days. Should a drift alert alone ever roll it back? Who pays for an unneeded rollback?
+    \item One false page a week costs an engineer's sleep; one missed failure costs \$184,932. Who should set the threshold?
+    \item Continuous retraining minimizes staleness and maximizes exposure to bad data. For a model trained on customers' uploads, is any automatic retraining safe?
+  \end{itemize}
+  \note{%
+    \mlsysnotemeta{1 min}{Optional}%
+    Formulas price delay and cadence, yet three operational trade-offs still resist purely technical answers because they allocate risk and human cost. First, consider whether a label-free drift alert should ever trigger rollback when fraud labels lag by 120 days. Second, consider who should set alert thresholds that balance engineer sleep against \$184,932 incidents. Third, consider whether automatic continuous retraining is ever safe on customer-uploaded data, as in Unity's incident.
+
+    \notecue{Teach}{For a 50-minute class, skip live discussion and assign one prompt as a brief written reflection.}
+
+    \notecue{Next}{Review Chapter 14's monitoring sections, interactive explorers, and primary papers.}
+  }
+\end{frame}
+
+\begin{frame}{Read and explore}
+  \vspace{-0.15cm}
+  \begin{columns}[c]
+  \begin{column}{0.71\textwidth}
+  \scriptsize
+  \begin{itemize}\setlength{\itemsep}{0.04cm}
+    \item \textbf{Read:} ML Operations, \S14.6, \S14.7, \S14.8.1, \S14.9.1, \S14.11; Napkin Math 14.2, 14.3, 14.5, 14.6; recompute $T^*$ for $C$ = \$1,250 and \$20,000.
+    \item \textbf{Explore:} \emph{DLRM Node-Day Schedule} and \emph{Rollback-Compatible Bundles} (\S14.5, Part~1) on mlsysbook.ai/vol1/.
+    \item Breck et al., ``Data Validation for Machine Learning,'' SysML 2019; ``The ML Test Score,'' IEEE Big Data 2017.
+    \item Rabanser, G\"unnemann, and Lipton, ``Failing Loudly,'' NeurIPS 2019.
+    \item Beyer et al. (eds.), \emph{Site Reliability Engineering}, 2016, ch.~6 and 15.
+    \item Drew et al., ``Alarm Fatigue with Physiologic Monitor Devices,'' PLOS ONE 2014.
+    \item \textbf{Try:} TensorFlow Data Validation ``Get started''; Prometheus ``Alerting rules.''
+  \end{itemize}
+  \end{column}
+  \begin{column}{0.27\textwidth}
+    \centering\fbox{\includegraphics[height=4.0cm,keepaspectratio]{breck2019_p1.png}}\\[0.04cm]
+    {\scriptsize Breck et al.\ 2019, first page}
+  \end{column}
+  \end{columns}
+  \mlsyscredit{Breck, Polyzotis, Roy, Whang, and Zinkevich, ``Data Validation for Machine Learning,'' Proceedings of MLSys 2019 (proceedings.mlsys.org), p.~1.}
+  \note{%
+    \mlsysnotemeta{0.5 min}{Core}%
+    For deeper study, read Chapter 14 (\S14.6 to \S14.9 and \S14.11), work Checkpoints 14.3 and 14.4 alongside Napkin Math 14.2, 14.3, 14.5, and 14.6, and recompute $T^*$ at \$1,250 and \$20,000. Part 1's interactive explorers and any course monitoring lab add hands-on practice. Primary references include Breck et al. on data validation and the ML Test Score, Rabanser et al. on Failing Loudly, Google SRE chapters 6 and 15 (sre.google), Drew et al. on alarm fatigue, and the TensorFlow Data Validation (TFDV) and Prometheus documentation.
+
+    \notecue{Next}{Move from keeping a model faithful to its objective to questioning the objective itself in Lecture 15.}
+  }
+\end{frame}
+
+\begin{frame}[c]
+  \begin{columns}[c]
+    \begin{column}{0.34\textwidth}
+      \centering\mlsyskitfig[width=\textwidth,height=4.2cm,keepaspectratio]{stack_operations}
+    \end{column}
+    \begin{column}{0.62\textwidth}
+      {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} RESPONSIBLE ENGINEERING, PART 1}}\\[0.5cm]
+      {\Large\bfseries How can a system fulfill its specified objective and still cause harm?}\\[0.4cm]
+      {\normalsize\textcolor{midgray}{Monitoring verifies that a model meets its objective; Lecture 15 examines whether that objective is the right one.}}
+    \end{column}
+  \end{columns}
+  \note{%
+    \mlsysnotemeta{0.5 min}{Core}%
+    This concludes the two-part ML operations unit. Lectures 14 and 14b focused on keeping deployed models faithful to their specified objectives through reproducible builds, safe releases, layered monitoring, and fast recovery.
+
+    \notecue{Next}{Lecture 15 (Responsible Engineering, Part 1) asks what happens when the objective itself is flawed, examining proxy targets, fairness release checks, conflicting group criteria, and bias feedback loops.}
+  }
+\end{frame}
+
+\end{document}

@@ -18,10 +18,10 @@ TinyTorch is an **educational framework** where every contribution should:
    ```bash
    git clone https://github.com/harvard-edge/cs249r_book.git
    cd cs249r_book/tinytorch
-   python -m venv .venv
+   python3 -m venv .venv
    source .venv/bin/activate  # On Windows: .venv\Scripts\activate
    pip install -r requirements.txt
-   pip install -e .
+   pip install -e ./
    ```
 
 2. **Verify installation**:
@@ -78,29 +78,27 @@ git checkout -b feature/your-improvement
 # 3. Make changes following standards in CONTRIBUTING.md
 # 4. Test thoroughly
 pytest tests/
+tito dev export 01    # build the notebook from src/ (module test no longer falls back to src/)
 tito module test 01
 
-# 5. Commit with descriptive messages (NO auto-attribution)
-git add .
+# 5. Commit with descriptive messages
+git add <specific-files>    # Never use 'git add .' — stage files explicitly
 git commit -m "Fix tensor broadcasting bug in Module 02
 
 - Resolve shape mismatch in batch operations
 - Add comprehensive test cases
 - Update documentation with edge cases"
 
-# 6. Merge to dev when complete
-git checkout dev
-git merge feature/your-improvement
-git branch -d feature/your-improvement
+# 6. Push and open a pull request
+git push origin feature/your-improvement
+# Then open a PR on GitHub targeting the 'dev' branch
 ```
 
 ### **Critical Policies - NO EXCEPTIONS**
 - ✅ Always use virtual environment (`.venv`)
 - ✅ Always work on feature branches
 - ✅ Always test before committing
-- 🚨 **NEVER add Co-Authored-By or automated attribution**
-- 🚨 **NEVER add "Generated with Claude Code"**
-- 🚨 **Only project owner adds attribution when needed**
+- 🚨 **Use clear commit messages** — short subject line; add a body when the change needs context beyond the title.
 
 ## 🧪 Testing Requirements
 
@@ -109,8 +107,12 @@ All contributions must pass:
 1. **Module Tests** (run tests for a specific module):
    ```bash
    pytest tests/NN_name/             # e.g., pytest tests/01_tensor/
+   tito dev export NN                # build the notebook from src/ first
    tito module test NN               # e.g., tito module test 01
    ```
+
+   `tito module test` runs the notebook in `modules/`, never `src/`, so export
+   the module before testing it.
 
 2. **Integration Tests**:
    ```bash
@@ -119,8 +121,8 @@ All contributions must pass:
 
 3. **Milestone Verification** (end-to-end examples):
    ```bash
-   python milestones/02_1969_xor/02_xor_solved.py
-   python milestones/04_1998_cnn/01_lecun_tinydigits.py
+   python3 milestones/02_1969_xor/02_xor_solved.py
+   python3 milestones/04_1998_cnn/01_lecun_tinydigits.py
    ```
 
 ## 📝 Code Standards
@@ -135,8 +137,8 @@ All contributions must pass:
 
 **For Contributors** (improving the framework):
 - **Source Files**: Edit `src/NN_name/NN_name.py` files (source of truth, e.g., `src/01_tensor/01_tensor.py`)
-- **Notebooks**: Generated from source files using `tito src export`
-- **Structure**: Follow the standardized module structure
+- **Notebooks**: Generated from source files using `tito dev export`
+- **Structure**: Follow the module anatomy in `MODULE_ANATOMY.md` (the 13-section spine, cell grammar, naming, and export rules); `python tools/release_check.py --fast` checks it
 - **Testing**: Include immediate testing after each implementation
 - **Systems Analysis**: MANDATORY memory and performance analysis
 - **Documentation**: Clear explanations for educational value
@@ -186,7 +188,7 @@ When reporting bugs, include:
 ```bash
 # Always include this information
 tito --version
-python --version
+python3 --version
 echo $VIRTUAL_ENV
 tito system health
 ```
@@ -208,13 +210,6 @@ For new features, please:
 - **Documentation**: Check `README.md` for project structure and guides
 - **Development**: Follow `CONTRIBUTING.md` for complete standards
 
-## 🏆 Recognition
-
-Contributors who follow these guidelines and make valuable educational improvements will be acknowledged in:
-- Module documentation where appropriate
-- Release notes for significant contributions
-- Course materials when contributions enhance learning
-
 ## 🏷️ Releases (Maintainers Only)
 
 TinyTorch follows [semantic versioning](https://semver.org/):
@@ -233,13 +228,17 @@ Releases are created via the `tinytorch-publish-live.yml` GitHub Actions workflo
 2. Select release type (patch/minor/major)
 3. Enter release description
 4. Workflow automatically:
-   - Bumps version in code
+   - Bumps the version in `pyproject.toml`, `settings.ini`, `guide/install.sh`,
+     the Quarto announcement, and the README badge
    - Runs tests and preflight checks
    - Merges dev → main
-   - Deploys to tinytorch.org
-   - Creates git tag (e.g., v0.1.1)
-   - Creates GitHub Release with notes
-   - Publishes to PyPI
+   - Deploys to mlsysbook.ai/tinytorch/
+   - Creates a git tag (e.g. `tinytorch-v0.1.14`, package-prefixed so TinyTorch
+     releases are distinguishable from the book volumes sharing this monorepo)
+   - Creates a GitHub Release with notes
+
+TinyTorch is not published to PyPI. It is meant to be cloned and edited, not
+installed as a wheel, so there is no package-index step.
 
 ### For Contributors
 
@@ -258,7 +257,7 @@ Your commits will be included in the next release with appropriate version bump.
 - **`README.md`** - Repository structure and project overview
 
 ### Quick References
-- **Module Structure**: See any `src/NN_name/` directory (e.g., `src/01_tensor/`)
+- **Module Structure**: `MODULE_ANATOMY.md` is the specification; `src/02_activations/` is the shortest complete example
 - **Testing Patterns**: Check `tests/NN_name/` directories (e.g., `tests/01_tensor/`)
 - **Example Code**: Look at `milestones/` for end-to-end working examples
 

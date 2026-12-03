@@ -1,0 +1,38 @@
+{
+  "rows": [
+    {
+      "label": "unloaded",
+      "wait": 0,
+      "read": 40.0,
+      "compute": 95.0
+    },
+    {
+      "label": "sense allowance",
+      "wait": 39.46744117647059,
+      "read": 40.020078431372546,
+      "compute": 95.0
+    },
+    {
+      "label": "declared WCET",
+      "wait": 114.64351960784313,
+      "read": 40.020078431372546,
+      "compute": 95.0
+    },
+    {
+      "label": "deadline allocation",
+      "wait": 174.78438235294115,
+      "read": 40.020078431372546,
+      "compute": 95.0
+    },
+    {
+      "label": "one channel",
+      "wait": 113.53172549019607,
+      "read": 40.321254901960785,
+      "compute": 95.0
+    }
+  ],
+  "wcet_us": 250.0,
+  "deadline_us": 400.0,
+  "reserve_us": 90.0,
+  "period_us": 1000.0
+}

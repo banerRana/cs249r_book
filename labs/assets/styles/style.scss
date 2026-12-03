@@ -16,6 +16,8 @@ $colabs-accent: #2563EB;         // Deep blue - interactive, exploratory
 $textbook-accent: #A51C30;       // Crimson - academic (matches book)
 
 // Set the accent color for this project
+$accent: $colabs-accent;          // Consumed by shared/styles/partials/_navbar.scss
+$accent-dark: #3b82f6;            // Consumed by shared/styles/partials/_mobile.scss
 $accent-color: $colabs-accent;
 
 // Override Bootstrap/Quarto primary colors
@@ -23,7 +25,7 @@ $primary: $colabs-accent;
 $secondary: #64748b;
 $success: #22c55e;
 $warning: #f59e0b;
-$accent: #e94560;
+$coming-badge-pink: #e94560;      // Used only by .coming-badge (hot pink "coming soon" pill)
 $link-color: $colabs-accent;
 
 // Typography (matching book and kits exactly)
@@ -176,91 +178,20 @@ a {
 // ============================================================================
 // NAVBAR STYLING
 // ============================================================================
+// Shared navbar (single source: shared/styles/partials/_navbar.scss).
+// Hover/active color uses $accent set above (= $colabs-accent).
 
-.navbar-nav .nav-link {
-  color: #6c757d !important;
-  font-weight: 400;
-
-  &:hover {
-    color: $colabs-accent !important;
-  }
-
-  &.active:not(.dropdown-toggle) {
-    color: $colabs-accent !important;
-    font-weight: 500 !important;
-  }
-
-  &:visited {
-    color: #6c757d !important;
-  }
-
-  &.dropdown-toggle {
-    color: #6c757d !important;
-
-    &:visited, &:focus, &.active {
-      color: #6c757d !important;
-      font-weight: 400 !important;
-    }
-  }
-
-  // Subscribe button - match other nav items (gray, not special colored)
-  &[href*="subscribe"],
-  &[href="#subscribe"] {
-    color: #6c757d !important;
-
-    &:visited, &:focus, &:active {
-      color: #6c757d !important;
-    }
-
-    &:hover {
-      color: $colabs-accent !important;
-    }
-  }
-}
+@import '../../../shared/styles/partials/navbar';
+@import '../../../shared/styles/partials/mobile';
 
 // ============================================================================
 // SIDEBAR STYLES
 // ============================================================================
-
-.sidebar-navigation .sidebar-item a {
-  color: #495057;
-  font-weight: 400;
-  display: block;
-  padding: 2px 6px;
-  margin: 0.5px 0;
-  border-radius: 3px;
-  transition: all 0.15s ease;
-
-  &:hover {
-    color: $colabs-accent;
-    background-color: rgba($colabs-accent, 0.08);
-    font-weight: 500;
-    text-decoration: none;
-    transform: translateX(2px);
-  }
-
-  &.active,
-  &[aria-current="page"] {
-    color: $colabs-accent;
-    font-weight: 500;
-    background-color: rgba($colabs-accent, 0.12);
-  }
-}
-
-.sidebar-navigation .sidebar-item a[data-bs-toggle="collapse"] {
-  font-weight: 500;
-  color: #2c3e50;
-  font-size: 0.9rem;
-  letter-spacing: 0.01em;
-
-  &:hover {
-    color: $colabs-accent;
-    background-color: rgba($colabs-accent, 0.08);
-    font-weight: 600;
-    text-decoration: none;
-    transform: translateX(2px);
-  }
-}
+// Shared sidebar styles live in shared/styles/partials/_sidebar.scss — single
+// source of truth across every Quarto site. `$accent` is aliased to
+// $colabs-accent above (line 19), so the partial's accent-keyed hover/active
+// states resolve to labs deep-blue here.
+@import '../../../shared/styles/partials/sidebar';
 
 // ============================================================================
 // HEADER STYLES (matching book with deep blue accent)
@@ -459,64 +390,6 @@ figure figcaption {
 }
 
 // ============================================================================
-// MOBILE RESPONSIVE STYLES (matching book and kits)
-// ============================================================================
-
-@media (max-width: 768px) {
-  .navbar {
-    padding: 0.5rem 0.75rem !important;
-    min-height: 60px !important;
-  }
-
-  .navbar-brand {
-    font-size: 1rem !important;
-    font-weight: 500 !important;
-
-    img {
-      height: 32px !important;
-      width: auto !important;
-      margin-right: 0.5rem !important;
-    }
-  }
-
-  .navbar-toggler {
-    padding: 0.5rem !important;
-    border: none !important;
-    min-width: 44px !important;
-    min-height: 44px !important;
-  }
-
-  .navbar-nav .nav-link {
-    padding: 0.75rem 1rem !important;
-    font-size: 1rem !important;
-  }
-
-  .sidebar {
-    font-size: 0.9rem;
-
-    .sidebar-item a {
-      padding: 0.5rem 0.75rem !important;
-    }
-  }
-}
-
-@media (max-width: 576px) {
-  .navbar {
-    padding: 0.25rem 0.5rem !important;
-  }
-
-  .content {
-    padding: 0.75rem;
-  }
-
-  table,
-  .table-responsive {
-    overflow-x: auto !important;
-    display: block !important;
-  }
-}
-
-// ============================================================================
 // HERO SECTION
 // ============================================================================
 .hero-section {
@@ -550,7 +423,7 @@ figure figcaption {
 
 .coming-badge {
   display: inline-block;
-  background: $accent;
+  background: $coming-badge-pink;
   color: white;
   padding: 0.5rem 1.25rem;
   border-radius: 2rem;
@@ -988,3 +861,6 @@ th {
     text-align: center;
   }
 }
+
+// Announcement bar: shared light chrome, phone line control.
+@import '../../../shared/styles/announcement';

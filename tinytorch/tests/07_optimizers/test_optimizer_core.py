@@ -27,6 +27,7 @@ CONNECTION TO OTHER MODULES:
 
 import pytest
 import numpy as np
+rng = np.random.default_rng(7)
 import sys
 from pathlib import Path
 
@@ -35,11 +36,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from tinytorch.core.tensor import Tensor
 from tinytorch.core.optimizers import SGD, Adam
-from tinytorch.core.autograd import enable_autograd
-
-enable_autograd()
-
-
+import tinytorch.core.autograd  # completes every operation with its backward half
 class TestSGDBasics:
     """
     Test SGD (Stochastic Gradient Descent) optimizer.
@@ -256,9 +253,9 @@ class TestMultipleParameters:
         parts of the model to never learn.
         """
         # Simulate a 2-layer network's parameters
-        weights1 = Tensor(np.random.randn(3, 2), requires_grad=True)
+        weights1 = Tensor(rng.standard_normal((3, 2)), requires_grad=True)
         bias1 = Tensor(np.zeros(2), requires_grad=True)
-        weights2 = Tensor(np.random.randn(2, 1), requires_grad=True)
+        weights2 = Tensor(rng.standard_normal((2, 1)), requires_grad=True)
         bias2 = Tensor(np.zeros(1), requires_grad=True)
 
         params = [weights1, bias1, weights2, bias2]
@@ -280,6 +277,43 @@ class TestMultipleParameters:
                 f"  After: {param.data}\n"
                 "Optimizer must update ALL parameters."
             )
+
+
+class TestOptimizerPreservesExistingGrad:
+    """Test Optimizer construction doesn't discard a gradient set beforehand."""
+
+    def test_pre_existing_grad_survives_optimizer_construction(self):
+        """
+        WHAT: Verify a gradient assigned to a parameter before the optimizer
+        is constructed is not silently wiped by __init__.
+
+        WHY: A caller who computes gradients (e.g. via backward()) before
+        building the optimizer should not have that work discarded just
+        because SGD(params, ...) happened to run afterward. The optimizer
+        should only guarantee params are grad-tracked, not reset state that
+        already exists.
+        """
+        param = Tensor(np.array([1.0, 2.0, 3.0]), requires_grad=True)
+        param.grad = np.array([0.1, 0.2, 0.3])
+
+        SGD([param], lr=0.01)
+
+        assert param.grad is not None
+        assert np.allclose(param.grad, np.array([0.1, 0.2, 0.3]))
+
+    def test_param_without_grad_still_gets_grad_attribute(self):
+        """
+        WHAT: Verify a parameter with no grad attribute yet still ends up
+        with one (set to None) after optimizer construction.
+        """
+        param = Tensor(np.array([1.0, 2.0, 3.0]))
+        if hasattr(param, 'grad'):
+            del param.grad
+
+        SGD([param], lr=0.01)
+
+        assert hasattr(param, 'grad')
+        assert param.grad is None
 
 
 if __name__ == "__main__":

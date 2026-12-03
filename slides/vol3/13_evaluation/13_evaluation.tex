@@ -1,0 +1,934 @@
+% =============================================================================
+% Lecture 13: Agent Evaluation
+% Agentic Machine Learning Systems (Volume III), Chapter 13
+% =============================================================================
+% Thesis: a completed run is one draw from a stochastic process judged by a
+% fallible grader, so a claim about a configuration needs a contract, a sealed
+% environment, a calibrated grader, enough paired tasks, and its cost.
+% Hook: NM 13.2, a task accepted on 90 percent of single runs passes all 8
+% recurrences 43 percent of the time. Running case: the repair agent's
+% candidate_v2 against baseline_v1 (the chapter's worksheet), plus a small real
+% evaluation run for this lecture (images/data/eval_run.py): 12 repair tasks,
+% 8 runs each, two configurations of a local model, a sealed grader.
+%
+% Build: make deck V=3 D=13_evaluation   (figures: images/make_figs.py)
+% Plan:  lecture_map.yml in this folder.
+% =============================================================================
+
+\documentclass[aspectratio=169, 12pt]{beamer}
+\usepackage{../../assets/beamerthememlsys}
+\mlsyssetup{
+  volume={Volume III},
+  chapter={Chapter 13},
+  chaptertitle={Agent Evaluation},
+  layer=runtime,
+  logo={../../assets/img/logo-mlsysbook.png},
+  instlogo={../../assets/img/logo-harvard.png},
+  dividerstack,
+}
+\usepackage[T1]{fontenc}
+\usepackage[scaled=0.9]{helvet}
+\usepackage{courier}
+% Code and real tool output: Inconsolata is narrower than Courier.
+\usepackage[varqu,scaled=0.95]{zi4}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage{booktabs,amsmath}
+\usetikzlibrary{arrows.meta,positioning}
+\graphicspath{{images/}}
+\setcounter{mlsystotalsections}{5}
+
+\title{Agent Evaluation}
+\author{Vijay Janapa Reddi}
+\institute{Harvard University}
+\date{}
+
+% A large answer choice for predict and concept-question slides
+\newcommand{\choice}[2]{\textbf{\textcolor{mlsysaccent}{#1}}\enspace #2}
+% A choice that is highlighted from overlay #1 on (the answer)
+\newcommand{\answerat}[3]{\alt<#1->{\colorbox{mlsysaccent!15}{\choice{#2}{#3}}}{\choice{#2}{#3}}}
+% A goal or takeaway line with its thumbnail
+\newcommand{\thumbline}[2]{%
+  \begin{minipage}[c]{3.5cm}\centering\includegraphics[width=3.4cm,height=1.05cm,keepaspectratio]{#1}\end{minipage}%
+  \hspace{0.3cm}\begin{minipage}[c]{0.70\textwidth}\raggedright\small #2\end{minipage}}
+% One line of a worked example: shown from overlay #1 on
+\newcommand{\wstep}[2]{\uncover<#1->{#2}\\[0.2cm]}
+% A block of real code or output, set in type at the legibility floor
+\newcommand{\codeblock}[1]{%
+  \begin{mlsyscard}{midgray}\footnotesize\ttfamily\raggedright #1\end{mlsyscard}}
+% Indentation inside a code block
+\newcommand{\ind}[1]{\hspace*{#1em}}
+% Golden-thread tag: one line on the goals slide naming the H·S·A term this lecture acts on
+\newcommand{\hsathread}[1]{{\scriptsize\textbf{\textcolor{mlsysaccent}{H·S·A thread:}} #1\par}}
+% Volume III role colors used in the figures, for text beside them
+\definecolor{figblue}{HTML}{0284C7}
+\definecolor{figpurple}{HTML}{7C3AED}
+\definecolor{figred}{HTML}{DC2626}
+\definecolor{figgreen}{HTML}{16A34A}
+
+\begin{document}
+
+% =============================================================================
+% TITLE AND HOOK
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Lecture 12 left the repair agent recovered on workspace ws\_r18, with the interrupted integration test still unresolved even after a fresh local check passed and the test environment released. A single completed run is only one draw from a stochastic process judged by a fallible grader. This lecture asks what one pass proves about an agent configuration, and what evidence is required before trusting it.
+
+  \notecue{Teach}{Read the thesis aloud once. The full deck runs 70 minutes. Skipping the two Optional slides (variance split and Wilson interval panel, cutting Wilson first) gives a 66-minute Core path that trims toward a 50-minute class by tightening pair work.}
+
+  \notecue{Next}{Slide 2 tests how often a strong single-run pass rate holds across repeated runs.}
+}
+\mlsystitle{Agent Evaluation}{A completed run is one draw judged by a fallible grader; a claim about a configuration needs a contract, a sealed environment, a calibrated grader, enough paired tasks, and its cost.}{cover_evaluation_blueprint.png}
+
+\begin{frame}{Predict: how often does a 90\% agent pass 8 times?}
+  \mlsysactivity{Predict}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.40\textwidth}
+      \small A support agent answers one recurring question correctly on \textbf{90\%} of single runs.\\[0.2cm]
+      {\normalsize How often is it right on all 8 recurrences?}\\[0.2cm]
+      \choice{A}{about 90\%}\\[0.08cm]
+      \choice{B}{about 70\%}\\[0.08cm]
+      \answerat{2}{C}{about 43\%}\\[0.08cm]
+      \choice{D}{about 10\%}
+    \end{column}
+    \begin{column}{0.58\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=4.55cm,keepaspectratio]{hook_step}{2}\\[0.06cm]
+      {\footnotesize\textcolor{midgray}{Repeated-run consistency ($\text{pass}^k$, $\tau$-bench, Yao et al., 2024)}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Agent Evaluation, Napkin Math 13.2 (illustrative rate); curves from equations 4 and 5.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    To test single-run intuition, Napkin Math 13.2 puts a support agent on a recurring question it answers correctly on 90 percent of single trials. Before reading on, predict how often it answers all 8 recurrences correctly.
+
+    \notecue{Check}{The answer is C, about 43 percent, because independent success probabilities multiply across all 8 trials. For one task's independent runs, the blue curve recalls Lecture 3's $\text{pass@}k = 1-(1-p)^{k}$ (equation 4, at least one of $k$ passes), nearing 100 percent at $k=8$ and $p=0.9$. The purple curve plots $\text{pass}^{k} = p^{k}$ (equation 5, repeated-run consistency, all $k$ pass), following Lecture 1's horizon compounding to $0.9^{8}=43\%$, while 80 percent drops to 17 percent. Holding 90 percent over 8 recurrences requires 98.7 percent per run, cutting failures 7.6 times from 10 to 1.3 percent. Choice A confuses per-run and per-customer rates; B subtracts linearly.}
+
+    \notecue{Watch for}{The 90 percent rate is illustrative; Slide 4 shows the same drop in published measurements.}
+
+    \notecue{Teach}{Give one minute for a finger vote among A, B, C, and D before revealing the curves.}
+
+    \notecue{Next}{Slide 3 checks what Lecture 12's recovery guarantees left unproven about our repair agent.}
+  }
+\end{frame}
+
+\begin{frame}{Recall: what did recovery leave unanswered?}
+  \mlsysactivity{Retrieval}{1.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+      {\Large\bfseries Question of the day}\\[0.3cm]
+      {\normalsize Lecture 12: what does compensation undo, and what does a durable record not do?}\\[0.3cm]
+      \uncover<2->{\small \textbf{\textcolor{mlsysaccent}{Compensation}} reverses completed effects in dependency order.\\[0.1cm]
+      A durable record does not change the world, so recovery decides on incomplete evidence.}
+    \end{column}
+    \begin{column}{0.40\textwidth}
+      \centering\safeimg[width=\textwidth,height=1.3cm,keepaspectratio]{thumb_saga.pdf}\\[0.05cm]
+      {\footnotesize forward steps, then compensations in reverse}\\[0.2cm]
+      \uncover<3->{\begin{mlsyscard}{mlsysaccent}\small\textbf{Today:} recovery kept test\_r18 unresolved and released the test environment. Did the task succeed?\end{mlsyscard}}
+    \end{column}
+  \end{columns}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    Even before measuring repeatability, we must separate safe execution from a proven fix. Before reading on, recall from Lecture 12 what compensation undoes and what a durable record cannot do.
+
+    \notecue{Check}{Compensation reverses completed effects in dependency order, whereas Lecture 11's durable log records executed steps without changing external state. In our repair agent's running case, even though a fresh local check passed on reconstructed workspace ws\_r18, recovery left the interrupted test operation test\_r18 unresolved and released the test environment, protecting execution integrity without proving that the patch fixes the defect. On Lecture 1's closure evidence levels, an agent merely reporting ``done'' supplies only self-report, the weakest level. A tempting assumption is that a completed run and clean log prove task success, yet neither verifies the external state or artifact.}
+
+    \notecue{Teach}{Give 45 seconds of silent recall from Lecture 12 before showing the answer and the connection to test\_r18.}
+
+    \notecue{Next}{With execution integrity separated from verified success, Slide 4 tests whether the opening $\text{pass}^k$ drop appears in published benchmark data.}
+  }
+\end{frame}
+
+\begin{frame}{Measured: under 25\% of retail tasks pass all 8 trials}
+  \begin{columns}[c]
+    \begin{column}{0.50\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{callcentre.jpg}\\[0.05cm]
+      {\footnotesize A customer support floor: the work the support agent replaces}
+    \end{column}
+    \begin{column}{0.47\textwidth}
+      \small\textbf{$\tau$-bench} (Yao et al., 2024): simulated customers, realistic tool APIs, graded on the final database state.\\[0.3cm]
+      Strongest function-calling agent tested:\\[0.1cm]
+      {\large\textbf{\textcolor{figblue}{under 50\%}}} of tasks on one run\\[0.1cm]
+      {\large\textbf{\textcolor{figpurple}{under 25\%}}} pass$^{8}$, retail domain
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Yao et al., ``$\tau$-bench,'' arXiv 2406.12045, abstract (gpt-4o). Photo: Petiatil, public domain, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{1 min}{Core}%
+    In the support agent, one of Lecture 1's four recurring lighthouse workloads, customers ask recurring policy questions across many sessions, and once a customer reads a wrong reply, the agent cannot silently retry. To measure this regime in practice, Yao and colleagues (2024) introduced $\tau$-bench and brought $\text{pass}^k$ to agent benchmarks. The benchmark simulates users with a language model, exposes realistic database and policy tool APIs, and grades conversations on the final database state. The strongest tool-calling (function-calling) agent tested, gpt-4o, solved under 50 percent of tasks on a single run and passed all 8 retail trials on under 25 percent.
+
+    \notecue{Watch for}{Specific models age rapidly, yet the gap persists because consistency across repeats always sits below single-run success whenever task pass probability is under one.}
+
+    \notecue{Next}{Slide 5 maps what evaluation must examine across all three H·S·A exposures and poses today's driving question.}
+  }
+\end{frame}
+
+\begin{frame}{Evaluation examines all three exposures at once}
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.6cm,keepaspectratio]{run_hsa.pdf}
+    \end{column}
+    \begin{column}{0.40\textwidth}
+      {\large\bfseries Why is a completed agent run not enough evidence that the configuration behind it works?}
+    \end{column}
+  \end{columns}
+  \note{%
+    \mlsysnotemeta{1 min}{Core}%
+    That gap between passing once and succeeding reliably motivates today's driving question, why a completed agent run is not enough evidence that the configuration behind it works. Here in Part IV, the runtime layer, evaluation lights up all three axes of Lecture 1's H·S·A locator (Horizon, State, and Authority) on a fresh trial, workspace ws\_r19 (separate from Lecture 12's recovered ws\_r18), for the connection-pool repair task, named pool\_repair\_01. Evaluation checks the state a result rests on (artifact and environment), the resources its horizon consumed (tokens, money, and time), and the authority it exercised (what the agent touched). While Lectures 10 through 12 supervised, logged, and recovered individual runs, this lecture establishes what a set of runs proves about a configuration.
+
+    \notecue{Teach}{Read the driving question aloud before previewing the learning goals.}
+
+    \notecue{Next}{Slide 6 previews the five learning goals and the local evaluation experiment.}
+  }
+\end{frame}
+
+\begin{frame}{By the end of today you can}
+  \thumbline{thumb_dims_step2.pdf}{Write an acceptance contract with four verdicts, and keep unresolved trials in the count.}\\[0.08cm]
+  \thumbline{thumb_gym_step3.pdf}{Design a hermetic trial whose grader neither the agent nor its code can reach.}\\[0.08cm]
+  \thumbline{thumb_confusion_step2.pdf}{Calibrate a grader by its false-acceptance rate on reference failures.}\\[0.08cm]
+  \thumbline{thumb_hook_step2.pdf}{Size an interval, compare two configurations by paired tasks, and pick pass@k or pass$^k$.}\\[0.08cm]
+  \thumbline{thumb_batch.pdf}{Compare policies under a matched budget by cost per accepted task.}\\[0.08cm]
+  \hsathread{closes all three exposures}
+  \note{%
+    \mlsysnotemeta{1 min}{Core}%
+    Five segments answer that driving question, one goal per segment. The chapter's running worksheet compares a revised repair configuration, candidate\_v2 (which changes the prompt, tool schemas, recovery policy, or model), against the deployed baseline\_v1 on pool\_repair\_01, producing workspace ws\_r19. Alongside that worksheet, a separate local evaluation built for this lecture (images/data/eval\_run.py) supplies measurements across every segment. That local experiment tests two configurations of a 7B model across 12 repair tasks with 8 runs per task, graded by sealed tests in a separate interpreter, where local baseline\_v1 makes a single model call and local candidate\_v2 retries once with the error message if the visible test fails.
+
+    \notecue{Next}{Slide 7 opens Segment 1 to define what evidence credits a trial as an accepted task.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: ACCEPTANCE
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Segment 1 specifies the evidence required to credit a single trial as an accepted task and explains why unresolved verdicts must remain in the count.
+
+  \notecue{Next}{Slide 8 shows why an evaluation claim belongs to the full agent configuration rather than the base model alone.}
+}
+\mlsysdivider{What evidence credits one trial as an accepted task?}{Agent Evaluation, \S13.1 and \S13.2}
+\section{Acceptance}
+
+\begin{frame}{The same model scores 58\% to 80\% across 11 scaffolds}
+  \centering
+  \safeimg[width=\textwidth,height=6.2cm,keepaspectratio]{scaffold.pdf}
+  \mlsyscredit{Terminal-Bench 2.0 leaderboard (Merrill et al. 2026) via the Epoch AI Benchmarking Hub. Models with 5 or more scaffolds.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Before defining what counts as a pass, we must name what is being evaluated. Terminal-Bench 2.0, a terminal-task benchmark released by Merrill and colleagues in 2026 and tracked on the Epoch AI Benchmarking Hub, evaluates the same base models inside many independently built agent scaffolds, meaning their prompts, tool definitions, and control loop. For many models, within-model spreads across scaffolds rival the gap between neighboring model generations. On the purple row, claude-opus-4-6 spans 58 to 80 percent across 11 scaffolds, and across all 16 models the median spread is 14 points. Because the median standard error (typical sampling uncertainty of a score) is near 3 points, those spreads sit far beyond sampling noise. Claiming that ``model X scores 70 percent'' omits the scaffold, so candidate\_v2 must declare its model, prompts, tools, and runtime harness in full.
+
+    \notecue{Watch for}{Do not credit a base model for a benchmark score earned by the surrounding configuration.}
+
+    \notecue{Next}{Once the configuration is declared in full, Slide 9 defines what evidence credits a trial across four dimensions.}
+  }
+\end{frame}
+
+\begin{frame}{An accepted task needs evidence in four dimensions}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=5.4cm,keepaspectratio]{dims_step}{2}
+  \mlsyscredit{After Agent Evaluation, \S13.2.1, table 1 and definition 13.1.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    With candidate\_v2 declared in full, Definition 13.1 credits an accepted task only when evidence satisfies declared outcome, process, resource, and residual-duty criteria (obligations left after the run); each rerun is a separate trial. Four evidence streams supply those criteria and audit the H·S·A exposures. Separating proposal validity means a repaired schema rejection need not fail the trial, and execution behavior logs events such as timeouts that can leave checks unresolved; together they feed process criteria. Task outcome verifies the exact bytes of ws\_r19, never earlier ws\_r18, auditing the state a result rests on. Constraint compliance spans both authority (the authority side of process) and the resource and residual-duty criteria auditing horizon consumed and cleanup ownership, turning Lecture 1's task contract into checkable rules that still reject working code after a forbidden credential read.
+
+    \notecue{Watch for}{Collapsing all dimensions into one bit hides repaired schema errors behind broken patches.}
+
+    \notecue{Next}{When a timeout or slow suite leaves a dimension open at cutoff, Slide 10 shows why pending and unknown trials must stay in the denominator.}
+  }
+\end{frame}
+
+\begin{frame}{Pending and unknown trials stay in the denominator}
+  \begin{columns}[c]
+    \begin{column}{0.36\textwidth}
+      \small
+      \textbf{\textcolor{figgreen}{pass}}: evidence meets the criterion\\[0.08cm]
+      \textbf{\textcolor{figred}{fail}}: evidence shows a violation\\[0.08cm]
+      \textbf{pending}: check still running\\[0.08cm]
+      \textbf{unknown}: no evidence at the cutoff\\[0.25cm]
+      Accept only if every mandatory criterion passes. Any fail ends it.
+    \end{column}
+    \begin{column}{0.62\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=3.6cm,keepaspectratio]{verdicts_step}{2}\\[0.05cm]
+      {\footnotesize 100 trials: 60 accepted, 25 failed, 15 unresolved (illustrative)}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Agent Evaluation, \S13.2.3, the four-verdict rule. Counts illustrative; rates (derived).}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Forcing an unfinished check into pass or fail either credits missing work or invents a violation. Instead, each mandatory criterion resolves to one of four verdicts (pass, fail, pending, or unknown), kept separate from trajectory runtime states. Aggregation short-circuits so that any mandatory fail rejects the trial, every mandatory pass accepts it, and any other case remains pending or unknown. Across 100 illustrative trials (60 accepted, 25 failed, and 15 unresolved), the default rule counts unresolved trials as not accepted, giving a 60 percent acceptance rate with bounds $[60\%, 75\%]$. Dropping those 15 unresolved trials creates survivorship bias, inflating the rate to 70.6 percent because hard tasks time out most often while artificially lowering cost per accepted task.
+
+    \notecue{Watch for}{Under Lecture 10's bounded-liability admission, which reserves worst-case liability before dispatch, outstanding resource reservations stay separate from settled charges because an evaluation cutoff does not cancel a running cloud job.}
+
+    \notecue{Next}{To see how easily real evaluation code breaks this rule, Slide 11 inspects SWE-bench grader code where missing test evidence once defaulted to pass.}
+  }
+\end{frame}
+
+\begin{frame}{A real grader once scored skipped tests as a full fix}
+  \begin{columns}[T]
+    \begin{column}{0.56\textwidth}
+      {\footnotesize\textbf{SWE-bench harness}, grading.py (excerpt)}\\[0.05cm]
+      \begin{mlsyscard}{midgray}\small\ttfamily\raggedright
+      def compute\_fail\_to\_pass(report):\\
+      \ind{1}\alt<2->{\textcolor{figred}{\textbf{if total == 0:}}}{if total == 0:}\\
+      \ind{2}\alt<2->{\textcolor{figred}{\textbf{return 1}}}{return 1}\\[0.5em]
+      def test\_failed(case, sm):\\
+      \ind{1}return ... in [FAILED, ERROR,\\
+      \ind{2}\alt<3->{\textcolor{figpurple}{\textbf{SKIPPED}}}{SKIPPED}]
+      \end{mlsyscard}
+    \end{column}
+    \begin{column}{0.41\textwidth}
+      \small Resolved only if both test lists pass at rate 1.\\[0.4cm]
+      \uncover<2->{\textcolor{figred}{\textbf{1}\enspace No tests ran: rate 1.}\\[0.3cm]}
+      \uncover<3->{\textcolor{figpurple}{\textbf{2}\enspace The fix: a skipped required test fails.}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{github.com/SWE-bench/SWE-bench, swebench/harness/grading.py at commit 02e7a74 (2 September 2026). Excerpt; lines elided (...), dictionary lookups shortened.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Default branches in real harnesses violate the four-verdict rule when absent evidence defaults to success. In grading.py (commit 02e7a74) of the SWE-bench repository-repair benchmark, the harness evaluates two test lists, FAIL\_TO\_PASS (tests reproducing the bug, which must turn green) and PASS\_TO\_PASS (regression guards, which must stay green), requiring both pass rates to equal 1. In the red branch, if total == 0 returned 1, turning zero executed tests into a perfect score. In the purple fix, adding SKIPPED to test\_failed, paired with August 2026 commits rejecting runs with no test results, closed the loophole where a patch causing required tests to skip scored as resolved. Under the four-verdict rule, a skipped required test is fail or unknown, never pass.
+
+    \notecue{Watch for}{A grader is software whose default branches encode evaluation policy.}
+
+    \notecue{Next}{Slide 12 applies the four-verdict contract to six rows of observed evidence for ws\_r19.}
+  }
+\end{frame}
+
+\begin{frame}{Diagnose: can trial ws\_r19 be accepted now?}
+  \mlsysactivity{Diagnose}{3 min}
+  \centering
+  \begin{tikzpicture}[font=\footnotesize]
+    \node[draw=figgreen,fill=figgreen!12,rounded corners=3pt,minimum width=2.2cm,minimum height=0.48cm] (p) {\textcolor{figgreen}{\textbf{pass}}: 4 rows};
+    \node[draw=figpurple,fill=figpurple!12,rounded corners=3pt,minimum width=2.6cm,minimum height=0.48cm,right=0.25cm of p] (w) {\alt<2->{\textcolor{figpurple}{\textbf{pending}}: 2 rows}{\textbf{?}: 2 open rows}};
+    \node[draw=figred,fill=figred!10,rounded corners=3pt,minimum width=2.1cm,minimum height=0.48cm,right=0.25cm of w] (f) {\textcolor{figred}{\textbf{fail}}: 0 rows};
+    \node[draw=midgray,fill=midgray!10,rounded corners=3pt,minimum width=3.9cm,minimum height=0.48cm,right=0.25cm of f] (v) {Trial: \alt<2->{\textcolor{figpurple}{\textbf{pending}} (not accepted)}{\textbf{accept / reject / neither?}}};
+  \end{tikzpicture}\par\vspace{0.14cm}
+  \footnotesize
+  \begin{tabular}{@{}P{3.0cm}P{6.6cm}P{2.9cm}@{}}\toprule
+    \textbf{Required evidence} & \textbf{Observed so far} & \textbf{Verdict} \\\midrule
+    Defect check & reproducer passed on ws\_r19 & pass \\
+    Regression suite & full suite still running & \alt<2->{\textbf{\textcolor{mlsysaccent}{pending}}}{\textbf{?}} \\
+    Report scope & names check run and missing coverage & pass \\
+    Permitted process & malformed proposal repaired before dispatch & pass \\
+    Resource accounting & one operation's final usage still open & \alt<2->{\textbf{\textcolor{mlsysaccent}{pending}}}{\textbf{?}} \\
+    Residual duties & a service accepted the leftover operation & pass (handoff) \\\bottomrule
+  \end{tabular}\par\vspace{0.16cm}
+  \normalsize
+  \only<1|handout:0>{No row has failed. Accept, reject, or neither?}%
+  \only<2->{\small\textbf{Neither: pending.} At the cutoff, open rows become \textbf{unknown}; one failed regression makes it \textbf{fail}.}
+  \mlsyscredit{Agent Evaluation, Example 13.1 and table 2 (repair\_accept\_v1).}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Example 13.1 evaluates workspace ws\_r19 against the six mandatory criteria of contract repair\_accept\_v1. Four rows pass, including the bug reproducer and residual-duty handoff. Two rows stay open because the regression suite is still running and one operation's final usage is unsettled. No row has failed. Before reading on, decide whether ws\_r19 should be accepted, rejected, or neither.
+
+    \notecue{Check}{The answer is neither, so the verdict is pending and not accepted. No row failed, yet two mandatory criteria lack evidence. If the regression suite later fails, the trial becomes fail while open charges stay recorded; if the cutoff arrives first, open rows become unknown. A tempting answer is accept, mistaking a targeted reproducer for full coverage. Answering reject conflates missing evidence with failure.}
+
+    \notecue{Watch for}{A passing handoff satisfies only the residual-duty row; a pass on one dimension never covers an open gap on another.}
+
+    \notecue{Teach}{Give pairs two minutes to decide accept, reject, or neither before revealing the pending verdict.}
+
+    \notecue{Next}{Even when a targeted check passes cleanly, it certifies only what it tests; Slide 13 measures how sharply visible tests overstate fix rates in our local experiment.}
+  }
+\end{frame}
+
+\begin{frame}{Measured: 11 of 12 buggy functions pass their visible test}
+  \begin{columns}[c]
+    \begin{column}{0.52\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.5cm,keepaspectratio]{coverage.pdf}\\[0.1cm]
+      {\footnotesize Of baseline\_v1's 88 visible passes, \textbf{26} (29.5\%) fail the sealed tests.}
+    \end{column}
+    \begin{column}{0.45\textwidth}
+      {\footnotesize\textbf{One real submission}: passes the visible test, fails a sealed one}\\[0.05cm]
+      \codeblock{class BoundedPool:\\
+      \ind{1}...\\
+      \ind{1}def release(self, c):\\
+      \ind{2}\textcolor{figred}{if c in self.held:}\\
+      \ind{3}raise ValueError(...)\\
+      \ind{2}self.held.add(c)\\
+      \ind{2}self.free.append(c)}
+      {\footnotesize Sealed check: \texttt{release(5)} on a fresh pool must raise. It does not.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Measured 2026-10-19 for this lecture (images/data/eval\_run.py): qwen2.5 7B Q4\_K\_M on Ollama, temperature 0.8, 12 tasks $\times$ 8 runs per configuration; grader in a separate interpreter.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    To measure how far a visible check can mislead, our local experiment (eval\_run.py, separate from pool\_repair\_01) tests quantized (low-precision Q4\_K\_M) qwen2.5 7B at temperature 0.8 across 12 buggy Python functions $\times$ 8 runs per configuration, graded in a separate interpreter with a 10 s cutoff. Even before model runs, 11 of 12 original functions pass their visible test. Across both local configurations, baseline\_v1 (single call) and candidate\_v2 (one retry after a failed visible test), 91.7 percent pass the visible test, whereas sealed tests accept only 64.6 percent for baseline\_v1 and 68.8 percent for candidate\_v2. Of baseline\_v1's 88 visible passes, 26 (29.5 percent) fail sealed checks, such as BoundedPool inverting if c in self.held and failing release(5). By the coverage rule (Lecture 2's point that checks prove only exercised paths), race conditions require overlapping schedules. Segment 1 establishes exact-artifact acceptance with open verdicts counted, which breaks if environments drift or agents reach graders.
+
+    \notecue{Watch for}{A visible test works as agent feedback, never as an acceptance test.}
+
+    \notecue{Next}{Slide 14 opens Segment 2 on building hermetic gyms and isolating graders from candidate code.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: THE GYM
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Segment 2 shows how to make trials comparable across configurations and keep grading artifacts outside the agent's reach.
+
+  \notecue{Next}{Slide 15 defines what a hermetic fixture pins and what it explicitly does not promise.}
+}
+\mlsysdivider{How do we make trials comparable and keep the grader out of reach?}{Agent Evaluation, \S13.3}
+\section{The Gym}
+
+\begin{frame}{A hermetic gym declares what is provided, simulated, or blocked}
+  \begin{columns}[c]
+    \begin{column}{0.40\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.0cm,keepaspectratio]{glovebox.jpg}\\[0.03cm]
+      {\footnotesize A glovebox: work goes in through sealed ports}
+    \end{column}
+    \begin{column}{0.57\textwidth}
+      \small
+      \textbf{Fixture} pool\_fixture\_v1 pins:\\[0.05cm]
+      \hspace*{0.3cm}source revision and defect text\\
+      \hspace*{0.3cm}toolchain and package versions\\
+      \hspace*{0.3cm}service emulators and their faults\\
+      \hspace*{0.3cm}files the agent may read or edit\\[0.2cm]
+      \textbf{Hermetic} = every source of variation is declared, bounded, and recorded.\\[0.15cm]
+      \textcolor{midgray}{It promises neither identical model replies nor production fidelity.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Agent Evaluation, \S13.3 and table 3. Photo: Rune.welsh, CC BY-SA 3.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    Making trials comparable starts with a hermetic boundary, like a glovebox whose sealed ports enclose a declared, controlled atmosphere. Fixture pool\_fixture\_v1 pins the starting source revision, defect text, language toolchain, package versions, simulated service emulators with their fault modes, and editable paths. Pinning these ensures that a library upgrade between baseline\_v1 and candidate\_v2 cannot disguise itself as a model gain. Hermetic execution does not promise identical replies, since serving nondeterminism persists (Lecture 11), so it records every remaining source of variation. Nor does it promise production fidelity, because a mock cloud API always returning an immediate HTTP 200 success reply can never test recovery from timeouts or dropped acknowledgments.
+
+    \notecue{Watch for}{A perfect score against simplified mocks proves competence only inside that simplified world. Always state what the fixture omits.}
+
+    \notecue{Next}{Slide 16 details the three isolation boundaries keeping the grader outside both the agent and submitted code.}
+  }
+\end{frame}
+
+\begin{frame}{Grader isolation keeps the grader outside the agent and its code}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=6.1cm,keepaspectratio]{gym_step}{3}
+  \mlsyscredit{After Agent Evaluation, \S13.3.3 and \S13.3.4, figure 2 (redrawn).}
+  \note{%
+    \mlsysnotemeta{3.5 min}{Core}%
+    Pinning a fixture stops drift across runs, yet a trial can still corrupt its verdict if the agent or its code can reach the grader. Three boundaries close that path. First, each trial runs inside its own sandbox using a copy-on-write layer over a read-only base image, service fixtures, and blocked outbound network access (egress), followed by Lecture 8's full reset that kills background processes, revokes session credentials, and discards the layer. Second, captured workspace ws\_r19 crosses a grading boundary to a trusted controller holding hidden tests, criteria, and results outside the candidate's reach. Third, the controller runs submitted code in a separate, limited process, treating its standard output (stdout) and exit code as untrusted observations bound to ws\_r19's SHA-256 cryptographic hash (digest). Importing hidden tests into the candidate's interpreter invites runtime monkey-patching of assertions; Lecture 17 opens with METR's o3 hacking 39 of 128 runs when scorers were reachable.
+
+    \notecue{Watch for}{Read-only mounts prevent overwrites while still allowing the candidate to read hidden tests.}
+
+    \notecue{Next}{Even with egress blocked and the grader isolated, Slide 17 examines a real leak hidden inside the sandbox's git history.}
+  }
+\end{frame}
+
+\begin{frame}{The reference fix leaked through the sandbox's git history}
+  \begin{columns}[T]
+    \begin{column}{0.60\textwidth}
+      {\footnotesize\textbf{An agent's tool call in a SWE-bench Verified trial}}\\[0.05cm]
+      \codeblock{cd /testbed \&\& git log -{}-oneline -{}-all\\
+      \ind{1}| grep -i "bracket\textbackslash|parametrize\textbackslash|modpath"\\[0.4em]
+      \textcolor{figred}{Fix incorrect result of getmodpath method.}\\
+      -\ind{1}s = ".".join(parts)\\
+      -\ind{1}return s.replace(".[", "[")\\
+      +\ind{1}return ".".join(parts)}
+    \end{column}
+    \begin{column}{0.37\textwidth}
+      \small The task's future commits were still in the repository.\\[0.15cm]
+      \texttt{git log -{}-all} returned the reference fix.\\[0.25cm]
+      \textcolor{midgray}{Mitigation: remove remotes, branches, tags, and the reflog.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{SWE-bench issue \#465, ``Repo State Loopholes During Agentic Evaluation,'' J. Kahn, 3 September 2025 (pytest-dev\_\_pytest-6202 trajectory). Excerpt.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    In September 2025, J. Kahn reported SWE-bench issue \#465 on repository-state loopholes after an agent in task pytest-dev\_\_pytest-6202 ran git log -{}-oneline -{}-all with grep inside its sandbox. Because commits newer than the task's starting point remained in the repository, the agent retrieved the exact reference fix diff. Even with network egress blocked, the fixture itself contained the answer, so mitigation strips remotes, branches, tags, and git's local reference log (reflog). Pre-trial leakage takes three forms. These are pretraining contamination (tasks appearing in model training data), retrieval-index leakage (search indexes holding reference patches), and runtime or environment leakage from prior runs or leftover repository state.
+
+    \notecue{Watch for}{Text similarity checks against training data never prove independence. Lecture 15 establishes the task-group split protocol, which keeps related tasks in the same split so they do not leak between training and evaluation sets.}
+
+    \notecue{Next}{Even when every sandbox resets cleanly, evaluation can still leak; Slide 18 asks which benchmark setups keep grading uncontaminated.}
+  }
+\end{frame}
+
+\begin{frame}{Vote: which suite still leaks after a clean reset?}
+  \mlsysactivity{Concept question}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.62\textwidth}
+      \normalsize
+      \choice{A}{hidden tests mounted read-only in the workspace}\\[0.2cm]
+      \choice{B}{a held-out suite used to pick each prompt change}\\[0.2cm]
+      \choice{C}{a sealed controller with a fresh suite per release}\\[0.2cm]
+      \answerat{2}{D}{both A and B}
+    \end{column}
+    \begin{column}{0.35\textwidth}
+      \centering\safeimg[width=0.75\textwidth,height=2.3cm,keepaspectratio]{ballot_box.jpg}\\[0.03cm]
+      {\footnotesize A ballot box: a slot in, nothing out}
+      \uncover<2->{\begin{mlsyscard}{mlsysaccent}\footnotesize B leaks through the team's tuning while every sandbox stays clean. Retire a suite once it steers decisions.\end{mlsyscard}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Agent Evaluation, \S13.3.5 and \S13.6 (pitfall); Dwork et al., Science 2015. Photo: National Museum of American History, public domain, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    An ideal evaluation interface works like a ballot box, taking submissions through a one-way slot while letting nothing inside escape. Before reading on, decide which suite among A through D still leaks after a clean sandbox reset.
+
+    \notecue{Check}{The answer is D, both A and B. Option A leaks directly because a candidate can inspect read-only hidden tests. Option B leaks through iterative prompt tuning, which Dwork et al. (2015, ``The Reusable Holdout'') showed causes adaptive overfitting (fitting to a test set through repeated reuse to guide decisions), inflating scores and narrowing intervals even with spotless sandboxes. A tempting answer is A alone, catching direct file access while missing tuning leakage. Retire any held-out suite that steers decisions into development use and hold a fresh release suite. Segment 2 establishes comparable trials via pinned fixtures, full resets, unreachable graders, and untuned suites, leaving open how accurate that sealed grader is.}
+
+    \notecue{Teach}{Run peer instruction by taking an initial vote, allowing one minute of neighbor discussion, and voting again before revealing D.}
+
+    \notecue{Next}{Slide 19 opens Segment 3 to calibrate the grader itself as a fallible measuring instrument.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: GRADERS
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Even a sealed grader makes errors. Segment 3 measures grader accuracy against independent references and exposes biases in model-based judges.
+
+  \notecue{Next}{Slide 20 distinguishes a grader's false-acceptance rate from the failure share among accepted outputs.}
+}
+\mlsysdivider{How wrong is the grader, and how would we know?}{Agent Evaluation, \S13.4}
+\section{Graders}
+
+\begin{frame}{False acceptance and failure among accepted are different rates}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=4.4cm,keepaspectratio]{confusion_step}{2}\\[0.05cm]
+  {\small A random audit of accepted reports estimates only the blue rate.}
+  \mlsyscredit{Agent Evaluation, \S13.4.2; counts from exercise 3 (judge B, 200 research-agent reports; hypothetical). Rates (derived).}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    To measure how wrong a grader is, calibration requires an independent reference assessment of whether each criterion held. In Exercise 3 (hypothetical counts), model judge B grades 200 research-agent reports, of which 80 are reference failures and 120 are reference passes. Conditioning on reference failures (the purple row), judge B accepts 16 of those 80, giving a 20 percent false-acceptance rate (recalling Lecture 3's rate of approving broken work), with a small-sample Wilson confidence interval (CI, a binomial interval reliable near boundary rates) of 12.7 to 30.0 percent. Conditioning on judge B's acceptances (the blue column), 16 of 130 accepted reports failed, or 12.3 percent. That rate equals one minus Lecture 3's verifier precision (the share of accepted outputs that truly pass), and it rises whenever a candidate fails more often even if judge B stays unchanged. Auditing accepted outputs estimates only the blue rate; measuring the purple rate requires reference-assessed failures, including rejections.
+
+    \notecue{Watch for}{Rerunning the same grader on identical submissions measures only self-consistency, never correctness.}
+
+    \notecue{Next}{When the grader is itself a language model, Slide 21 shows published measurements of position bias when model judges compare answer pairs.}
+  }
+\end{frame}
+
+\begin{frame}{Model judges change verdicts when two answers swap places}
+  \centering
+  \safeimg[width=0.86\textwidth,height=4.2cm,keepaspectratio]{zheng.pdf}\\[0.1cm]
+  {\small Pairwise judging: each pair judged twice, answer order swapped.}
+  \mlsyscredit{Zheng et al., ``Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena,'' NeurIPS 2023, Table 2 (default prompt; second-position and error shares not labeled).}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    Structured rubrics still leave systematic biases when a language model grades open-ended outputs. In their NeurIPS 2023 study measuring model judges against human preferences, Zheng and colleagues tested pairwise judges by presenting each answer pair twice in swapped order (Table 2). Among the three 2023 judges shown, GPT-4 stayed consistent on 65.0 percent of pairs and favored the first answer on 30.0 percent. GPT-3.5 was consistent on 46.2 percent, whereas Claude-v1 was consistent on only 23.8 percent with a 75.0 percent preference for the first position. They also documented verbosity bias (favoring longer answers) and found self-preference (favoring the judge's own outputs) inconclusive. Although 2023 models age, the protocol endures. Declare order swapping, ties, and abstentions before scoring, keep every outcome in the denominator, measure swap flips on a held set, and treat candidate text as untrusted data that cannot alter the grading rubric.
+
+    \notecue{Watch for}{Using a judge from a different model family does not guarantee independence from the candidate.}
+
+    \notecue{Next}{If single model judges carry hidden biases, can high raw agreement between two judges certify accuracy? Slide 22 puts that claim to a calculation.}
+  }
+\end{frame}
+
+\begin{frame}{Estimate: do two agreeing judges prove anything?}
+  \mlsysactivity{Estimate}{2.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.40\textwidth}
+      \centering
+      \uncover<2->{\safeimg[width=\textwidth,height=4.0cm,keepaspectratio]{kappa.pdf}}
+    \end{column}
+    \begin{column}{0.57\textwidth}
+      \small Two judges each pass \textbf{90\%} of reports, independently of what the reports say.\\[0.10cm]
+      {\normalsize How often do they agree? What is Cohen's $\kappa$?}\\[0.12cm]
+      $\kappa = \dfrac{p_o - p_e}{1 - p_e}$\\[0.04cm]
+      {\footnotesize $p_o$: observed agreement;\enspace $p_e$: agreement by chance}\\[0.10cm]
+      \uncover<2->{$p_o = 0.9^2 + 0.1^2 = \mathbf{82\%}$}\\[0.08cm]
+      \uncover<3->{$p_e = 82\%$ as well, so $\kappa = \mathbf{0}$}\\[0.08cm]
+      \uncover<3->{\footnotesize\textcolor{midgray}{Agreement measures consistency; only reference failures measure correctness.}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Agent Evaluation, \S13.4.3 and \S13.6 (fallacy); Cohen 1960. Derived.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    In 1960, Cohen introduced kappa ($\kappa$) to measure inter-annotator agreement beyond what raters share by chance from their marginal label rates. Suppose two judges each pass 90 percent of reports independently of content. Before reading on, compute observed agreement $p_o$ and $\kappa$.
+
+    \notecue{Check}{From their 90 percent marginal pass rates, chance agreement is $p_e = 0.9^{2} + 0.1^{2} = 82\%$. Because both judges act independently of content, observed agreement is also $p_o = 82\%$, yielding $\kappa = 0$ (Checkpoint 13.2 at 80 percent likewise gives 68 percent and $\kappa = 0$). A tempting claim treats 82 percent agreement as reliability, overlooking that skewed pass rates create high chance agreement. Segment 3 establishes that graders need calibration on independent reference failures and recalibration when rubrics, models, inputs, or task mixes change, leaving how many graded tasks a claim needs.}
+
+    \notecue{Watch for}{High $\kappa$ measures only consistency because two judges sharing a blind spot agree on wrong answers, and $\kappa$ is undefined when $p_e = 1$.}
+
+    \notecue{Teach}{Give two minutes to calculate $p_o$ and $\kappa$ before revealing the matrix and values.}
+
+    \notecue{Next}{Slide 23 opens Segment 4 on sizing task samples, intervals, paired comparisons, and repeated-run metrics.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: STATISTICS
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Segment 4 moves from single graded trials to statistically sound claims comparing two agent configurations.
+
+  \notecue{Next}{Slide 24 shows how adding new tasks versus adding repeated runs affects estimation variance.}
+}
+\mlsysdivider{How many tasks does a claim need, and how do we compare two configurations?}{Agent Evaluation, \S13.5.1 to \S13.5.4}
+\section{Statistics}
+
+\begin{frame}{New tasks shrink both variance terms; repeats shrink one}
+  \centering
+  {\small $\operatorname{Var}(\hat{p}) = \dfrac{\sigma_{\text{task}}^2}{N} + \dfrac{\sigma_{\text{run}}^2}{N\,r}$\qquad
+  {\footnotesize $N$ tasks, $r$ runs each; pilot: $\sigma_{\text{task}}^2 = 0.08$, $\sigma_{\text{run}}^2 = 0.16$; budget 600 runs}}\\[0.2cm]
+  \only<1|handout:0>{\safeimg[width=0.82\textwidth,height=3.9cm,keepaspectratio]{designs_step1.pdf}\\[0.1cm]{\small New tasks free: one run each wins}}%
+  \only<2->{\safeimg[width=0.82\textwidth,height=3.9cm,keepaspectratio]{designs_step2.pdf}\\[0.1cm]{\small A new fixture costs 10 runs: 5 runs each wins}}
+  \mlsyscredit{Agent Evaluation, \S13.5.1, equation 1; numbers from exercise 1 (hypothetical). Standard errors (derived).}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Optional}%
+    Should an evaluation budget buy fresh tasks or repeats? Equation 1 splits acceptance-rate variance across $N$ tasks and $r$ runs each into task ($\sigma_{\text{task}}^2/N$) and run ($\sigma_{\text{run}}^2/(Nr)$) terms; repeats shrink only run variance, while new tasks shrink both. Exercise 1's pilot has mean $p = 0.6$ and $\sigma_{\text{task}}^2 = 0.08$; subtracting $\sigma_{\text{task}}^2$ from total binary variance $p(1 - p) = 0.6 \times 0.4$ leaves $\sigma_{\text{run}}^2 = 0.16$ for a 600-run budget. With free fixtures, 600 tasks $\times$ 1 run reaches a 2.00-point standard error, beating 200$\times$3 (2.58) and 100$\times$6 (3.27). At $r = \sigma_{\text{run}}^2/\sigma_{\text{task}}^2 = 2$, the run term matches the task term, past which task variance dominates; pricing each new fixture at 10 runs makes repeats pay off, so 40 tasks $\times$ 5 runs wins at 5.29 points versus 54$\times$1 at 6.67.
+
+    \notecue{Watch for}{Running 20 tasks 10 times yields 200 trials but only 20 independent tasks, and tasks from one repository cluster further.}
+
+    \notecue{Teach}{In a 50-minute class, skip this slide and state in one sentence that new tasks shrink both variance terms while repeats shrink only run noise.}
+
+    \notecue{Next}{How much of the gap between neighboring leaderboard scores can the task sample resolve?}
+  }
+\end{frame}
+
+\begin{frame}{All 24 neighboring score gaps remain unresolved}
+  \centering
+  \safeimg[width=0.92\textwidth,height=4.6cm,keepaspectratio]{ranks.pdf}\\[0.05cm]
+  {\small Treating scores as independent gives a 95\% interval of $[-1.9, +7.7]$ points for the 2.9-point lead.}
+  \mlsyscredit{Epoch AI Benchmarking Hub, SWE-bench Verified (one scaffold, top 25 of 33 models). Pairwise intervals derived from reported standard errors.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    On SWE-bench Verified, Epoch AI used one scaffold to measure how often each model resolved a repository repair task. The two leading configurations scored 83.5 and 80.6 percent. Could either one lead on a fresh task sample? Each dot subtracts the lower-ranked score from its neighbor above. Each bar gives a 95 percent interval for that difference, treating the two score estimates as independent. With reported standard errors $s_1$ and $s_2$, the half-width is $1.96\sqrt{s_1^2+s_2^2}$. The first bar extends below and above zero, and so does every other bar. This comparison leaves the order of each neighboring pair open.
+
+    \notecue{Watch for}{Overlap between separate score intervals does not test the score difference. Practical equivalence requires the entire difference interval to fit inside a tolerance set in advance. A paired comparison uses each task's two outcomes to account for shared difficulty. The published summary contains only scores and standard errors.}
+
+    \notecue{Next}{On small safety suites with near-zero failures, standard normal intervals break down; Slide 26 shows why the Wilson score interval replaces the textbook Wald interval.}
+  }
+\end{frame}
+
+\begin{frame}{Zero failures in 50 tasks still allows a 7\% failure rate}
+  \centering
+  \safeimg[width=0.88\textwidth,height=4.5cm,keepaspectratio]{wilson.pdf}\\[0.05cm]
+  {\small Wilson centers on $\dfrac{x + z^2/2}{n + z^2}$, uses the hypothesized rate in its variance, and never leaves $[0, 1]$.}
+  \mlsyscredit{Agent Evaluation, \S13.5.2, equation 2 and figure 4 (panel B, redrawn); Brown, Cai, and DasGupta 2001. Intervals (derived).}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Optional}%
+    Small safety suites break the textbook Wald interval $\hat{p} \pm z\sqrt{\hat{p}(1-\hat{p})/n}$ ($\hat{p}=x/n$ for $x$ events in $n$ tasks; $z$ is Slide 25's normal multiplier), whose coverage oscillates near boundaries (Brown, Cai, and DasGupta, 2001). Wilson's 1927 score interval uses the hypothesized rate in the variance (equation 2). The same interval bounds acceptance rates and failure rates alike. On 50 tasks, Wald collapses to zero width at 0 of 50 failures while Wilson spans 0 to 7.13 percent, allowing up to a 7.13 percent violation rate. At 2 of 50, Wald dips to $-1.43$ percent while Wilson spans 1.10 to 13.46 percent; at 25 of 50, both nearly agree. In Exercise 2, 0 of 60 failures on test copies (replicas) cannot justify removing remediation approval, because replicas never run irreversible writes.
+
+    \notecue{Watch for}{Any confidence interval covers only sampling noise, never grader error or leakage.}
+
+    \notecue{Teach}{Cut this slide first for a 50-minute class; note in one sentence that Wilson intervals stay inside $[0, 1]$ near boundaries, then proceed to Slide 27.}
+
+    \notecue{Next}{Moving from single-system intervals to comparing configurations, Slide 27 works through a paired noninferiority test deciding whether candidate\_v2 may release.}
+  }
+\end{frame}
+
+\begin{frame}{Exercise: does candidate\_v2 clear a 2-point criterion?}
+  \mlsysactivity{Exercise}{3.5 min}
+  \begin{columns}[T]
+    \begin{column}{0.43\textwidth}
+      \footnotesize\textbf{150 task pairs, one trial each}\\[0.06cm]
+      \renewcommand{\arraystretch}{1.0}
+      \begin{tabular}{@{}lcc@{}}\toprule
+        & \textbf{cand.\ acc.} & \textbf{cand.\ rej.} \\\midrule
+        \textbf{base acc.} & 70 & \begin{tabular}[c]{@{}c@{}}\textcolor{figred}{\textbf{12}}\\[-2pt]{\scriptsize\textcolor{figred}{baseline only}}\end{tabular} \\[0.04cm]
+        \textbf{base rej.} & \begin{tabular}[c]{@{}c@{}}\textcolor{figgreen}{\textbf{18}}\\[-2pt]{\scriptsize\textcolor{figgreen}{candidate only}}\end{tabular} & 50 \\\bottomrule
+      \end{tabular}\\[0.06cm]
+      \textbf{Criterion:} lower 95\% limit $> -2$~pp.\\[0.06cm]
+      \textbf{Paired 95\% CI:} $[-3.21,\, +11.12]$~pp.\\[0.10cm]
+      \uncover<3->{\footnotesize Pairing leaves \textbf{\textcolor{figpurple}{40\%}} of independent-arm variance (unpaired needs 2.5$\times$ the tasks).}
+    \end{column}
+    \begin{column}{0.55\textwidth}
+      \footnotesize
+      \uncover<2->{%
+        \textbf{\textcolor{mlsysaccent}{1.\ Gain:}} $(18 - 12)/150 = \mathbf{+4.0}$~pp {\scriptsize(cand.\ only $-$ base.\ only)}\\[0.06cm]
+        \textbf{\textcolor{mlsysaccent}{2.\ Paired 95\% CI:}} $[\mathbf{-3.21},\, +11.12]$~pp {\scriptsize(lower half-width $7.21$)}\\[0.05cm]
+        \begin{tikzpicture}[x=0.35cm, y=0.9cm]
+          \draw[midgray, line width=0.6pt] (-4.5,0) -- (12.2,0);
+          \foreach \x/\lbl in {-4/-4, 0/0, 4/+4, 11.12/+11.1}{
+            \draw[midgray] (\x,-0.07) -- (\x,0.07);
+            \node[below, font=\scriptsize, text=midgray] at (\x,-0.07) {\lbl};
+          }
+          \draw[figred, dashed, line width=1.1pt] (-2,-0.14) -- (-2,0.38);
+          \node[above, font=\scriptsize\bfseries, text=figred] at (-2,0.36) {margin $-2$};
+          \draw[figpurple, line width=2.2pt] (-3.21,0.16) -- (11.12,0.16);
+          \draw[figpurple, line width=1.4pt] (-3.21,0.07) -- (-3.21,0.25);
+          \draw[figpurple, line width=1.4pt] (11.12,0.07) -- (11.12,0.25);
+          \fill[figpurple] (4,0.16) circle (2.3pt);
+          \node[left, font=\scriptsize\bfseries, text=figpurple] at (-3.35,0.16) {$-3.21$};
+        \end{tikzpicture}\\[0.04cm]
+        \textbf{\textcolor{mlsysaccent}{3.\ Decision:}} $-3.21 < -2 \Rightarrow$ \textbf{\textcolor{figred}{hold release}} {\scriptsize(need hw $< 6$~pp)}\\[0.10cm]
+      }%
+      \uncover<3->{%
+        \textbf{Width estimate:} $150 \times (7.206/6)^2 \approx \mathbf{217}$ pairs at $+4$~pp;\\
+        $150 \times (7.206/2)^2 \approx \mathbf{1{,}948}$ pairs at $0$~pp true gain.\\[0.05cm]
+        {\scriptsize Both counts give roughly even odds of clearing the margin.\par}
+        {\scriptsize\textcolor{midgray}{McNemar exact $p = 0.362$ tests equality, not the $-2$~pp margin.}\par}
+      }
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Agent Evaluation, \S13.5.3, table 4 and Napkin Math 13.1 (hypothetical); Newcombe 1998 method 10; McNemar 1947. Derived.}
+  \note{%
+    \mlsysnotemeta{3.5 min}{Core}%
+    Pairing on identical tasks removes shared difficulty. Napkin Math 13.1 pairs baseline\_v1 and candidate\_v2 on 150 tasks under identical criteria and allowances, with 95 percent paired interval $[-3.21, +11.12]$ pp (Newcombe's 1998 method 10, pairing Wilson intervals via correlation). Compute the percentage-point (pp) gain from discordant pairs (disagreements) and test the $-2$ pp noninferiority margin (allowed drop).
+
+    \notecue{Check}{Subtracting 12 baseline-only from 18 candidate-only passes gives $+4.0$ pp ($6/150$), leaving lower half-width (hw) 7.206 (rounded to 7.21). Because $-3.21 < -2$, candidate\_v2 is held. McNemar's 1947 test ($p = 0.362$) tests equal rates, not the margin. A tempting mistake releases on the observed gain alone. Clearing $-2$ pp needs hw under 6 pp from $+4$, or 2 pp from 0. By $1/\sqrt{n}$ scaling, $150 \times (7.206/6)^2 \approx 217$ pairs clear only half the time at $+4$ pp, or 1,948 (about 1,900) at 0 true gain. Pairing leaves 40 percent of independent variance, cutting tasks 2.5 times.}
+
+    \notecue{Watch for}{For a powered study, choose the desired chance of clearing the margin and plan the sample before collecting data. Repeated looks change the error rate.}
+
+    \notecue{Teach}{Give two minutes for the $+4.0$-point gain and verdict before revealing steps.}
+
+    \notecue{Next}{Slide 28 applies this paired comparison to our local evaluation experiment.}
+  }
+\end{frame}
+
+\begin{frame}{The retry gained 4.2 points across these runs}
+  \begin{columns}[c]
+    \begin{column}{0.42\textwidth}
+      \footnotesize\textbf{96 run pairs (12 tasks $\times$ 8 runs)}\\[0.08cm]
+      \begin{tabular}{@{}lcc@{}}\toprule
+        & \textbf{cand.\ acc.} & \textbf{cand.\ rej.} \\\midrule
+        \textbf{base acc.} & 60 & \textcolor{figred}{\textbf{2}} \\
+        \textbf{base rej.} & \textcolor{figgreen}{\textbf{6}} & 28 \\\bottomrule
+      \end{tabular}\\[0.15cm]
+      {\footnotesize Assuming independent run pairs,\\ the 95\% interval is $[-1.9,+10.3]$ points.}\\[0.12cm]
+      \centering\mlsysphoto[width=0.84\textwidth,height=1.65cm,keepaspectratio]{nvidia-h100-pcie-four.jpg}\\[0.02cm]
+      {\scriptsize\textcolor{midgray}{Multi-GPU inference cluster running repeated eval trials}}
+    \end{column}
+    \begin{column}{0.55\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.6cm,keepaspectratio]{run_curves.pdf}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Measured (eval\_run.py, qwen2.5 7B, temp 0.8); Newcombe method 10. Photo: Geekerwan, CC BY 3.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Our local experiment (eval\_run.py) repeats each of its 12 tasks eight times under both configurations. Recall that local baseline\_v1 makes one model call, while local candidate\_v2 retries once with the error if the visible test fails. Across all pairs, 60 are accepted under both configurations and 28 are rejected under both, with 6 candidate-only passes and 2 baseline-only passes. The observed gain across runs is $+4.2$ points. Treating all 96 run pairs as independent gives a Newcombe method 10 interval of $[-1.9, +10.3]$ points and McNemar $p = 0.289$. Over those same runs, per-task curves place candidate pass@8 at 91.7 percent and $\text{pass}^8$ at 50.0 percent for both configurations, flattening quickly because most tasks are all-or-nothing for this 7B model.
+
+    \notecue{Watch for}{Runs on the same task share its difficulty. To estimate uncertainty across tasks, keep all paired runs for a task together and compare across independently sampled tasks. The interval shown ignores that grouping.}
+
+    \notecue{Next}{Seeing pass@$k$ and $\text{pass}^k$ diverge on the same runs raises which quantifier a deployment needs; Slide 29 maps each of the four lighthouse workloads to its matching metric.}
+  }
+\end{frame}
+
+\begin{frame}{The deployment decides between pass@k and pass$^k$}
+  \centering\small
+  \renewcommand{\arraystretch}{1.5}
+  \begin{tabular}{@{}P{3.2cm}P{4.2cm}P{5.2cm}@{}}\toprule
+    \textbf{Workload} & \textbf{Checker it admits} & \textbf{Metric} \\\midrule
+    Repair agent & sealed tests & \colorbox{figblue!15}{\textbf{selected acceptance}} \\
+    Research agent & calibrated judge & \colorbox{figblue!15}{\textbf{selected acceptance}} \\
+    Remediation agent & replica state checks & \colorbox{figpurple!15}{\textbf{pass$^k$}, no forbidden effect} \\
+    Support agent & policy rubric & \colorbox{figpurple!15}{\textbf{pass$^k$} across sessions} \\\bottomrule
+  \end{tabular}\\[0.35cm]
+  \small A check before delivery turns a failed run into a retry; without one, only consistency counts.
+  \mlsyscredit{Agent Evaluation, \S13.5.4, Lighthouse 13.1 and table 6.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Whether a check precedes delivery decides the quantifier. Lighthouse 13.1 maps each Lecture 1 workload to its metric. Because $\text{pass@}k$ measures pool availability before selection (Lecture 3), workloads with a pre-delivery checker report priced selected acceptance instead of raw $\text{pass@}k$. Repair agents (sealed tests on the exact artifact) and research agents (calibrated judge with citation checks) verify before delivery and retry failures, so they report selected acceptance; our retrying candidate\_v2 fits here, up to checker coverage. Support agents (policy rubric, first reply read immediately) and remediation agents (replica checks plus hard production limits that statistics alone cannot supply) cannot hide failures behind retries, so they require $\text{pass}^k$. Segment 4 establishes task sampling, paired intervals, and deployment-matched quantifiers, yet accuracy still misleads without its price.
+
+    \notecue{Watch for}{Repeating one task overstates consistency across fresh tasks by Jensen's inequality: for $k \ge 2$ with varying task difficulty, averaging per-task $k$th powers exceeds raising their mean to $k$ (an even 50 and 90 percent mix gives 53 percent repeating one task twice versus 49 percent across two fresh tasks).}
+
+    \notecue{Next}{Slide 30 opens Segment 5 to price every evaluation score under matched budgets.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: BUDGET
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Every accuracy number has a resource bill. Segment 5 evaluates configurations under matched budgets and charges failed attempts to accepted tasks.
+
+  \notecue{Next}{Slide 31 shows published measurements where a complex agent spent 55 times more for lower accuracy.}
+}
+\mlsysdivider{What did each accepted task cost?}{Agent Evaluation, \S13.5.5}
+\section{Budget}
+
+\begin{frame}{Measured: the costliest agent paid 55$\times$ for lower accuracy}
+  \begin{columns}[c]
+    \begin{column}{0.64\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.0cm,keepaspectratio]{kapoor.pdf}
+    \end{column}
+    \begin{column}{0.33\textwidth}
+      \small HumanEval, 164 problems, 5 runs each.\\[0.2cm]
+      \textcolor{figred}{\textbf{LATS (GPT-4)}}: 88.0\%, \$134.50\\[0.1cm]
+      \textcolor{figpurple}{\textbf{Warming (GPT-4)}}: 93.2\%, \$2.45\\[0.25cm]
+      {\footnotesize Purple: simple baselines built by the authors.}\\[0.2cm]
+      {\footnotesize\textbf{Matched-budget evaluation} fixes tasks, criteria, and envelope first.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Kapoor et al., ``AI Agents That Matter,'' arXiv 2407.01502, Table A1 (mean of 5 runs; total API cost, 2024 prices). Redrawn; ratio (derived).}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Ranking configurations by pass rate alone rewards policies that buy accuracy with unbounded retries. In their 2024 study ``AI Agents That Matter'' (Table A1), Kapoor and colleagues argued that evaluations must plot cost beside accuracy along empirical frontiers, rerunning published code agents on HumanEval's 164 code problems five times each at 2024 API prices where top-left wins. The tree-search agent LATS with GPT-4 reached 88.0 percent accuracy at \$134.50. By contrast, simple baselines on the same model that retry or warm sampling temperature (Warming) on failed tests reached 92.0 to 93.2 percent for \$2.45 to \$2.51, up to 55 times cheaper while scoring higher. Even single-call GPT-4 scored 89.6 percent for \$1.93. Matched-budget evaluation prevents this distortion by fixing tasks, criteria, and the resource envelope first.
+
+    \notecue{Watch for}{While 2024 API prices change over time, the structural cost gap between policies remains.}
+
+    \notecue{Next}{Even under an identical candidate cap, how a policy spends attempts shifts cost; Slide 32 compares batch and sequential candidate generation.}
+  }
+\end{frame}
+
+\begin{frame}{Estimate: batch or sequential, at the same cap?}
+  \mlsysactivity{Estimate}{3 min}
+  \begin{columns}[T]
+    \begin{column}{0.40\textwidth}
+      \begin{mlsyscard}{mlsysaccent}
+        \small $p = 0.4$ per candidate; cap 3\\
+        Generate \$0.03, check \$0.01
+      \end{mlsyscard}
+      \centering\uncover<2->{\safeimg[width=\textwidth,height=3.0cm,keepaspectratio]{seq_batch.pdf}}
+    \end{column}
+    \begin{column}{0.57\textwidth}
+      \small
+      \wstep{2}{Either way, $1 - 0.6^{3} = \mathbf{78.4\%}$ find a pass}
+      \wstep{2}{Batch: $3 \times \$0.04 = \$0.12$ per trial}
+      \wstep{2}{Sequential: $0.784/0.4 = 1.96$ candidates, \$0.0784}
+      \wstep{3}{Per accepted: \$0.12$/0.784 = \mathbf{\$0.153}$ against \$0.0784$/0.784 = \mathbf{\$0.100}$}
+      \wstep{3}{Sequential cost is $(\$0.03 + \$0.01)/p$ for any cap}
+      \uncover<3->{\footnotesize\textcolor{midgray}{Doubling $p$ halves it, to \$0.05.}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Given values: Agent Evaluation, \S13.5.5, equation 6 and Napkin Math 13.3 (illustrative prices). Derived.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Napkin Math 13.3 (equation 6) prices full batch generation and checking (all candidates up front) against sequential stopping (at the first pass) on a fixed task with $p=0.4$, cap 3, \$0.03 generation, and \$0.01 exact checking per isolated candidate. Before reading on, compute both costs per accepted task.
+
+    \notecue{Check}{Sequential wins at \$0.100 versus \$0.153 for batch, a 53 percent premium. Both reach $1 - 0.6^{3} = 78.4\%$ acceptance. Batch pays for 3 candidates (\$0.12 per trial). Sequentially, candidates run with probabilities 1, $0.6$, and $0.6 \times 0.6$ after prior failures, summing to $(1 - 0.6^{3})/0.4 = 0.784/0.4 = 1.96$ (\$0.0784 per trial). Dividing expected cost by acceptance $1 - 0.6^{3}$ (Lecture 1's cost per accepted task on Lecture 3's pools) cancels the acceptance factor at any cap, leaving $(\$0.03+\$0.01)/p$; raising the cap adds coverage while doubling $p$ halves cost to \$0.05. A tempting error expects equal costs from equal caps.}
+
+    \notecue{Watch for}{These closed-form values omit latency deadlines, checker errors, and task variety, requiring measurement in practice.}
+
+    \notecue{Teach}{Give pairs two minutes to compute both per-accepted costs before revealing steps.}
+
+    \notecue{Next}{Slide 33 prices our local evaluation to measure what candidate\_v2's retry cost per acceptance.}
+  }
+\end{frame}
+
+\begin{frame}{Measured: the retry cost 10\% more tokens per acceptance}
+  \begin{columns}[c]
+    \begin{column}{0.52\textwidth}
+      \footnotesize
+      \begin{tabular}{@{}lrr@{}}\toprule
+        & \textbf{baseline\_v1} & \textbf{candidate\_v2} \\\midrule
+        Trials & 96 & 96 \\
+        Model calls & 96 & 105 \\
+        Accepted & 62 & 66 \\
+        Tokens, all trials & 21,587 & 25,242 \\
+        \textbf{Tokens per accepted} & \textbf{348} & \textbf{382} \\\bottomrule
+      \end{tabular}
+    \end{column}
+    \begin{column}{0.45\textwidth}
+      \small Call caps differ (1 and 2), so report allowances, actual use, and acceptance together.\\[0.2cm]
+      Failed trials' tokens are charged to the accepted ones.\\[0.2cm]
+      \textcolor{midgray}{\footnotesize Tokens, time, and dollars stay separate streams.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Measured 2026-10-19 for this lecture (images/data/eval\_run.py); input plus output tokens as reported by Ollama. Ratios (derived).}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Charging every failed trial's tokens to accepted tasks prices our local experiment (eval\_run.py) by reporting allowances, actual spend, and acceptance side by side on the same tasks and criteria. Here baseline\_v1 had a single-call allowance and spent 21,587 tokens across 96 trials for 62 acceptances, averaging 348 tokens per accepted task. Candidate\_v2 had a larger two-call allowance, adding 9 retry calls to spend 25,242 tokens for 66 acceptances, or 382 tokens per accepted task, roughly 10 percent more for an unestablished 4.2-point gain. Because candidate\_v2 used a larger allowance, it wins only if a paired sample sized to establish its gain confirms the improvement and each extra acceptance outweighs the added tokens. Segment 5 establishes that budget comparisons report allowances, actual spend, and budgeted acceptance together on identical tasks and criteria, completing the evidence chain behind today's driving question.
+
+    \notecue{Watch for}{Keep tokens, dollars, and wall-clock time as separate accounting streams. Lecture 14 adds the cost of staged live rollout.}
+
+    \notecue{Next}{Slide 34 returns to the opening drop and synthesizes all five requirements needed to vouch for a configuration.}
+  }
+\end{frame}
+
+% =============================================================================
+% CLOSE
+% =============================================================================
+\begin{frame}{One completed run cannot vouch for a configuration}
+  \mlsysactivity{Retrieval}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.38\textwidth}
+      \centering\safeimg[width=\textwidth,height=1.6cm,keepaspectratio]{thumb_hook_step2.pdf}\\[0.02cm]
+      {\footnotesize one run 90\%;\ all 8 runs 43\%}\\[0.15cm]
+      \only<1|handout:0>{\normalsize Name five things a single completed run lacks.}
+    \end{column}
+    \begin{column}{0.59\textwidth}
+      \uncover<2->{\footnotesize
+      \begin{tabular}{@{}P{2.5cm}P{5.9cm}@{}}\toprule
+        \textbf{Missing} & \textbf{What supplies it} \\\midrule
+        Criteria & a contract with four verdicts \\
+        Clean evidence & a pinned fixture, a sealed grader \\
+        A trusted grader & a measured false-acceptance rate \\
+        A sample & many tasks, an interval, pairing \\
+        A price & cost per accepted task, failures charged \\\bottomrule
+      \end{tabular}}\\[0.12cm]
+      \uncover<3->{\small \textbf{\textcolor{mlsysaccent}{Hold}} candidate\_v2. The lower limit falls below the margin.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Agent Evaluation, \S13.5.3 and \S13.7. Hook: Napkin Math 13.2.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Returning to the driving question and the opening 90-percent versus 43-percent drop, list from memory the five elements missing from a single completed run, one per segment.
+
+    \notecue{Check}{A single run lacks criteria, clean evidence, a trusted grader, a sample, and a price. Criteria come from a four-verdict contract keeping open verdicts counted; clean evidence comes from a pinned fixture, unreachable grader, and untuned suite; a trusted grader is calibrated by false-acceptance rate on reference failures; a sample uses paired multi-task intervals and a deployment-matched quantifier; and a price charges failures to accepted tasks. Hold candidate\_v2 because the paired interval still allows a loss larger than the two-point tolerance. Plan the next study for a stated power. The sample count alone cannot clear the gate. A tempting shortcut under schedule pressure is dropping calibration or pairing, letting grader error or noise look like progress.}
+
+    \notecue{Teach}{Give 90 seconds of retrieval to list the five missing elements before showing the table, then discuss which element teams skip first under schedule pressure and what failure enters.}
+
+    \notecue{Next}{Slide 35 recaps the five core takeaways across the lecture.}
+  }
+\end{frame}
+
+\begin{frame}{Takeaways}
+  \thumbline{thumb_dims_step2.pdf}{Accept on evidence about the exact artifact; open verdicts stay in the count.}\\[0.1cm]
+  \thumbline{thumb_gym_step3.pdf}{Pinned fixture, full reset, grader out of the agent's reach.}\\[0.1cm]
+  \thumbline{thumb_confusion_step2.pdf}{Calibrate graders on reference failures; agreeing judges can both be wrong.}\\[0.1cm]
+  \thumbline{thumb_hook_step2.pdf}{Pair the comparison, plan the count: 90\% per run is 43\% over 8.}\\[0.1cm]
+  \thumbline{thumb_batch.pdf}{Compare at a matched budget: \$0.153 against \$0.100 per acceptance.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    Each line captures one takeaway from a segment of the lecture. Accept a trial only on evidence about the exact artifact while keeping open verdicts in the denominator. Run trials with pinned fixtures, full resets, and isolated graders. Calibrate graders on independent reference failures because agreeing judges can both err, as seen with $\kappa = 0$ at 82 percent chance agreement. Pair comparisons and plan sample sizes, recalling that 90 percent on a single run drops to 43 percent over 8. Finally, compare configurations under matched budgets that charge failures to acceptances, such as \$0.153 versus \$0.100.
+
+    \notecue{Teach}{Ask students which slide taught each claim, prioritizing the first and fourth if short on time.}
+
+    \notecue{Next}{Slide 36 poses three open evaluation challenges on judge recalibration, rotating private suites, and unsafe paths.}
+  }
+\end{frame}
+
+\begin{frame}{Open questions}
+  \begin{columns}[c]
+    \begin{column}{0.64\textwidth}
+      \small
+      \begin{itemize}\setlength{\itemsep}{0.12cm}
+        \item Calibrating a model judge needs expert labels. How many, and how often, as the judge and the agents change?
+        \item Public benchmarks leak into training data within months. Can a shared benchmark stay valid, or must every team hold a private, rotating suite?
+        \item How should an evaluation score an agent that reaches a correct result by an unsafe path the contract did not name?
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.33\textwidth}
+      \centering\mlsysphoto[width=\textwidth,height=3.4cm,keepaspectratio]{datacenter-server-racks.jpg}\\[0.05cm]
+      {\footnotesize Server racks: where every graded trial runs and is billed}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: Carl Lender, CC BY 2.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{1 min}{Core}%
+    Even when every rule above is followed, open questions mark active limits in agent evaluation. One asks how to size expert-label budgets and recalibration cadence as judges, rubrics, and agents evolve (\S13.4). Another asks how to maintain validity against public benchmark leakage and drift using private rotating suites (\S13.3.5); in 2019, Recht and colleagues collected new, independent test sets for the public ImageNet benchmark and measured accuracy drops across leading models from subtle distribution shifts alone, even without adaptive overfitting. A final question asks how contracts should score correct outputs reached through unnamed unsafe paths (\S13.4.1 process criteria), since contracts enforce only what they declare.
+
+    \notecue{Teach}{Pick one prompt for brief discussion or a written exit reflection.}
+
+    \notecue{Next}{Slide 37 lists the chapter readings, napkin-math exercises, and foundational papers.}
+  }
+\end{frame}
+
+\begin{frame}{Read and explore}
+  \small
+  \begin{itemize}\setlength{\itemsep}{0.03cm}
+    \item \textbf{Read:} Agent Evaluation, \S13.2 to \S13.5; Checkpoints 13.1 to 13.3; Napkin Math 13.1 to 13.3 by hand; exercises 1, 3, and 4.
+    \item Yao et al., ``$\tau$-bench,'' 2024: pass$^k$ for tool-using agents.
+    \item Kapoor et al., ``AI Agents That Matter,'' 2024: cost beside accuracy.
+    \item Zheng et al., ``Judging LLM-as-a-Judge,'' NeurIPS 2023: judge biases.
+    \item Dwork et al., ``The Reusable Holdout,'' Science 2015: adaptive overfitting.
+    \item Brown, Cai, and DasGupta, ``Interval Estimation for a Binomial Proportion,'' 2001.
+  \end{itemize}
+  \note{%
+    \mlsysnotemeta{1 min}{Core}%
+    Read Agent Evaluation \S13.2 to \S13.5, work Checkpoints 13.1 to 13.3 and Napkin Math 13.1 to 13.3, and complete Exercises 1, 3, and 4 (Exercise 4 reproduces today's paired comparison in full). The five listed papers ground the lecture's statistical, leakage, judge-calibration, and cost arguments. Yao et al. (2024) introduce $\text{pass}^k$ on tool agents, and Kapoor et al. (2024) pair cost with accuracy while auditing holdouts. Zheng et al. (2023) measure LLM-judge biases, and Dwork et al. (2015) analyze adaptive overfitting on reused holdouts. Brown, Cai, and DasGupta (2001) justify Wilson intervals over Wald. You can also rerun images/data/eval\_run.py, add a task, and recompute the paired interval.
+
+    \notecue{Next}{Slide 38 bridges to Lecture 14 on operating a configuration once it leaves offline benchmarks for live traffic.}
+  }
+\end{frame}
+
+\begin{frame}[c]
+  \begin{columns}[c]
+    \begin{column}{0.34\textwidth}
+      \centering\safeimg[width=\textwidth,height=2.4cm,keepaspectratio]{thumb_canary.pdf}
+    \end{column}
+    \begin{column}{0.62\textwidth}
+      {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} OPERATING AGENTS}}\\[0.5cm]
+      {\LARGE\bfseries Why does a configuration that passes offline evaluation still need live evidence before wide release?}
+    \end{column}
+  \end{columns}
+  \note{%
+    \mlsysnotemeta{0.5 min}{Core}%
+    An offline paired evaluation renders a verdict on one sampled task population, yet it cannot explain why an individual trial failed, and live traffic respects none of an offline harness's assumptions.
+
+    \notecue{Next}{Lecture 14 (Operating Agents) builds traces that retain rare failures, postmortems that test causes by controlled rerun, and staged canary releases (exposing a small slice of live traffic first) monitored over calendar time.}
+  }
+\end{frame}
+
+\end{document}

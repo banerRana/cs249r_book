@@ -12,25 +12,22 @@
 #     name: python3
 # ---
 
-#| default_exp core.dataloader
-#| export
-
 # %% [markdown]
-"""
+r"""
 # Module 05: DataLoader - Efficient Data Pipeline for ML Training
 
 Welcome to Module 05! You're about to build the data loading infrastructure that transforms how ML models consume data during training.
 
 ## 🔗 Prerequisites & Progress
-**You've Built**: Tensor operations, activations, layers, and losses
-**You'll Build**: Dataset abstraction, DataLoader with batching/shuffling, and real dataset support
-**You'll Enable**: Efficient data pipelines that will feed hungry neural networks with properly formatted batches
+- **You've Built**: Tensor operations, activations, layers, and losses
+- **You'll Build**: Dataset abstraction, DataLoader with batching/shuffling, and real dataset support
+- **You'll Enable**: Efficient data pipelines that feed neural networks with properly formatted batches
 
-**Connection Map**:
-```
-Losses → DataLoader → Autograd → Optimizers → Training
-(Module 04)  (Module 05)  (Module 06)  (Module 07)  (Module 08)
-```
+<div align="center">
+  <img src="dataloader_blueprint.svg" width="360" alt="Framework Blueprint">
+</div>
+
+$$\underbrace{\text{Losses}}_{\text{Mod 04}} \longrightarrow \mathbf{\underbrace{\text{DataLoader}}_{\text{Mod 05 (Active)}}} \longrightarrow \underbrace{\text{Autograd}}_{\text{Mod 06}} \longrightarrow \underbrace{\text{Optimizers}}_{\text{Mod 07}} \longrightarrow \underbrace{\text{Training}}_{\text{Mod 08}}$$
 
 ## 🎯 Learning Objectives
 By the end of this module, you will:
@@ -38,7 +35,7 @@ By the end of this module, you will:
 2. Implement Dataset abstraction and TensorDataset for tensor-based data
 3. Build DataLoader with intelligent batching, shuffling, and memory-efficient iteration
 4. Experience data pipeline performance characteristics firsthand
-5. Create download functions for real computer vision datasets
+5. Apply augmentation transforms (flip, crop) inside the data pipeline
 
 Let's transform scattered data into organized learning batches!
 
@@ -50,33 +47,19 @@ Let's transform scattered data into organized learning batches!
 ```python
 # How to use this module:
 from tinytorch.core.dataloader import Dataset, DataLoader, TensorDataset
-from tinytorch.core.dataloader import download_mnist, download_cifar10
+# Real data: datasets/tinydigits/ ships with TinyTorch; milestones/data_manager.py
+# downloads MNIST and CIFAR-10 for the milestones.
 ```
 
 **Why this matters:**
 - **Learning:** Complete data loading system in one focused module for deep understanding
-- **Production:** Proper organization like PyTorch's torch.utils.data with all core data utilities
+- **Production:** Proper organization like PyTorch's `torch.utils.data` with all core data utilities
 - **Efficiency:** Optimized data pipelines are crucial for training speed and memory usage
 - **Integration:** Works seamlessly with training loops to create complete ML systems
 """
 
-# %% nbgrader={"grade": false, "grade_id": "imports", "solution": true}
-#| export
-
-# Essential imports for data loading
-import random
-import sys
-import time
-from abc import ABC, abstractmethod
-from typing import Iterator, List, Tuple
-
-import numpy as np
-
-# Import real Tensor class from tinytorch package
-from tinytorch.core.tensor import Tensor
-
 # %% [markdown]
-"""
+r"""
 ## 📋 Module Dependencies
 
 **Prerequisites**: Module 01 (Tensor) must be complete
@@ -86,24 +69,42 @@ from tinytorch.core.tensor import Tensor
 - `random` (for shuffling indices)
 - `abc` (for abstract base class)
 - `typing` (for type hints)
+- `sys` and `time` (for the memory and timing measurements in the analysis cells)
 
 **TinyTorch Dependencies**:
 - `tinytorch.core.tensor.Tensor` (foundation from Module 01)
 
 **Dependency Flow**:
-```
-Module 01 (Tensor) → Module 05 (DataLoader)
-     ↓                    ↓
-  Foundation        Data pipeline for training
-```
+$$\begin{array}{ccc}
+\mathbf{\text{Module 01: Tensor}} & \longrightarrow & \mathbf{\text{Module 05: DataLoader}} \\
+\downarrow & & \downarrow \\
+\textit{Multi-dimensional array engine} & & \textit{Batched, shuffled iterator}
+\end{array}$$
 
 Students completing this module will have built the data loading
 infrastructure that powers all training in TinyTorch.
 """
 
+# %% nbgrader={"grade": false, "grade_id": "imports", "solution": false}
+#| default_exp core.dataloader
+#| export
+
+# Essential imports for data loading
+import random
+import sys
+import time
+from abc import ABC, abstractmethod
+from typing import Callable, Iterator, List, Optional, Tuple, Union
+
+import numpy as np
+rng = np.random.default_rng(7)
+
+# Import real Tensor class from tinytorch package
+from tinytorch.core.tensor import Tensor
+
 # %% [markdown]
-"""
-## 💡 Understanding the Data Pipeline
+r"""
+## 💡 Introduction: Understanding the Data Pipeline
 
 Before we implement anything, let's understand what happens when neural networks "eat" data. The journey from raw data to trained models follows a specific pipeline that every ML engineer must master.
 
@@ -111,41 +112,40 @@ Before we implement anything, let's understand what happens when neural networks
 
 Imagine you have 50,000 images of cats and dogs, and you want to train a neural network to classify them:
 
-```
-Raw Data Storage          Dataset Interface         DataLoader Batching         Model Input
-┌─────────────────┐      ┌──────────────────┐      ┌────────────────────┐      ┌─────────────┐
-│ cat_001.jpg     │      │ dataset[0]       │      │ Batch 1:           │      │ model(batch)│
-│ dog_023.jpg     │ ───> │ dataset[1]       │ ───> │ [cat, dog, cat]    │ ───> │ compute     │
-│ cat_045.jpg     │      │ dataset[2]       │      │ Batch 2:           │      │ loss        │
-│ ...             │      │ ...              │      │ [dog, cat, dog]    │      │ repeat      │
-│ (50,000 files)  │      │ dataset[49999]   │      │ ...                │      │             │
-└─────────────────┘      └──────────────────┘      └────────────────────┘      └─────────────┘
-```
+<p align="center">
+  <img src="dataloader_pipeline.svg" width="680" alt="DataLoader Pipeline Flow">
+</p>
+
+| Stage | Component | Responsibility | Memory & I/O Characteristic |
+| :--- | :--- | :--- | :--- |
+| **1. Dataset Interface** | `Dataset` | Point-wise random access via `__getitem__(i)` | Zero-copy indexing or on-demand file I/O |
+| **2. Index Permutation** | `Sampler` | Generate index schedule $\pi = [\pi_0, \pi_1, \dots, \pi_{N-1}]$ | $O(N)$ integer pointer array in host RAM |
+| **3. Batch Collation** | `DataLoader` | Slices $B$ samples and stacks into $(B, \dots)$ batch | Allocates contiguous batch tensor buffer |
 
 ### Why This Pipeline Matters
 
 **Individual Access (Dataset)**: Neural networks can't process 50,000 files at once. We need a way to access one sample at a time: "Give me image #1,247".
 
-**Batch Processing (DataLoader)**: GPUs are parallel machines - they're much faster processing 32 images simultaneously than 1 image 32 times.
+**Batch Processing (DataLoader)**: GPUs are parallel machines, so they are much faster processing 32 images simultaneously than 1 image 32 times.
 
-**Memory Efficiency**: Loading all 50,000 images into memory would require ~150GB. Instead, we load only the current batch (~150MB).
+**Memory Efficiency**: A file-backed Dataset can read samples on demand. Our
+TensorDataset instead holds all source tensors in memory; DataLoader adds one
+batch at a time. Sample extraction and collation copy values, so batching does
+not make the source dataset disappear or provide zero-copy access.
 
-**Training Variety**: Shuffling ensures the model sees different combinations each epoch, preventing memorization.
+**Training Variety**: Shuffling changes sample order and batch composition each epoch. It reduces order effects but does not by itself prevent overfitting.
+"""
 
-### The Dataset Abstraction
+# %% [markdown]
+r"""
+## 📐 Foundations: The Dataset Abstraction
 
 The Dataset class provides a uniform interface for accessing data, regardless of whether it's stored as files, in memory, in databases, or generated on-the-fly:
 
-```
-Dataset Interface
-┌─────────────────────────────────────┐
-│ __len__()     → "How many samples?" │
-│ __getitem__(i) → "Give me sample i" │
-└─────────────────────────────────────┘
-          ↑                ↑
-     Enables for     Enables indexing
-    loops/iteration   dataset[index]
-```
+| Method | Type Signature | Operational Semantics | Systems Contract |
+| :--- | :--- | :--- | :--- |
+| `__len__()` | `() -> int` | Total sample count $N$ | Enables batch partitioning $\lceil N / B \rceil$ |
+| `__getitem__(idx)` | `(int) -> Any` | Retrieve sample at index $i$ | $O(1)$ random access slicing $0 \le i < N$ |
 
 **Connection to systems**: This abstraction is crucial because it separates *how data is stored* from *how it's accessed*, enabling optimizations like caching, prefetching, and parallel loading.
 """
@@ -185,7 +185,7 @@ class Dataset(ABC):
     HINT: Abstract methods force subclasses to implement core functionality
     """
 
-    ### BEGIN SOLUTION
+    ### BEGIN SOLUTION role="scaffold"
     @abstractmethod
     def __len__(self) -> int:
         """
@@ -257,29 +257,24 @@ if __name__ == "__main__":
 
 
 # %% [markdown]
-"""
-## 🏗️ TensorDataset - When Data Lives in Memory
+r"""
+## 🏗️ TensorDataset: When Data Lives in Memory
 
 Now let's implement TensorDataset, the most common dataset type for when your data is already loaded into tensors. This is perfect for datasets like MNIST where you can fit everything in memory.
 
 ### Understanding TensorDataset Structure
 
-TensorDataset takes multiple tensors and aligns them by their first dimension (the sample dimension):
+TensorDataset takes multiple tensors and aligns them along axis 0 (the sample dimension):
 
-```
-Input Tensors (aligned by first dimension):
-  Features Tensor        Labels Tensor         Metadata Tensor
-  ┌─────────────────┐   ┌───────────────┐     ┌─────────────────┐
-  │ [1.2, 3.4, 5.6] │   │ 0 (cat)       │     │ "image_001.jpg" │ ← Sample 0
-  │ [2.1, 4.3, 6.5] │   │ 1 (dog)       │     │ "image_002.jpg" │ ← Sample 1
-  │ [3.0, 5.2, 7.4] │   │ 0 (cat)       │     │ "image_003.jpg" │ ← Sample 2
-  │ ...             │   │ ...           │     │ ...             │
-  └─────────────────┘   └───────────────┘     └─────────────────┘
-        (N, 3)               (N,)                   (N,)
+| Sample Index $i$ | Features Tensor $\mathbf{X} \in \mathbb{R}^{N \times 3}$ | Labels Tensor $\mathbf{y} \in \mathbb{R}^{N}$ | Metadata Tensor $\mathbf{m}$ | Dataset Sample `dataset[i]` |
+| :---: | :---: | :---: | :---: | :--- |
+| **0** | $[1.2, 3.4, 5.6]$ | $0$ (cat) | `"image_001.jpg"` | $(\mathbf{x}_0, y_0, m_0)$ |
+| **1** | $[2.1, 4.3, 6.5]$ | $1$ (dog) | `"image_002.jpg"` | $(\mathbf{x}_1, y_1, m_1)$ |
+| **2** | $[3.0, 5.2, 7.4]$ | $0$ (cat) | `"image_003.jpg"` | $(\mathbf{x}_2, y_2, m_2)$ |
+| $\vdots$ | $\vdots$ | $\vdots$ | $\vdots$ | $\vdots$ |
+| **$N-1$** | $\mathbf{x}_{N-1}$ | $y_{N-1}$ | $m_{N-1}$ | $(\mathbf{x}_{N-1}, y_{N-1}, m_{N-1})$ |
 
-Dataset Access:
-  dataset[1] → (Tensor([2.1, 4.3, 6.5]), Tensor(1), "image_002.jpg")
-```
+$$\text{dataset}[i] \longrightarrow \big(\mathbf{X}[i], \mathbf{y}[i], \mathbf{m}[i]\big)$$
 
 ### Why TensorDataset is Powerful
 
@@ -295,18 +290,18 @@ Dataset Access:
 
 ```
 # Computer Vision
-images = Tensor(shape=(50000, 32, 32, 3))  # CIFAR-10 images
-labels = Tensor(shape=(50000,))            # Class labels 0-9
+images = Tensor(np.zeros((50000, 32, 32, 3), dtype=np.float32))  # CIFAR-10 images
+labels = Tensor(np.zeros(50000))            # Class labels 0-9
 dataset = TensorDataset(images, labels)
 
 # Natural Language Processing
-token_ids = Tensor(shape=(10000, 512))     # Tokenized sentences
-labels = Tensor(shape=(10000,))            # Sentiment labels
+token_ids = Tensor(np.zeros((10000, 512)))     # Tokenized sentences
+labels = Tensor(np.zeros(10000))            # Sentiment labels
 dataset = TensorDataset(token_ids, labels)
 
 # Time Series
-sequences = Tensor(shape=(1000, 100, 5))   # 100 timesteps, 5 features
-targets = Tensor(shape=(1000, 10))         # 10-step ahead prediction
+sequences = Tensor(np.zeros((1000, 100, 5)))   # 100 timesteps, 5 features
+targets = Tensor(np.zeros((1000, 10)))         # 10-step ahead prediction
 dataset = TensorDataset(sequences, targets)
 ```
 
@@ -358,8 +353,9 @@ class TensorDataset(Dataset):
 
         All tensors must have the same size in their first dimension.
         """
-        ### BEGIN SOLUTION
-        assert len(tensors) > 0, "Must provide at least one tensor"
+        ### BEGIN SOLUTION role="scaffold"
+        if len(tensors) == 0:
+            raise ValueError("TensorDataset needs at least one tensor")
 
         # Store all tensors
         self.tensors = tensors
@@ -395,7 +391,7 @@ class TensorDataset(Dataset):
 
         HINT: All tensors have same first dimension (validated in __init__)
         """
-        ### BEGIN SOLUTION
+        ### BEGIN SOLUTION role="scaffold"
         return len(self.tensors[0].data)
         ### END SOLUTION
 
@@ -406,9 +402,11 @@ class TensorDataset(Dataset):
         TODO: Return the sample at the given index
 
         APPROACH:
-        1. Validate index is within bounds
-        2. Extract data at index from each tensor
-        3. Wrap each slice in a Tensor and return as tuple
+        1. Normalize a negative index by adding len(self), so dataset[-1]
+           means the last sample, as it would for a list
+        2. Validate the normalized index is within bounds
+        3. Extract data at index from each tensor
+        4. Wrap each slice in a Tensor and return as tuple
 
         Args:
             idx: Sample index
@@ -422,14 +420,22 @@ class TensorDataset(Dataset):
         >>> dataset = TensorDataset(features, labels)
         >>> sample = dataset[1]
         >>> # Returns: (Tensor([3, 4]), Tensor(1))
+        >>> last = dataset[-1]        # negative indices count from the end
+        >>> # Returns: (Tensor([5, 6]), Tensor(0))
 
         HINTS:
-        - Check idx < len(self) to prevent out-of-bounds access
+        - Add len(self) to a negative idx first, then bounds-check the result
+        - Check 0 <= idx < len(self) to prevent out-of-bounds access
+        - Report the index the caller passed in the error, not the normalized one
         - Use generator expression with tuple() for clean syntax
         """
-        ### BEGIN SOLUTION
+        ### BEGIN SOLUTION role="scaffold"
+        original_idx = idx
+        if idx < 0:
+            idx += len(self)
+
         if idx >= len(self) or idx < 0:
-            raise IndexError(f"Index {idx} out of range for dataset of size {len(self)}")
+            raise IndexError(f"Index {original_idx} out of range for dataset of size {len(self)}")
 
         # Return tuple of slices from all tensors
         return tuple(Tensor(tensor.data[idx]) for tensor in self.tensors)
@@ -492,51 +498,37 @@ if __name__ == "__main__":
 
 
 # %% [markdown]
-"""
-## 🏗️ DataLoader - The Batch Factory
+r"""
+## 🏗️ DataLoader: The Batch Factory
 
 Now we build the DataLoader, the component that transforms individual dataset samples into the batches that neural networks crave. This is where data loading becomes a systems challenge.
 
 ### Understanding Batching: From Samples to Tensors
 
-DataLoader performs a crucial transformation - it collects individual samples and stacks them into batch tensors:
+DataLoader performs a crucial transformation. It collects individual samples and stacks them into batch tensors:
 
-```
-Step 1: Individual Samples from Dataset
-  dataset[0] → (features: [1, 2, 3], label: 0)
-  dataset[1] → (features: [4, 5, 6], label: 1)
-  dataset[2] → (features: [7, 8, 9], label: 0)
-  dataset[3] → (features: [2, 3, 4], label: 1)
+$$\begin{aligned}
+\text{Dataset Samples:} \quad & (\mathbf{x}_i, y_i) = \text{dataset}[i] \\
+\text{Batch Tensors }(B=2): \quad & \mathbf{X}_{\text{batch}} = \begin{bmatrix} \mathbf{x}_0 \\ \mathbf{x}_1 \end{bmatrix} \in \mathbb{R}^{2 \times 3}, \quad \mathbf{y}_{\text{batch}} = \begin{bmatrix} y_0 \\ y_1 \end{bmatrix} \in \mathbb{R}^{2}
+\end{aligned}$$
 
-Step 2: DataLoader Groups into Batch (batch_size=2)
-  Batch 1:
-    features: [[1, 2, 3],    ← Stacked into shape (2, 3)
-               [4, 5, 6]]
-    labels:   [0, 1]         ← Stacked into shape (2,)
-
-  Batch 2:
-    features: [[7, 8, 9],    ← Stacked into shape (2, 3)
-               [2, 3, 4]]
-    labels:   [0, 1]         ← Stacked into shape (2,)
-```
+| Processing Step | Operation | Input Shape | Output Shape | Memory Layout |
+| :--- | :--- | :--- | :--- | :--- |
+| **1. Sample Retrieval** | `[dataset[i] for i in chunk]` | $B \times \text{scalar indices}$ | List of $B$ tuples | Fragmented sample allocations |
+| **2. Collation / Stack** | `np.stack([s[j].data for s in b])` | $B \times (D_1, \dots, D_k)$ | $(B, D_1, \dots, D_k)$ | Contiguous row-major buffer |
 
 ### The Shuffling Process
 
-Shuffling randomizes which samples appear in which batches, crucial for good training:
+Shuffling randomizes which samples appear in which batches, crucial for stochastic gradient descent:
 
-```
-Without Shuffling (epoch 1):          With Shuffling (epoch 1):
-  Batch 1: [sample 0, sample 1]         Batch 1: [sample 2, sample 0]
-  Batch 2: [sample 2, sample 3]         Batch 2: [sample 3, sample 1]
-  Batch 3: [sample 4, sample 5]         Batch 3: [sample 5, sample 4]
+<p align="center">
+  <img src="dataloader_permutation.svg" width="340" alt="Shuffle Permutation Chunking">
+</p>
 
-Without Shuffling (epoch 2):          With Shuffling (epoch 2):
-  Batch 1: [sample 0, sample 1]  ✗      Batch 1: [sample 1, sample 4]  ✓
-  Batch 2: [sample 2, sample 3]  ✗      Batch 2: [sample 0, sample 5]  ✓
-  Batch 3: [sample 4, sample 5]  ✗      Batch 3: [sample 2, sample 3]  ✓
-
-  (Same every epoch = overfitting!)     (Different combinations = better learning!)
-```
+| Training Mode | Epoch 1 Batch Sequence | Epoch 2 Batch Sequence | Gradient Variance & Bias |
+| :--- | :--- | :--- | :--- |
+| **Sequential** (`shuffle=False`) | $[s_0, s_1], [s_2, s_3], [s_4, s_5]$ | $[s_0, s_1], [s_2, s_3], [s_4, s_5]$ | Static batch trajectory; high risk of cyclic limit cycles |
+| **Permuted** (`shuffle=True`) | $[s_2, s_0], [s_3, s_1], [s_5, s_4]$ | $[s_1, s_4], [s_0, s_5], [s_2, s_3]$ | Independent stochastic mini-batches; uniform state coverage |
 
 ### DataLoader as a Systems Component
 
@@ -546,21 +538,19 @@ Without Shuffling (epoch 2):          With Shuffling (epoch 2):
 
 **Collation Strategy**: Automatically stacks tensors from individual samples into batch tensors.
 
-**Performance Critical**: This is often the bottleneck in training pipelines - loading and preparing data can be slower than the forward pass!
+**Performance Critical**: This is often the bottleneck in training pipelines, because loading and preparing data can be slower than the forward pass!
 
 ### The DataLoader Algorithm
 
-```
-1. Create indices list: [0, 1, 2, ..., dataset_length-1]
-2. If shuffle=True: randomly shuffle the indices
-3. Group indices into chunks of batch_size
-4. For each chunk:
-   a. Retrieve samples: [dataset[i] for i in chunk]
-   b. Collate samples: stack individual tensors into batch tensors
-   c. Yield the batch tensor tuple
-```
+1. **Initialize Permutation**: Allocate index buffer $\pi = [0, 1, \dots, N-1] \in \mathbb{Z}^N$.
+2. **Epoch Shuffle**: If $\text{shuffle}=\text{True}$, shuffle $\pi$ in place with the Fisher-Yates algorithm, which walks the list once and swaps each position with a randomly chosen earlier one. This is what `random.shuffle` does.
+3. **Chunk Windows**: Partition $\pi$ into contiguous slices $\mathcal{B}_k = \{\pi_{k B}, \dots, \pi_{(k+1)B - 1}\}$.
+4. **Collate & Yield**: For each batch chunk $\mathcal{B}_k$:
+   - Gather sample records: $\{(\mathbf{x}_i, y_i) \mid i \in \mathcal{B}_k\}$
+   - Collate along axis 0: $\mathbf{X}_k = \text{stack}(\mathbf{x}_i)$, $\mathbf{y}_k = \text{stack}(y_i)$
+   - Yield $(\mathbf{X}_k, \mathbf{y}_k)$ as contiguous tensors.
 
-This transforms the dataset from "access one sample" to "iterate through batches" - exactly what training loops need.
+This transforms the dataset from "access one sample" to "iterate through batches", exactly what training loops need.
 """
 
 # %% [markdown]
@@ -609,7 +599,9 @@ class DataLoader:
             batch_size: Number of samples per batch
             shuffle: Whether to shuffle data each epoch
         """
-        ### BEGIN SOLUTION
+        ### BEGIN SOLUTION role="scaffold"
+        if isinstance(batch_size, bool) or not isinstance(batch_size, (int, np.integer)) or batch_size < 1:
+            raise ValueError("batch_size must be a positive integer")
         self.dataset = dataset
         self.batch_size = batch_size
         self.shuffle = shuffle
@@ -632,12 +624,12 @@ class DataLoader:
 
         HINT: Ceiling division handles uneven splits correctly
         """
-        ### BEGIN SOLUTION
+        ### BEGIN SOLUTION role="scaffold"
         # Calculate number of complete batches
         return (len(self.dataset) + self.batch_size - 1) // self.batch_size
         ### END SOLUTION
 
-    def __iter__(self) -> Iterator:
+    def __iter__(self) -> Iterator[Tuple[Tensor, ...]]:
         """
         Return iterator over batches.
 
@@ -706,7 +698,7 @@ class DataLoader:
         - Extract .data from each tensor before stacking
         - np.stack() creates new axis at position 0 (batch dimension)
         """
-        ### BEGIN SOLUTION
+        ### BEGIN SOLUTION role="scaffold"
         if len(batch) == 0:
             return ()
 
@@ -728,70 +720,41 @@ class DataLoader:
 
 
 # %% [markdown]
-"""
-## 🏗️ Data Augmentation - Preventing Overfitting Through Variety
+r"""
+## 🏗️ Data Augmentation: Preventing Overfitting Through Variety
 
 Data augmentation is one of the most effective techniques for improving model generalization. By applying random transformations during training, we artificially expand the dataset and force the model to learn robust, invariant features.
 
 ### Why Augmentation Matters
 
-```
-Without Augmentation:                With Augmentation:
-Model sees exact same images         Model sees varied versions
-every epoch                          every epoch
-
-Cat photo #247                       Cat #247 (original)
-Cat photo #247                       Cat #247 (flipped)
-Cat photo #247                       Cat #247 (cropped left)
-Cat photo #247                       Cat #247 (cropped right)
-     ↓                                    ↓
-Model memorizes position             Model learns "cat-ness"
-Overfits to training set             Generalizes to new cats
-```
+| Training Regime | Input Sequence Across Epochs | Optimization Dynamic | Generalization Result |
+| :--- | :--- | :--- | :--- |
+| **No Augmentation** | Sample $i$ static across all epochs | Memorizes spatial pixel coordinates | High training accuracy, low validation accuracy |
+| **With Augmentation** | Flipped, shifted, cropped variants of $i$ | Invariant feature manifold learning | Robust generalization to unseen test samples |
 
 ### Common Augmentation Strategies
 
-For CIFAR-10 and similar image datasets:
+$$\begin{aligned}
+\mathbf{\text{RandomHorizontalFlip:}} \quad & I_{\text{flipped}}[c, y, x] = I[c, y, W - 1 - x] \quad \text{with probability } p = 0.5 \\
+\mathbf{\text{RandomCrop:}} \quad & I_{\text{padded}} = \text{pad}(I, p), \quad I_{\text{crop}} = I_{\text{padded}}[c, \text{top}:\text{top}+H, \text{left}:\text{left}+W]
+\end{aligned}$$
 
-```
-RandomHorizontalFlip (50% probability):
-┌──────────┐     ┌──────────┐
-│  🐱 →    │  →  │    ← 🐱  │
-│          │     │          │
-└──────────┘     └──────────┘
-Cars, cats, dogs look similar when flipped!
-
-RandomCrop with Padding:
-┌──────────┐     ┌────────────┐     ┌──────────┐
-│   🐱     │  →  │░░░░░░░░░░░░│  →  │  🐱      │
-│          │     │░░  🐱     ░│     │          │
-└──────────┘     │░░░░░░░░░░░░│     └──────────┘
-  Original        Pad edges        Random crop
-                  (with zeros)     (back to 32×32)
-```
+| Transform | Coordinate Mapping | Spatial Dimension Effect | Invariant Semantics |
+| :--- | :--- | :--- | :--- |
+| **RandomHorizontalFlip** | $x \mapsto W - 1 - x$ | Unchanged $(C, H, W)$ | Reflection invariance (animals, vehicles, scenes) |
+| **RandomCrop** | $(y, x) \mapsto (y + \delta_y, x + \delta_x)$ | $(C, H + 2p, W + 2p) \to (C, H, W)$ | Translation invariance (decentering objects) |
 
 ### Training vs Evaluation
 
-**Critical**: Augmentation applies ONLY during training!
+> **Important:** Augmentation applies **only during training**. During evaluation and testing, transforms must be deterministic to provide reproducible benchmarks.
 
-```
-Training:                              Evaluation:
-┌─────────────────┐                   ┌─────────────────┐
-│ Original Image  │                   │ Original Image  │
-│      ↓          │                   │      ↓          │
-│ Random Flip     │                   │ (no transforms) │
-│      ↓          │                   │      ↓          │
-│ Random Crop     │                   │ Direct to Model │
-│      ↓          │                   └─────────────────┘
-│ To Model        │
-└─────────────────┘
-```
-
-Why? During evaluation, we want consistent, reproducible predictions. Augmentation during test would add randomness to predictions, making them unreliable.
+| Phase | Pipeline Configuration | Determinism & Systems Objective |
+| :--- | :--- | :--- |
+| **Training** | $\text{Image} \longrightarrow \text{RandomFlip} \longrightarrow \text{RandomCrop} \longrightarrow \text{Model}$ | Stochastic perturbation expands data coverage |
+| **Evaluation / Inference** | $\text{Image} \longrightarrow \text{Model}$ | Deterministic, reproducible scoring without added noise |
 """
 
 # %% nbgrader={"grade": false, "grade_id": "augmentation-transforms", "solution": true}
-
 #| export
 
 class RandomHorizontalFlip:
@@ -800,13 +763,16 @@ class RandomHorizontalFlip:
 
     A simple but effective augmentation for most image datasets.
     Flipping is appropriate when horizontal orientation doesn't change class
-    (cats, dogs, cars - not digits or text!).
+    (cats, dogs, cars, but not digits or text!).
 
     Args:
         p: Probability of flipping (default: 0.5)
+        layout: HW, CHW, or HWC. None retains legacy inference: a 3D input
+            with first dimension <= 4 is CHW, otherwise HWC. Set explicitly
+            for short HWC images or CHW images with more than four channels.
     """
 
-    def __init__(self, p=0.5):
+    def __init__(self, p: float = 0.5, layout: Optional[str] = None) -> None:
         """
         Initialize RandomHorizontalFlip.
 
@@ -814,14 +780,14 @@ class RandomHorizontalFlip:
 
         APPROACH:
         1. Validate probability is in range [0, 1]
-        2. Store p as instance variable
+        2. Store p and optional explicit layout as instance variables
 
         EXAMPLE:
         >>> flip = RandomHorizontalFlip(p=0.5)  # 50% chance to flip
 
         HINT: Raise ValueError if p is outside valid range
         """
-        ### BEGIN SOLUTION
+        ### BEGIN SOLUTION role="scaffold"
         if not 0.0 <= p <= 1.0:
             raise ValueError(
                 f"Invalid flip probability: {p}\n"
@@ -829,10 +795,18 @@ class RandomHorizontalFlip:
                 f"  💡 p is the probability of flipping the image horizontally (p=0.5 means 50% chance)\n"
                 f"  🔧 Common values: p=0.0 (never flip), p=0.5 (standard), p=1.0 (always flip)"
             )
+        if layout not in (None, "HW", "CHW", "HWC"):
+            raise ValueError(
+                f"Invalid image layout: {layout}\n"
+                f"  ❌ layout must be HW, CHW, HWC, or None\n"
+                f"  💡 HW is grayscale, CHW is channels-first, and HWC is channels-last\n"
+                f"  🔧 Set layout='HWC' for channels-last images or layout='CHW' for channels-first images"
+            )
         self.p = p
+        self.layout = layout
         ### END SOLUTION
 
-    def __call__(self, x):
+    def __call__(self, x: Union[Tensor, np.ndarray]) -> Union[Tensor, np.ndarray]:
         """
         Apply random horizontal flip to input.
 
@@ -844,8 +818,8 @@ class RandomHorizontalFlip:
         3. Otherwise, return unchanged
 
         Args:
-            x: Input array with shape (..., H, W) or (..., H, W, C)
-               Flips along the last-1 axis (width dimension)
+            x: Input array or Tensor in HW, CHW, or HWC layout.
+               The width axis is selected using the layout argument.
 
         Returns:
             Flipped or unchanged array (same shape as input)
@@ -855,34 +829,26 @@ class RandomHorizontalFlip:
         >>> img = np.array([[1, 2, 3], [4, 5, 6]])  # 2x3 image
         >>> # 50% chance output is [[3, 2, 1], [6, 5, 4]]
 
-        HINT: Think about all the possible position of the width axis to flip
+        HINT: Find the width axis first; it differs for HW, CHW, and HWC layouts
         """
-        ### BEGIN SOLUTION
-        if np.random.random() < self.p:
-            is_tensor = isinstance(x, Tensor)
-            data = x.data if is_tensor else x
-
-            # Determine width axis for HW/HWC/CHW (and batched variants)
+        ### BEGIN SOLUTION role="scaffold"
+        is_tensor = isinstance(x, Tensor)
+        data = x.data if is_tensor else x
+        layout = self.layout
+        if layout is None:
             if data.ndim == 2:
-                # (H, W)
-                axis = -1
-            elif data.ndim >= 3:
-                if data.shape[-1] <= 4:
-                    # Channels-last: (..., H, W, C)
-                    axis = -2
-                elif data.shape[-3] <= 4:
-                    # Channels-first: (..., C, H, W)
-                    axis = -1
-                else:
-                    # Fallback to width as last axis
-                    axis = -1
-            else:
-                raise ValueError(
-                    f"RandomHorizontalFlip requires at least 2D input\n"
-                    f"  ❌ Got {data.ndim}D input with shape {data.shape}\n"
-                    f"  💡 Images need at least height and width dimensions (H, W) to flip horizontally\n"
-                    f"  🔧 Reshape your data: x.reshape(height, width) or x.reshape(1, height, width)"
-                )
+                layout = "HW"
+            elif data.ndim == 3:
+                layout = "CHW" if data.shape[0] <= 4 else "HWC"
+        if layout is None or data.ndim != (2 if layout == "HW" else 3):
+            raise ValueError(
+                f"RandomHorizontalFlip input dimensions do not match image layout\n"
+                f"  ❌ Got {data.ndim}D input with shape {data.shape} and layout={self.layout!r}\n"
+                f"  💡 HW requires 2 dimensions; CHW and HWC require 3 dimensions\n"
+                f"  🔧 Pass a single image and set layout='HW', 'CHW', or 'HWC' to match its axes"
+            )
+        if rng.random() < self.p:
+            axis = -2 if layout == "HWC" else -1
 
             flipped = np.flip(data, axis=axis).copy()
             return Tensor(flipped) if is_tensor else flipped
@@ -890,40 +856,44 @@ class RandomHorizontalFlip:
         ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### Padding an Image for Random Cropping
 
 Before we can randomly crop an image, we need to pad it with zeros on all sides.
 This creates extra space so that when we crop back to the original size, we get
 a slightly shifted version of the image.
 
-```
-Original (H, W):          Padded (H+2p, W+2p):
-┌──────────┐              ┌──────────────────┐
-│  image   │    pad=4     │ 0 0 0 0 0 0 0 0  │
-│  data    │  ────────>   │ 0  image      0  │
-│          │              │ 0  data       0  │
-└──────────┘              │ 0 0 0 0 0 0 0 0  │
-                          └──────────────────┘
-```
+$$\begin{aligned}
+\mathbf{\text{Original Spatial Plane:}} \quad & \mathbf{I} \in \mathbb{R}^{H \times W} \\
+\mathbf{\text{Zero-Padded Plane:}} \quad & \mathbf{I}_{\text{pad}} \in \mathbb{R}^{(H + 2p) \times (W + 2p)}, \quad \mathbf{I}_{\text{pad}}[y, x] = \begin{cases} \mathbf{I}[y - p, x - p] & \text{if } p \le y < H+p \text{ and } p \le x < W+p \\ 0 & \text{otherwise} \end{cases}
+\end{aligned}$$
 
-The tricky part is handling different image formats: (H, W) for grayscale,
-(C, H, W) for channels-first color, and (H, W, C) for channels-last color.
-We must pad ONLY spatial dimensions, never the channel dimension.
+| Image Layout | Raw Shape | Padded Shape ($p$) | Unmodified Axis |
+| :--- | :--- | :--- | :--- |
+| **Grayscale (`HW`)** | $(H, W)$ | $(H + 2p, W + 2p)$ | None |
+| **Channels-First (`CHW`)** | $(C, H, W)$ | $(C, H + 2p, W + 2p)$ | Axis 0 ($C$) |
+| **Channels-Last (`HWC`)** | $(H, W, C)$ | $(H + 2p, W + 2p, C)$ | Axis 2 ($C$) |
+
+The tricky part is handling different image formats: $(H, W)$ for grayscale,
+$(C, H, W)$ for channels-first color, and $(H, W, C)$ for channels-last color.
+We must pad **only spatial dimensions**, never the channel dimension.
 """
 
 # %% nbgrader={"grade": false, "grade_id": "dataloader-pad-image", "solution": true}
 #| export
-def _pad_image(data, padding):
+def _pad_image(data: np.ndarray, padding: int, layout: Optional[str] = None) -> np.ndarray:
     """
-    Detect image format and apply zero-padding to spatial dimensions only.
+    Apply zero-padding to spatial dimensions only.
+
+    layout: HW, CHW, or HWC. None uses the legacy first-dimension heuristic;
+    pass HWC explicitly for images with height <= 4, or CHW for > 4 channels.
 
     TODO: Pad the image with zeros on all spatial sides
 
     APPROACH:
     1. Check dimensionality: 2D (H,W), 3D (C,H,W or H,W,C), else error
     2. For 2D: pad uniformly on all sides
-    3. For 3D: determine channel axis (first dim <= 4 → channels-first)
+    3. For 3D: use explicit layout, or legacy inference (first dim <= 4 → CHW)
     4. Pad only H and W dimensions, leave channels untouched
 
     EXAMPLE:
@@ -936,12 +906,26 @@ def _pad_image(data, padding):
     - Use (0, 0) for axes you do NOT want to pad (channels)
     - Use (padding, padding) for axes you DO want to pad (H, W)
     """
-    ### BEGIN SOLUTION
+    ### BEGIN SOLUTION role="scaffold"
+    if layout not in (None, "HW", "CHW", "HWC"):
+        raise ValueError(
+            f"Invalid image layout: {layout}\n"
+            f"  ❌ layout must be HW, CHW, HWC, or None\n"
+            f"  💡 HW is grayscale, CHW is channels-first, and HWC is channels-last\n"
+            f"  🔧 Set layout='HWC' for channels-last images or layout='CHW' for channels-first images"
+        )
+    if layout is not None and data.ndim != (2 if layout == "HW" else 3):
+        raise ValueError(
+            f"RandomCrop input dimensions do not match image layout\n"
+            f"  ❌ Got {data.ndim}D input with shape {data.shape} and layout={layout!r}\n"
+            f"  💡 HW requires 2 dimensions; CHW and HWC require 3 dimensions\n"
+            f"  🔧 Pass a single image and set layout='HW', 'CHW', or 'HWC' to match its axes"
+        )
     if data.ndim == 2:
         # (H, W) format — pad both axes
         return np.pad(data, padding, mode='constant', constant_values=0)
     elif data.ndim == 3:
-        if data.shape[0] <= 4:
+        if layout == "CHW" or (layout is None and data.shape[0] <= 4):
             # Channels-first: (C, H, W) — pad only H and W
             return np.pad(data,
                           ((0, 0), (padding, padding), (padding, padding)),
@@ -1011,22 +995,22 @@ if __name__ == "__main__":
 
 
 # %% [markdown]
-"""
+r"""
 ### Sampling a Random Crop Region
 
 Once the image is padded, we need to pick a random top-left corner for the crop.
 The valid range depends on the padded size minus the target crop size:
 
-```
-Padded image (H+2p, W+2p):
-┌──────────────────────┐
-│  ╔══════════╗        │  top is randomly chosen from
-│  ║  crop    ║        │  [0, padded_h - target_h]
-│  ║  region  ║        │
-│  ╚══════════╝        │  left is randomly chosen from
-│                      │  [0, padded_w - target_w]
-└──────────────────────┘
-```
+$$\begin{aligned}
+\text{Valid vertical offset:} \quad & \text{top} \sim \mathcal{U}\{0, \, H_{\text{pad}} - H_{\text{target}}\} \\
+\text{Valid horizontal offset:} \quad & \text{left} \sim \mathcal{U}\{0, \, W_{\text{pad}} - W_{\text{target}}\}
+\end{aligned}$$
+
+| Parameter | Calculation | Concrete Example ($40 \times 40 \to 32 \times 32$) |
+| :--- | :--- | :--- |
+| **Max Vertical Offset** | $H_{\text{pad}} - H_{\text{target}}$ | $32 + 2(4) - 32 = 8 \implies \text{top} \in \{0, \dots, 8\}$ |
+| **Max Horizontal Offset** | $W_{\text{pad}} - W_{\text{target}}$ | $32 + 2(4) - 32 = 8 \implies \text{left} \in \{0, \dots, 8\}$ |
+| **Target Slices** | $y \in [\text{top}, \text{top} + H_{\text{target}}]$ | Slices exactly $32$ pixels along vertical axis |
 
 This is a pure random sampling operation — no data manipulation, just
 computing two random integers within valid bounds.
@@ -1034,7 +1018,7 @@ computing two random integers within valid bounds.
 
 # %% nbgrader={"grade": false, "grade_id": "dataloader-crop-region", "solution": true}
 #| export
-def _random_crop_region(padded_h, padded_w, target_h, target_w):
+def _random_crop_region(padded_h: int, padded_w: int, target_h: int, target_w: int) -> Tuple[int, int]:
     """
     Sample a random (top, left) position for cropping.
 
@@ -1049,11 +1033,11 @@ def _random_crop_region(padded_h, padded_w, target_h, target_w):
     >>> top, left = _random_crop_region(40, 40, 32, 32)
     >>> # top in [0, 8], left in [0, 8]
 
-    HINT: np.random.randint(0, high+1) gives values in [0, high] inclusive
+    HINT: rng.integers(0, high+1) gives values in [0, high] inclusive
     """
-    ### BEGIN SOLUTION
-    top = np.random.randint(0, padded_h - target_h + 1)
-    left = np.random.randint(0, padded_w - target_w + 1)
+    ### BEGIN SOLUTION role="scaffold"
+    top = rng.integers(0, padded_h - target_h + 1)
+    left = rng.integers(0, padded_w - target_w + 1)
     return top, left
     ### END SOLUTION
 
@@ -1107,16 +1091,13 @@ if __name__ == "__main__":
 
 
 # %% [markdown]
-"""
-### RandomCrop — Composing Pad, Sample, and Extract
+r"""
+### RandomCrop: Composing Pad, Sample, and Extract
 
 Now we combine our two helpers into the complete RandomCrop transform.
 The `__call__` method simply orchestrates three clear steps:
 
-```
-Input image ──> _pad_image() ──> _random_crop_region() ──> slice ──> Output
-   (H, W)       (H+2p, W+2p)      (top, left)            (H, W)
-```
+$$\underbrace{\mathbf{I}}_{\mathbb{R}^{H \times W}} \xrightarrow{\text{\_pad\_image}} \underbrace{\mathbf{I}_{\text{pad}}}_{\mathbb{R}^{(H+2p) \times (W+2p)}} \xrightarrow{\text{\_random\_crop\_region}} \underbrace{(\text{top}, \text{left})}_{\text{Sampling}} \xrightarrow{\text{slice}} \underbrace{\mathbf{I}_{\text{crop}}}_{\mathbb{R}^{H \times W}}$$
 
 Each step does ONE thing. The composition function wires them together.
 """
@@ -1138,9 +1119,12 @@ class RandomCrop:
     Args:
         size: Output crop size (int for square, or tuple (H, W))
         padding: Pixels to pad on each side before cropping (default: 4)
+        layout: HW, CHW, or HWC. None uses legacy inference (first dimension
+            <= 4 means CHW). Specify HWC for short images or CHW for > 4 channels.
     """
 
-    def __init__(self, size, padding=4):
+    def __init__(self, size: Union[int, Tuple[int, int]], padding: int = 4,
+                 layout: Optional[str] = None) -> None:
         """
         Initialize RandomCrop.
 
@@ -1148,7 +1132,7 @@ class RandomCrop:
 
         APPROACH:
         1. Convert size to tuple if it's an int (for square crops)
-        2. Store size and padding as instance variables
+        2. Store size, padding, and optional explicit layout as instance variables
 
         EXAMPLE:
         >>> crop = RandomCrop(32, padding=4)  # CIFAR-10 standard
@@ -1156,15 +1140,23 @@ class RandomCrop:
 
         HINT: Handle both int and tuple sizes for flexibility
         """
-        ### BEGIN SOLUTION
+        ### BEGIN SOLUTION role="scaffold"
         if isinstance(size, int):
             self.size = (size, size)
         else:
             self.size = size
+        if layout not in (None, "HW", "CHW", "HWC"):
+            raise ValueError(
+                f"Invalid image layout: {layout}\n"
+                f"  ❌ layout must be HW, CHW, HWC, or None\n"
+                f"  💡 HW is grayscale, CHW is channels-first, and HWC is channels-last\n"
+                f"  🔧 Set layout='HWC' for channels-last images or layout='CHW' for channels-first images"
+            )
+        self.layout = layout
         self.padding = padding
         ### END SOLUTION
 
-    def __call__(self, x):
+    def __call__(self, x: Union[Tensor, np.ndarray]) -> Union[Tensor, np.ndarray]:
         """
         Apply random crop after padding.
 
@@ -1185,7 +1177,7 @@ class RandomCrop:
 
         EXAMPLE:
         >>> crop = RandomCrop(32, padding=4)
-        >>> img = np.random.randn(3, 32, 32)
+        >>> img = rng.standard_normal((3, 32, 32))
         >>> out = crop(img)
         >>> print(out.shape)  # (3, 32, 32)
 
@@ -1194,21 +1186,21 @@ class RandomCrop:
           CHW: padded[:, top:top+h, left:left+w]
           HWC: padded[top:top+h, left:left+w, :]
         """
-        ### BEGIN SOLUTION
+        ### BEGIN SOLUTION role="scaffold"
         is_tensor = isinstance(x, Tensor)
         data = x.data if is_tensor else x
 
         target_h, target_w = self.size
 
         # Step 1: Pad the image (handles format detection internally)
-        padded = _pad_image(data, self.padding)
+        padded = _pad_image(data, self.padding, self.layout)
 
         # Step 2: Determine padded spatial dims and sample crop position
         if data.ndim == 2:
             padded_h, padded_w = padded.shape
             top, left = _random_crop_region(padded_h, padded_w, target_h, target_w)
             cropped = padded[top:top + target_h, left:left + target_w]
-        elif data.shape[0] <= 4:
+        elif self.layout == "CHW" or (self.layout is None and data.shape[0] <= 4):
             # Channels-first: (C, H, W)
             padded_h, padded_w = padded.shape[1], padded.shape[2]
             top, left = _random_crop_region(padded_h, padded_w, target_h, target_w)
@@ -1222,8 +1214,17 @@ class RandomCrop:
         return Tensor(cropped) if is_tensor else cropped
         ### END SOLUTION
 
-#| export
+# %% [markdown]
+"""
+### Compose: Chaining Transforms
 
+Augmentations are rarely used alone. `Compose` takes a list of transforms and
+applies them in order, passing each output to the next, so a pipeline such as
+"flip, then crop" becomes one callable a Dataset can apply in `__getitem__` each time it serves a sample.
+"""
+
+# %% nbgrader={"grade": false, "grade_id": "compose", "solution": false}
+#| export
 class Compose:
     """
     Compose multiple transforms into a pipeline.
@@ -1235,7 +1236,7 @@ class Compose:
         transforms: List of transform callables
     """
 
-    def __init__(self, transforms):
+    def __init__(self, transforms: List[Callable]) -> None:
         """
         Initialize Compose with list of transforms.
 
@@ -1247,7 +1248,7 @@ class Compose:
         """
         self.transforms = transforms
 
-    def __call__(self, x):
+    def __call__(self, x: Union[Tensor, np.ndarray]) -> Union[Tensor, np.ndarray]:
         """Apply all transforms in sequence."""
         for transform in self.transforms:
             x = transform(x)
@@ -1291,12 +1292,12 @@ def test_unit_augmentation():
     crop = RandomCrop(32, padding=4)
 
     # Test with (C, H, W) format (CIFAR-10 style)
-    img_chw = np.random.randn(3, 32, 32)
+    img_chw = rng.standard_normal((3, 32, 32))
     cropped = crop(img_chw)
     assert cropped.shape == (3, 32, 32), f"CHW crop shape wrong: {cropped.shape}"
 
     # Test with (H, W) format
-    img_hw = np.random.randn(28, 28)
+    img_hw = rng.standard_normal((28, 28))
     crop_hw = RandomCrop(28, padding=4)
     cropped_hw = crop_hw(img_hw)
     assert cropped_hw.shape == (28, 28), f"HW crop shape wrong: {cropped_hw.shape}"
@@ -1308,13 +1309,13 @@ def test_unit_augmentation():
         RandomCrop(32, padding=4)
     ])
 
-    img = np.random.randn(3, 32, 32)
+    img = rng.standard_normal((3, 32, 32))
     augmented = transforms(img)
     assert augmented.shape == (3, 32, 32), f"Compose output shape wrong: {augmented.shape}"
 
     # Test 4: Transforms work with Tensor
     print("  Testing Tensor compatibility...")
-    tensor_img = Tensor(np.random.randn(3, 32, 32))
+    tensor_img = Tensor(rng.standard_normal((3, 32, 32)))
 
     flip_result = RandomHorizontalFlip(p=1.0)(tensor_img)
     assert isinstance(flip_result, Tensor), "Flip should return Tensor when given Tensor"
@@ -1406,6 +1407,13 @@ def test_unit_dataloader():
     assert shuffle_features == expected_features, "Shuffle should preserve all data"
     assert no_shuffle_features == expected_features, "No shuffle should preserve all data"
 
+    for invalid_size in (0, -1, 1.5, True):
+        try:
+            DataLoader(dataset, batch_size=invalid_size)
+            assert False, "Invalid batch size must fail at construction"
+        except ValueError:
+            pass
+
     print("✅ DataLoader works correctly!")
 
 if __name__ == "__main__":
@@ -1473,8 +1481,8 @@ if __name__ == "__main__":
 
 
 # %% [markdown]
-"""
-## 🔧 Working with Real Datasets
+r"""
+## 🔧 Integration: Working with Real Datasets
 
 Now that you've built the DataLoader abstraction, you're ready to use it with real data!
 
@@ -1482,65 +1490,78 @@ Now that you've built the DataLoader abstraction, you're ready to use it with re
 
 TinyTorch separates **mechanics** (this module) from **application** (examples/milestones):
 
-```
-Module 05 (DataLoader)          Examples & Milestones
-┌──────────────────────┐       ┌────────────────────────┐
-│ Dataset abstraction  │       │ Real MNIST digits      │
-│ TensorDataset impl   │  ───> │ CIFAR-10 images        │
-│ DataLoader batching  │       │ Custom datasets        │
-│ Shuffle & iteration  │       │ Download utilities     │
-└──────────────────────┘       └────────────────────────┘
-   (Learn mechanics)              (Apply to real data)
-```
+| Layer | Scope | Key Abstractions & Datasets | Systems Purpose |
+| :--- | :--- | :--- | :--- |
+| **Mechanics** | `tinytorch.core.dataloader` | `Dataset`, `TensorDataset`, `DataLoader` | Core iteration, chunking, and memory layout |
+| **Application** | `milestones/` & `datasets/` | `TinyDigits` ($8 \times 8$), MNIST ($28 \times 28$), CIFAR-10 ($32 \times 32 \times 3$) | End-to-end model training workflows |
 
 ### Understanding Image Data
 
 **What does image data actually look like?**
 
-Images are just 2D arrays of numbers (pixels). Here are actual 8×8 handwritten digits:
+Images are 2D arrays of numbers (pixel intensities). Here are actual $8 \times 8$ grayscale handwritten digits:
 
-```
-Digit "5" (8×8):        Digit "3" (8×8):        Digit "8" (8×8):
- 0  0 12 13  5  0  0  0   0  0 11 12  0  0  0  0   0  0 10 14  8  1  0  0
- 0  0 13 15 10  0  0  0   0  2 16 16 16  7  0  0   0  0 16 15 15  9  0  0
- 0  3 15 13 16  7  0  0   0  0  8 16  8  0  0  0   0  0 15  5  5 13  0  0
- 0  8 13  6 15  4  0  0   0  0  0 12 13  0  0  0   0  1 16  5  5 13  0  0
- 0  0  0  6 16  5  0  0   0  0  1 16 15  9  0  0   0  6 16 16 16 16  1  0
- 0  0  5 15 16  9  0  0   0  0 14 16 16 16  7  0   1 16  3  1  1 15  1  0
- 0  0  9 16  9  0  0  0   0  5 16  8  8 16  0  0   0  9 16 16 16 15  0  0
- 0  0  0  0  0  0  0  0   0  3 16 16 16 12  0  0   0  0  0  0  0  0  0  0
-
-Visual representation:
-░█████░          ░█████░          ░█████░
-░█░░░█░          ░░░░░█░          █░░░░█░
-░░░░█░░          ░░███░░          ░█████░
-░░░█░░░          ░░░░█░░          █░░░░█░
-░░█░░░░          ░█████░          ░█████░
-```
+$$\begin{array}{ccc}
+\mathbf{\text{Digit 5}} & \mathbf{\text{Digit 3}} & \mathbf{\text{Digit 8}} \\
+\begin{bmatrix}
+0 & 0 & 12 & 13 & 5 & 0 & 0 & 0 \\
+0 & 0 & 13 & 15 & 10 & 0 & 0 & 0 \\
+0 & 3 & 15 & 13 & 16 & 7 & 0 & 0 \\
+0 & 8 & 13 & 6 & 15 & 4 & 0 & 0 \\
+0 & 0 & 0 & 6 & 16 & 5 & 0 & 0 \\
+0 & 0 & 5 & 15 & 16 & 9 & 0 & 0 \\
+0 & 0 & 9 & 16 & 9 & 0 & 0 & 0 \\
+0 & 0 & 0 & 0 & 0 & 0 & 0 & 0
+\end{bmatrix} &
+\begin{bmatrix}
+0 & 0 & 11 & 12 & 0 & 0 & 0 & 0 \\
+0 & 2 & 16 & 16 & 16 & 7 & 0 & 0 \\
+0 & 0 & 8 & 16 & 8 & 0 & 0 & 0 \\
+0 & 0 & 0 & 12 & 13 & 0 & 0 & 0 \\
+0 & 0 & 1 & 16 & 15 & 9 & 0 & 0 \\
+0 & 0 & 14 & 16 & 16 & 16 & 7 & 0 \\
+0 & 5 & 16 & 8 & 8 & 16 & 0 & 0 \\
+0 & 3 & 16 & 16 & 16 & 12 & 0 & 0
+\end{bmatrix} &
+\begin{bmatrix}
+0 & 0 & 10 & 14 & 8 & 1 & 0 & 0 \\
+0 & 0 & 16 & 15 & 15 & 9 & 0 & 0 \\
+0 & 0 & 15 & 5 & 5 & 13 & 0 & 0 \\
+0 & 1 & 16 & 5 & 5 & 13 & 0 & 0 \\
+0 & 6 & 16 & 16 & 16 & 16 & 1 & 0 \\
+1 & 16 & 3 & 1 & 1 & 15 & 1 & 0 \\
+0 & 9 & 16 & 16 & 16 & 15 & 0 & 0 \\
+0 & 0 & 0 & 0 & 0 & 0 & 0 & 0
+\end{bmatrix}
+\end{array}$$
 
 **Shape transformations in DataLoader:**
 
-```
-Individual Sample (from Dataset):
-  image: (8, 8)      ← Single 8×8 image
-  label: scalar      ← Single digit (0-9)
-
-After DataLoader batching (batch_size=32):
-  images: (32, 8, 8)  ← Stack of 32 images
-  labels: (32,)       ← Array of 32 labels
+$$\begin{aligned}
+\mathbf{\text{Individual Sample (from Dataset):}} \quad & \mathbf{x}_i \in \mathbb{R}^{8 \times 8}, \quad y_i \in \{0, \dots, 9\} \\
+\mathbf{\text{Collated Batch (batch size } B = 32\text{):}} \quad & \mathbf{X}_{\text{batch}} \in \mathbb{R}^{32 \times 8 \times 8}, \quad \mathbf{y}_{\text{batch}} \in \mathbb{R}^{32}
+\end{aligned}$$
 
 This is what your model sees during training!
-```
 
 ### Quick Start with Real Data
 
 **Tiny Datasets (ships with TinyTorch):**
 ```python
-# 8×8 handwritten digits - instant, no downloads!
-import numpy as np
-data = np.load('datasets/tiny/digits_8x8.npz')
-images = Tensor(data['images'])  # (1797, 8, 8)
-labels = Tensor(data['labels'])  # (1797,)
+# 8×8 handwritten digits, ships with TinyTorch, no download
+import pickle
+from pathlib import Path
+
+# You work in modules/05_dataloader/, so resolve the dataset from the project
+# root rather than the current directory (the same approach
+# milestones/04_1998_cnn/01_lecun_tinydigits.py takes).
+project_root = next(p for p in [Path.cwd(), *Path.cwd().parents]
+                    if (p / "datasets" / "tinydigits").is_dir())
+
+with open(project_root / "datasets" / "tinydigits" / "train.pkl", 'rb') as f:
+    data = pickle.load(f)
+images = Tensor(data['images'])  # (1000, 8, 8) float32
+labels = Tensor(data['labels'])  # (1000,) int64
 
 dataset = TensorDataset(images, labels)
 loader = DataLoader(dataset, batch_size=32, shuffle=True)
@@ -1554,8 +1575,9 @@ for batch_images, batch_labels in loader:
 
 **Full Datasets (for serious training):**
 ```python
-# See milestones/03_mlp_revival_1986/ for MNIST download (28×28 images)
-# See milestones/04_cnn_revolution_1998/ for CIFAR-10 download (32×32×3 images)
+# milestones/data_manager.py: DatasetManager.get_mnist() and
+# DatasetManager.get_cifar10() download the full sets
+# milestones/04_1998_cnn/02_lecun_cifar10.py shows them feeding a DataLoader
 ```
 
 ### What You've Accomplished
@@ -1577,254 +1599,12 @@ You've built the **data loading infrastructure** that powers all modern ML:
 
 
 # %% [markdown]
-"""
-## 📊 Systems Analysis - Data Pipeline Performance
-
-**Note:** This section provides performance analysis tools for understanding DataLoader behavior. The analysis functions are defined below but not run automatically. To explore performance characteristics, uncomment and run `analyze_dataloader_performance()` or `analyze_memory_usage()` manually.
-
-Now let's understand data pipeline performance like production ML engineers. Understanding where time and memory go is crucial for building systems that scale.
-
-### The Performance Question: Where Does Time Go?
-
-In a typical training step, time is split between data loading and computation:
-
-```
-Processing Step Breakdown:
-┌─────────────────────────────────────────────────────────────┐
-│ Data Loading             │ Computation                      │
-│ ████████████████         │ ██████████████████████           │
-│ 40ms                     │ 60ms                             │
-└─────────────────────────────────────────────────────────────┘
-              100ms total per step
-
-Bottleneck Analysis:
-- If data loading > computation: "Data starved" (CPU bottleneck)
-- If computation > data loading: "Compute bound" (GPU bottleneck)
-- Ideal: Data loading ≈ computation time (balanced pipeline)
-```
-
-### Memory Scaling: The Batch Size Trade-off
-
-Batch size creates a fundamental trade-off in memory vs efficiency:
-
-```
-Batch Size Impact:
-
-Small Batches (batch_size=8):
-┌─────────────────────────────────────────┐
-│ Memory: 8 × 28 × 28 × 4 bytes = 25KB    │ ← Low memory
-│ Overhead: High (many small batches)     │ ← High overhead
-│ GPU Util: Poor (underutilized)          │ ← Poor efficiency
-└─────────────────────────────────────────┘
-
-Large Batches (batch_size=512):
-┌─────────────────────────────────────────┐
-│ Memory: 512 × 28 × 28 × 4 bytes = 1.6MB │ ← Higher memory
-│ Overhead: Low (fewer large batches)     │ ← Lower overhead
-│ GPU Util: Good (well utilized)          │ ← Better efficiency
-└─────────────────────────────────────────┘
-```
-
-### Shuffling Overhead Analysis
-
-Shuffling seems simple, but let's measure its real cost:
-
-```
-Shuffle Operation Breakdown:
-
-1. Index Generation:    O(n) - create [0, 1, 2, ..., n-1]
-2. Shuffle Operation:   O(n) - randomize the indices
-3. Sample Access:       O(1) per sample - dataset[shuffled_idx]
-
-Memory Impact:
-- No Shuffle: 0 extra memory (sequential access)
-- With Shuffle: 8 bytes × dataset_size (store indices)
-
-For 50,000 samples: 8 × 50,000 = 400KB extra memory
-```
-
-The key insight: shuffling overhead is typically negligible compared to the actual data loading and tensor operations.
-
-### Pipeline Bottleneck Identification
-
-We'll measure three critical metrics:
-
-1. **Throughput**: Samples processed per second
-2. **Memory Usage**: Peak memory during batch loading
-3. **Overhead**: Time spent on data vs computation
-
-These measurements will reveal whether our pipeline is CPU-bound (slow data loading) or compute-bound (slow model).
-"""
-
-# %%
-def analyze_dataloader_performance():
-    """📊 Analyze DataLoader performance characteristics."""
-    print("📊 Analyzing DataLoader Performance...")
-
-    # Create test dataset of varying sizes
-    sizes = [1000, 5000, 10000]
-    batch_sizes = [16, 64, 256]
-
-    print("\n🔍 Batch Size vs Loading Time:")
-
-    for size in sizes:
-        # Create synthetic dataset
-        features = Tensor(np.random.randn(size, 100))  # 100 features
-        labels = Tensor(np.random.randint(0, 10, size))
-        dataset = TensorDataset(features, labels)
-
-        print(f"\nDataset size: {size} samples")
-
-        for batch_size in batch_sizes:
-            # Time data loading
-            loader = DataLoader(dataset, batch_size=batch_size, shuffle=False)
-
-            start_time = time.time()
-            batch_count = 0
-            for batch in loader:
-                batch_count += 1
-            end_time = time.time()
-
-            elapsed = end_time - start_time
-            throughput = size / elapsed if elapsed > 0 else float('inf')
-
-            print(f"  Batch size {batch_size:3d}: {elapsed:.3f}s ({throughput:,.0f} samples/sec)")
-
-    # Analyze shuffle overhead
-    print("\n🔄 Shuffle Overhead Analysis:")
-
-    dataset_size = 10000
-    features = Tensor(np.random.randn(dataset_size, 50))
-    labels = Tensor(np.random.randint(0, 5, dataset_size))
-    dataset = TensorDataset(features, labels)
-
-    batch_size = 64
-
-    # No shuffle
-    loader_no_shuffle = DataLoader(dataset, batch_size=batch_size, shuffle=False)
-    start_time = time.time()
-    batches_no_shuffle = list(loader_no_shuffle)
-    time_no_shuffle = time.time() - start_time
-
-    # With shuffle
-    loader_shuffle = DataLoader(dataset, batch_size=batch_size, shuffle=True)
-    start_time = time.time()
-    batches_shuffle = list(loader_shuffle)
-    time_shuffle = time.time() - start_time
-
-    shuffle_overhead = ((time_shuffle - time_no_shuffle) / time_no_shuffle) * 100
-
-    print(f"  No shuffle: {time_no_shuffle:.3f}s")
-    print(f"  With shuffle: {time_shuffle:.3f}s")
-    print(f"  Shuffle overhead: {shuffle_overhead:.1f}%")
-
-    print("\n💡 Key Insights:")
-    print("• Larger batch sizes reduce per-sample overhead")
-    print("• Shuffle adds minimal overhead for reasonable dataset sizes")
-    print("• Memory usage scales linearly with batch size")
-    print("🚀 Production tip: Balance batch size with GPU memory limits")
-
-
-def analyze_memory_usage():
-    """📊 Analyze memory usage patterns in data loading."""
-    print("\n📊 Analyzing Memory Usage Patterns...")
-
-    # Memory usage estimation
-    def estimate_memory_mb(batch_size, feature_size, dtype_bytes=4):
-        """Estimate memory usage for a batch."""
-        return (batch_size * feature_size * dtype_bytes) / (1024 * 1024)
-
-    print("\n💾 Memory Usage by Batch Configuration:")
-
-    feature_sizes = [784, 3072, 50176]  # MNIST, CIFAR-10, ImageNet-like
-    feature_names = ["MNIST (28×28)", "CIFAR-10 (32×32×3)", "ImageNet (224×224×1)"]
-    batch_sizes = [1, 32, 128, 512]
-
-    for feature_size, name in zip(feature_sizes, feature_names):
-        print(f"\n{name}:")
-        for batch_size in batch_sizes:
-            memory_mb = estimate_memory_mb(batch_size, feature_size)
-            print(f"  Batch {batch_size:3d}: {memory_mb:6.1f} MB")
-
-    print("\n🎯 Memory Trade-offs:")
-    print("• Larger batches: More memory, better GPU utilization")
-    print("• Smaller batches: Less memory, more noisy gradients")
-    print("• Sweet spot: Usually 32-128 depending on model size")
-
-    # Demonstrate actual memory usage with our tensors
-    print("\n🧪 Actual Tensor Memory Usage:")
-
-    # Create different sized tensors
-    tensor_small = Tensor(np.random.randn(32, 784))    # Small batch
-    tensor_large = Tensor(np.random.randn(512, 784))   # Large batch
-
-    # Measure actual memory (data array + object overhead)
-    small_bytes = tensor_small.data.nbytes
-    large_bytes = tensor_large.data.nbytes
-
-    # Also measure Python object overhead
-    small_total = sys.getsizeof(tensor_small.data) + sys.getsizeof(tensor_small)
-    large_total = sys.getsizeof(tensor_large.data) + sys.getsizeof(tensor_large)
-
-    print("  Small batch (32×784):")
-    print(f"    - Data only: {small_bytes / 1024:.1f} KB")
-    print(f"    - With object overhead: {small_total / 1024:.1f} KB")
-    print("  Large batch (512×784):")
-    print(f"    - Data only: {large_bytes / 1024:.1f} KB")
-    print(f"    - With object overhead: {large_total / 1024:.1f} KB")
-    print(f"  Ratio: {large_bytes / small_bytes:.1f}× (data scales linearly)")
-
-    print("\n🎯 Memory Optimization Tips:")
-    print("• Object overhead becomes negligible with larger batches")
-    print("• Use float32 instead of float64 to halve memory usage")
-    print("• Consider gradient accumulation for effective larger batches")
-
-
-def analyze_collation_overhead():
-    """📊 Analyze the cost of collating samples into batches."""
-    print("\n📊 Analyzing Collation Overhead...")
-
-    # Test different batch sizes to see collation cost
-    dataset_size = 1000
-    feature_size = 100
-    features = Tensor(np.random.randn(dataset_size, feature_size))
-    labels = Tensor(np.random.randint(0, 10, dataset_size))
-    dataset = TensorDataset(features, labels)
-
-    print("\n⚡ Collation Time by Batch Size:")
-
-    for batch_size in [8, 32, 128, 512]:
-        loader = DataLoader(dataset, batch_size=batch_size, shuffle=False)
-
-        start_time = time.time()
-        for batch in loader:
-            pass  # Just iterate, measuring collation overhead
-        total_time = time.time() - start_time
-
-        batches = len(loader)
-        time_per_batch = (total_time / batches) * 1000  # Convert to ms
-
-        print(f"  Batch size {batch_size:3d}: {time_per_batch:.2f}ms per batch ({batches} batches total)")
-
-    print("\n💡 Collation Insights:")
-    print("• Larger batches take longer to collate (more np.stack operations)")
-    print("• But fewer large batches are more efficient than many small ones")
-    print("• Optimal: Balance between batch size and iteration overhead")
-
-
-# Run the systems analysis (uncomment to run)
-# if __name__ == "__main__":
-#     analyze_dataloader_performance()
-#     analyze_memory_usage()
-#     analyze_collation_overhead()
-
-# %% [markdown]
-"""
-## ⚠️ Common Pitfalls and Best Practices
+r"""
+### Common Pitfalls and Best Practices
 
 Before we move to integration testing, let's cover common mistakes students and practitioners make with data loading:
 
-### ⚠️ Common Mistakes to Avoid
+### Common Mistakes to Avoid
 
 **1. Forgetting to Shuffle Training Data**
 ```python
@@ -1835,7 +1615,7 @@ train_loader = DataLoader(train_dataset, batch_size=32, shuffle=False)
 train_loader = DataLoader(train_dataset, batch_size=32, shuffle=True)
 val_loader = DataLoader(val_dataset, batch_size=32, shuffle=False)
 ```
-**Why it matters:** Without shuffling, your model sees the same batch combinations every epoch, leading to overfitting to batch-specific patterns rather than general patterns.
+**Why it matters:** Without shuffling, your model sees the same batch combinations every epoch, which can introduce ordering effects. Shuffling does not by itself prevent overfitting.
 
 **2. Batch Size Too Large (Out of Memory)**
 ```python
@@ -1852,14 +1632,14 @@ loader = DataLoader(dataset, batch_size=32)    # Safe starting point
 ```python
 # ❌ WRONG - Validation data leaking into training
 all_data = dataset
-train_loader = DataLoader(all_data, shuffle=True)  # No split!
+train_loader = DataLoader(all_data, batch_size=32, shuffle=True)  # No split!
 
 # ✅ CORRECT - Separate train and validation
 train_size = int(0.8 * len(dataset))
-train_data = dataset[:train_size]
-val_data = dataset[train_size:]
-train_loader = DataLoader(train_data, shuffle=True)
-val_loader = DataLoader(val_data, shuffle=False)
+train_data = TensorDataset(images[:train_size], labels[:train_size])
+val_data = TensorDataset(images[train_size:], labels[train_size:])
+train_loader = DataLoader(train_data, batch_size=32, shuffle=True)
+val_loader = DataLoader(val_data, batch_size=32, shuffle=False)
 ```
 **Why it matters:** Using the same data for training and validation gives falsely optimistic performance metrics.
 
@@ -1875,19 +1655,16 @@ def forward(self, x):
     # Don't hardcode: batch_size = 128  # ❌ Breaks on last batch
 ```
 
-### 🚀 Best Practices for Production
+### Best Practices for Production
 
 **1. Batch Size Selection Strategy**
-```
-Start with: 32 (almost always works)
-↓
-Monitor GPU memory usage
-↓
-If memory < 80%: double to 64
-If memory > 90%: keep at 32
-↓
-Repeat until you find the sweet spot (usually 32-256)
-```
+
+| Step | Action | Decision Criterion | Target Outcome |
+| :---: | :--- | :--- | :--- |
+| **1** | **Initialize Baseline** | Start at $B = 32$ | Safe baseline for modern accelerators |
+| **2** | **Profile Resident Memory** | Measure peak allocator footprint | Determine device memory headroom |
+| **3** | **Scale Batch Dimension** | Memory $< 75\% \implies B \leftarrow 2B$<br>Memory $> 85\% \implies$ keep or reduce | Maximize compute density while avoiding OOM |
+| **4** | **Convergence Tuning** | Adjust learning rate proportionally ($\eta \propto \sqrt{B}$ or $B$) | Maintain optimization stability |
 
 **2. Data Augmentation Placement**
 - **Option A:** In Dataset's `__getitem__` (random crop, flip, etc.)
@@ -1909,26 +1686,24 @@ These patterns will save you hours of debugging and help you build robust data p
 
 # %% [markdown]
 """
-## 🔧 Integration: Bringing It Together
+### Bringing It Together
 
 Let's test how our DataLoader integrates with a complete training workflow, simulating real ML pipeline usage.
 """
 
 # %% [markdown]
 """
-### 🧪 Integration Test: Training Workflow
-
-Let's test how our DataLoader integrates with a complete training workflow, simulating real ML pipeline usage.
+### 🧪 Unit Test: Training Workflow
 
 **What we're testing**: Complete training loop with train/val split
 **Why it matters**: DataLoader must work seamlessly in real training pipelines
 **Expected**: All samples processed correctly with proper batch shapes
 """
 
-# %% nbgrader={"grade": false, "grade_id": "integration-test", "solution": true}
+# %% nbgrader={"grade": false, "grade_id": "integration-test", "solution": false}
 def test_unit_training_integration():
     """🧪 Test DataLoader integration with training workflow."""
-    print("🧪 Integration Test: Training Workflow...")
+    print("🧪 Unit Test: Training Workflow...")
 
     # Create a realistic dataset
     num_samples = 1000
@@ -1936,14 +1711,13 @@ def test_unit_training_integration():
     num_classes = 5
 
     # Synthetic classification data
-    features = Tensor(np.random.randn(num_samples, num_features))
-    labels = Tensor(np.random.randint(0, num_classes, num_samples))
+    features = Tensor(rng.standard_normal((num_samples, num_features)))
+    labels = Tensor(rng.integers(0, num_classes, num_samples))
 
     dataset = TensorDataset(features, labels)
 
     # Create train/val splits
     train_size = int(0.8 * len(dataset))
-    val_size = len(dataset) - train_size
 
     # Manual split (in production, you'd use proper splitting utilities)
     train_indices = list(range(train_size))
@@ -2000,6 +1774,241 @@ if __name__ == "__main__":
     test_unit_training_integration()
 
 # %% [markdown]
+r"""
+## 📊 Systems Analysis: Data Pipeline Performance
+
+Now let's understand data pipeline performance like production ML engineers. Understanding where time and memory go is crucial for building systems that scale.
+
+<p align="center">
+  <img src="dataloader_copies_pipeline.svg" width="680" alt="Host Memory Copies vs Pinned DMA Double-Buffering">
+</p>
+
+### The Performance Question: Where Does Time Go?
+
+In a typical training step, time is split between host data preparation and accelerator computation:
+
+$$T_{\text{step}} = T_{\text{load}} + T_{\text{compute}}$$
+
+| Pipeline Regime | Latency Relation | System Bottleneck | Mitigation Strategy |
+| :--- | :--- | :--- | :--- |
+| **Data-Starved (I/O Bound)** | $T_{\text{load}} > T_{\text{compute}}$ | Host CPU / Disk I/O | Prefetching, background workers, and page-locked host buffers the accelerator can copy from without the CPU staging it first |
+| **Compute-Bound** | $T_{\text{compute}} > T_{\text{load}}$ | Accelerator arithmetic units | Mixed-precision (FP16/BF16), and merging several small operations into one pass over the data so it is read once instead of repeatedly |
+| **Balanced Pipeline** | $T_{\text{load}} \approx T_{\text{compute}}$ | Overlapped Execution | Full saturation of both CPU pipeline and GPU compute |
+
+### Memory Scaling: The Batch Size Trade-off
+
+Batch size creates a fundamental trade-off in resident memory versus hardware execution efficiency:
+
+$$\text{Batch Memory Footprint} = B \times H \times W \times C \times 4\text{ bytes (float32)}$$
+
+Sizes below are decimal, so $1\text{ KB} = 10^3$ bytes and $1\text{ MB} = 10^6$ bytes. Every table and analysis cell in this module uses that convention.
+
+| Batch Size $B$ | Memory Footprint | Bytes per Batch | Host Loop Overhead | Accelerator Utilization |
+| :---: | :---: | :---: | :--- | :--- |
+| **$B = 8$** | $25.1\text{ KB}$ | $8 \times 3{,}136\text{ B}$ | High (many tiny host iterations) | Low (most arithmetic units sit idle) |
+| **$B = 64$** | $200.7\text{ KB}$ | $64 \times 3{,}136\text{ B}$ | Moderate (balanced loop overhead) | High (enough parallel work to keep the accelerator's compute units busy) |
+| **$B = 512$** | $1.61\text{ MB}$ | $512 \times 3{,}136\text{ B}$ | Minimal (few large matrix multiplications) | Maximum (saturates peak memory bandwidth) |
+
+### Shuffling Overhead Analysis
+
+Shuffling seems simple, but let's measure its real systems cost:
+
+| Operation | Complexity | Memory Allocation | Implementation Mechanism |
+| :--- | :---: | :---: | :--- |
+| **1. Index Generation** | $O(N)$ | $\approx 36 N\text{ bytes}$ | Allocates `list(range(N))` in CPython |
+| **2. Fisher-Yates Shuffle** | $O(N)$ | $0\text{ bytes}$ | In-place random pointer swapping |
+| **3. Sample Access** | $O(1)$ | $0\text{ bytes}$ | Fast pointer index into memory |
+| **4. Collation Buffer** | $O(B \times D)$ | $4 B D\text{ bytes}$ | Contiguous float32 array allocated per batch |
+
+For $50,000$ samples: approximately $36 \times 50,000 \approx 1.8\text{ MB}$ for indices, which is negligible compared to model parameters and feature tensors.
+
+### Pipeline Bottleneck Identification
+
+We'll measure three critical metrics:
+
+1. **Throughput**: Samples processed per second
+2. **Memory Usage**: Peak memory during batch loading
+3. **Overhead**: Time spent on data vs computation
+
+These measurements will reveal whether our pipeline is CPU-bound (slow data loading) or compute-bound (slow model).
+"""
+
+# %%
+def analyze_dataloader_performance():
+    """📊 Analyze DataLoader performance characteristics."""
+    print("📊 Analyzing DataLoader Performance...")
+
+    # Create test dataset of varying sizes
+    sizes = [1000, 5000, 10000]
+    batch_sizes = [16, 64, 256]
+
+    print("\n🔍 Batch Size vs Loading Time:")
+
+    for size in sizes:
+        # Create synthetic dataset
+        features = Tensor(rng.standard_normal((size, 100)))  # 100 features
+        labels = Tensor(rng.integers(0, 10, size))
+        dataset = TensorDataset(features, labels)
+
+        print(f"\nDataset size: {size} samples")
+
+        for batch_size in batch_sizes:
+            # Time data loading
+            loader = DataLoader(dataset, batch_size=batch_size, shuffle=False)
+
+            start_time = time.perf_counter()
+            batch_count = 0
+            for batch in loader:
+                batch_count += 1
+            end_time = time.perf_counter()
+
+            elapsed = end_time - start_time
+            throughput = f"{size / elapsed:,.0f} samples/sec" if elapsed > 0 else "throughput unmeasurable"
+
+            print(f"  Batch size {batch_size:3d}: {elapsed:.3f}s ({throughput})")
+
+    # Analyze shuffle overhead
+    print("\n🔄 Shuffle Overhead Analysis:")
+
+    dataset_size = 10000
+    features = Tensor(rng.standard_normal((dataset_size, 50)))
+    labels = Tensor(rng.integers(0, 5, dataset_size))
+    dataset = TensorDataset(features, labels)
+
+    batch_size = 64
+
+    # No shuffle
+    loader_no_shuffle = DataLoader(dataset, batch_size=batch_size, shuffle=False)
+    start_time = time.perf_counter()
+    batches_no_shuffle = list(loader_no_shuffle)
+    time_no_shuffle = time.perf_counter() - start_time
+
+    # With shuffle
+    loader_shuffle = DataLoader(dataset, batch_size=batch_size, shuffle=True)
+    start_time = time.perf_counter()
+    batches_shuffle = list(loader_shuffle)
+    time_shuffle = time.perf_counter() - start_time
+
+    print(f"  No shuffle: {time_no_shuffle:.3f}s")
+    print(f"  With shuffle: {time_shuffle:.3f}s")
+    if time_no_shuffle > 0 and time_shuffle > 0:
+        shuffle_overhead = ((time_shuffle - time_no_shuffle) / time_no_shuffle) * 100
+        print(f"  Shuffle overhead: {shuffle_overhead:.1f}%")
+    else:
+        print("  Shuffle overhead: unmeasurable (nonpositive clock interval)")
+
+    print("\n💡 Key Insights:")
+    print("• Larger batch sizes reduce per-sample overhead")
+    print("• Shuffle adds minimal overhead for reasonable dataset sizes")
+    print("• Memory usage scales linearly with batch size")
+    print("🚀 Production tip: Balance batch size with GPU memory limits")
+
+
+def analyze_memory_usage():
+    """📊 Analyze memory usage patterns in data loading."""
+    print("\n📊 Analyzing Memory Usage Patterns...")
+
+    # Memory usage estimation
+    def estimate_memory_mb(batch_size, feature_size, dtype_bytes=4):
+        """Estimate memory usage for a batch, in decimal MB (1 MB = 10^6 bytes)."""
+        return (batch_size * feature_size * dtype_bytes) / 1_000_000
+
+    # Units: this module reports decimal KB/MB (10^3 / 10^6 bytes) everywhere,
+    # matching the batch-memory table in the systems section above.
+    print("\n💾 Memory Usage by Batch Configuration (decimal MB, 1 MB = 10^6 B):")
+
+    feature_sizes = [784, 3072, 150528]  # MNIST, CIFAR-10, ImageNet-like
+    feature_names = ["MNIST (28×28)", "CIFAR-10 (32×32×3)", "ImageNet (224×224×3)"]
+    batch_sizes = [1, 32, 128, 512]
+
+    for feature_size, name in zip(feature_sizes, feature_names):
+        print(f"\n{name}:")
+        for batch_size in batch_sizes:
+            memory_mb = estimate_memory_mb(batch_size, feature_size)
+            print(f"  Batch {batch_size:3d}: {memory_mb:6.1f} MB")
+
+    print("\n🎯 Memory Trade-offs:")
+    print("• Larger batches: More memory, better GPU utilization")
+    print("• Smaller batches: Less memory, more noisy gradients")
+    print("• Sweet spot: Usually 32-128 depending on model size")
+
+    # Demonstrate actual memory usage with our tensors
+    print("\n🧪 Actual Tensor Memory Usage:")
+
+    # Create different sized tensors
+    tensor_small = Tensor(rng.standard_normal((32, 784)))    # Small batch
+    tensor_large = Tensor(rng.standard_normal((512, 784)))   # Large batch
+
+    # Measure actual memory (data array + object overhead)
+    small_bytes = tensor_small.data.nbytes
+    large_bytes = tensor_large.data.nbytes
+
+    # Also measure Python object overhead
+    small_total = sys.getsizeof(tensor_small.data) + sys.getsizeof(tensor_small)
+    large_total = sys.getsizeof(tensor_large.data) + sys.getsizeof(tensor_large)
+
+    print("  Small batch (32×784):")
+    print(f"    - Data only: {small_bytes / 1000:.1f} KB")
+    print(f"    - With object overhead: {small_total / 1000:.1f} KB")
+    print("  Large batch (512×784):")
+    print(f"    - Data only: {large_bytes / 1000:.1f} KB")
+    print(f"    - With object overhead: {large_total / 1000:.1f} KB")
+    print(f"  Ratio: {large_bytes / small_bytes:.1f}× (data scales linearly)")
+
+    print("\n🎯 Memory Optimization Tips:")
+    print("• Object overhead becomes negligible with larger batches")
+    print("• Use float32 instead of float64 to halve memory usage")
+    print("• Consider gradient accumulation for effective larger batches")
+
+
+def analyze_collation_overhead():
+    """📊 Analyze the cost of collating samples into batches."""
+    print("\n📊 Analyzing Collation Overhead...")
+
+    # Test different batch sizes to see collation cost
+    dataset_size = 1000
+    feature_size = 100
+    features = Tensor(rng.standard_normal((dataset_size, feature_size)))
+    labels = Tensor(rng.integers(0, 10, dataset_size))
+    dataset = TensorDataset(features, labels)
+
+    print("\n⚡ Collation Time by Batch Size:")
+
+    # _collate_batch calls np.stack once per tensor position, so the number of
+    # calls per batch is fixed by the sample shape, not by the batch size.
+    stacks_per_batch = len(dataset[0])
+
+    for batch_size in [8, 32, 128, 512]:
+        loader = DataLoader(dataset, batch_size=batch_size, shuffle=False)
+
+        start_time = time.perf_counter()
+        for batch in loader:
+            pass  # Just iterate, measuring collation overhead
+        total_time = time.perf_counter() - start_time
+
+        batches = len(loader)
+        time_per_batch = (total_time / batches) * 1000  # Convert to ms
+        stack_calls = stacks_per_batch * batches
+        bytes_per_stack = batch_size * feature_size * 4
+
+        print(f"  Batch size {batch_size:3d}: {time_per_batch:.2f}ms per batch "
+              f"({batches} batches, {stack_calls} np.stack calls, "
+              f"{bytes_per_stack:,}B per feature stack)")
+
+    print("\n💡 Collation Insights:")
+    print(f"• np.stack runs once per tensor position ({stacks_per_batch} calls per batch) at every batch size")
+    print("• Larger batches therefore make FEWER total stack calls, not more")
+    print("• Per-batch time still rises, because each stack copies proportionally more bytes")
+    print("• Optimal: Balance between batch size and iteration overhead")
+
+
+
+if __name__ == "__main__":
+    analyze_dataloader_performance()
+    analyze_memory_usage()
+    analyze_collation_overhead()
+
+# %% [markdown]
 """
 ## 🧪 Module Integration Test
 
@@ -2045,13 +2054,18 @@ def test_module():
     ])
 
     # Simulate CIFAR-style images (C, H, W)
-    images = np.random.randn(100, 3, 8, 8)
-    labels = np.random.randint(0, 10, 100)
+    images = rng.standard_normal((100, 3, 8, 8))
+    labels = rng.integers(0, 10, 100)
 
-    # Apply augmentation manually (how you'd use in practice)
-    augmented_images = np.array([train_transforms(img) for img in images])
+    # Transform on every access, so each epoch can see fresh random views.
+    class AugmentedDataset(Dataset):
+        def __len__(self):
+            return len(images)
 
-    dataset = TensorDataset(Tensor(augmented_images), Tensor(labels))
+        def __getitem__(self, idx):
+            return Tensor(train_transforms(images[idx])), Tensor(labels[idx])
+
+    dataset = AugmentedDataset()
     loader = DataLoader(dataset, batch_size=16, shuffle=True)
 
     batch_count = 0
@@ -2067,12 +2081,12 @@ def test_module():
     print("Run: tito module complete 05")
 
 # %% [markdown]
-"""
+r"""
 ## 🤔 ML Systems Reflection Questions
 
 Answer these to deepen your understanding of data loading and its systems implications:
 
-### 1. The Batch Memory Budget
+### Question 1: The Batch Memory Budget
 **Question**: You're loading a large image dataset. Each image is a tensor of shape (3, 224, 224) stored as float32 (4 bytes per value). Your batch size is 256.
 
 - How much memory does one image require? _____
@@ -2089,45 +2103,40 @@ Answer these to deepen your understanding of data loading and its systems implic
 
 ---
 
-### 2. To Shuffle or Not to Shuffle?
+### Question 2: To Shuffle or Not to Shuffle?
 **Question**: You're training on a medical dataset where samples are ordered by patient (first 1000 samples = Patient A, next 1000 = Patient B, etc.). Consider these scenarios:
 
-**Scenario 1: Training with shuffle=True**
-```
-Epoch 1 batches: [Patient B, Patient C, Patient A, Patient D...]
-Epoch 2 batches: [Patient D, Patient A, Patient C, Patient B...]
-```
-
-**Scenario 2: Training with shuffle=False**
-```
-Epoch 1 batches: [Patient A, Patient A, Patient A, Patient B...]
-Epoch 2 batches: [Patient A, Patient A, Patient A, Patient B...]
-```
+| Scenario | Epoch 1 Batch Composition | Epoch 2 Batch Composition | Empirical Risk |
+| :--- | :--- | :--- | :--- |
+| **Scenario 1: `shuffle=True`** | $[\text{Pt B}, \text{Pt C}, \text{Pt A}, \dots]$ | $[\text{Pt D}, \text{Pt A}, \text{Pt C}, \dots]$ | Uniform patient distribution per gradient step |
+| **Scenario 2: `shuffle=False`** | $[\text{Pt A}, \text{Pt A}, \text{Pt A}, \dots]$ | $[\text{Pt A}, \text{Pt A}, \text{Pt A}, \dots]$ | High ordering bias; late batches can overwrite what early ones taught |
 
 **What happens in Scenario 2?**
 - The model sees 30+ batches of only Patient A's data first
 - It might overfit to Patient A's specific characteristics
 - Early batches update weights strongly toward Patient A's patterns
-- This is called "catastrophic learning" of patient-specific features
+- This is ordering bias, and in the extreme the last patient's batches overwrite what the first patient's batches taught, a failure mode known as catastrophic forgetting
 
 **Your DataLoader's shuffle prevents this by mixing patients in every batch!**
 
-**Systems insight**: Shuffling isn't just about randomness-it's about ensuring the model sees representative samples in every batch, preventing order-dependent biases.
+**Systems insight**: Shuffling isn't just about randomness. It's about ensuring the model sees representative samples in every batch, preventing order-dependent biases.
 
 ---
 
-### 3. Data Loading Bottlenecks
+### Question 3: Data Loading Bottlenecks
 **Question**: Your program reports these timings per batch:
 
-```
-Data loading:    45ms
-Computation:     75ms
-Total:          120ms
-```
+| Component | Measured Latency | Fractional Time | Primary System Source |
+| :--- | :---: | :---: | :--- |
+| **Data Loading** | $45\text{ ms}$ | $37.5\%$ | Disk I/O, image decoding, augmentation, collation |
+| **Model Computation** | $75\text{ ms}$ | $62.5\%$ | Matrix multiplication forward and backward pass |
+| **Total Step** | $120\text{ ms}$ | $100.0\%$ | End-to-end iteration latency |
 
-**Where's the bottleneck?** Data loading takes 37.5% of the time!
+**Where's the bottleneck?** Apply the pipeline-regime table from the systems section above. Here $T_{\text{compute}} = 75\text{ ms} > T_{\text{load}} = 45\text{ ms}$, so this step is **compute-bound**, not data-starved. Data loading is not the bottleneck.
 
-**What's causing it?**
+**So how much is the data pipeline worth?** It owns 37.5% of every step, and that fraction is the ceiling on what any data-loading optimization can return. Overlap the load perfectly with compute and the step falls from 120 ms to 75 ms, a 1.6x speedup. No amount of prefetching beats that, because the 75 ms of compute never goes away.
+
+**What makes up that 37.5%?**
 - Disk I/O: Reading images from storage
 - Decompression: JPEG/PNG decoding
 - Augmentation: Random crops, flips, color jitter
@@ -2140,7 +2149,7 @@ Total:          120ms
 # While the current batch is being processed, load the next batch
 DataLoader(..., num_workers=4)  # PyTorch feature
 ```
-Result: Data loading and compute overlap, ~30% speedup
+Result: Data loading and compute overlap, so the step approaches 75 ms, the 1.6x ceiling
 
 **Option 2: Cache decoded images in memory**
 ```python
@@ -2149,9 +2158,8 @@ cached_dataset = [decode_image(path) for path in paths]
 ```
 Result: Eliminate repeated decode overhead
 
-**Option 3: Use faster image formats**
-- Replace JPEG (slow decode) with WebP (fast decode)
-- Or pre-convert to NumPy .npy files (fastest)
+**Option 3: Skip decoding entirely**
+- Pre-convert images to NumPy .npy files, which load straight into an array with no decode step
 
 **In your implementation:** You used TensorDataset with pre-loaded tensors, avoiding I/O entirely! This is why research code often loads MNIST/CIFAR-10 fully into memory.
 
@@ -2159,7 +2167,7 @@ Result: Eliminate repeated decode overhead
 
 ---
 
-### 4. Memory Explosion with Large Datasets
+### Question 4: Memory Explosion with Large Datasets
 **Question**: You're training on 100GB of high-resolution medical scans. Your DataLoader code:
 
 ```python
@@ -2201,7 +2209,7 @@ loader = DataLoader(dataset, batch_size=32)
 
 ---
 
-### 5. The Shuffle Memory Trap
+### Question 5: The Shuffle Memory Trap
 **Question**: You implement shuffling like this:
 
 ```python
@@ -2216,30 +2224,26 @@ def __iter__(self):
 
 **For a 50GB dataset, this requires 50GB RAM just to shuffle!**
 
-**Your implementation is smarter:**
-```python
-def __iter__(self):
-    # ✅ Only shuffle INDICES (tiny memory footprint)
-    indices = list(range(len(self.dataset)))  # Just integers!
-    random.shuffle(indices)  # Shuffles integers, not data
-
-    for i in range(0, len(indices), self.batch_size):
-        batch_indices = indices[i:i + self.batch_size]
-        batch = [self.dataset[idx] for idx in batch_indices]  # Load only batch
-        yield self._collate_batch(batch)
-```
+**Your implementation is smarter:** it never shuffles the data at all. It
+shuffles a list of *integer indices*, then walks that list a batch at a time,
+fetching only the samples in the current batch from the dataset. The 50 GB
+never has to be resident; only `batch_size` samples are, plus a list of
+integers whose size is independent of how large each sample is.
 
 **Memory usage:**
 - Bad shuffle: 50GB (all samples in memory)
-- Your shuffle: 400KB (50M indices × 8 bytes each)
+- Your shuffle: approximately 1.8GB (50M Python list entries × ~36 bytes each)
 
-**Why this matters:** You can shuffle 100 million samples using just 800MB of RAM!
+**Why this matters:** Indices are smaller than images, but not free: 100 million
+Python list entries require approximately 3.6GB on typical 64-bit CPython.
+A NumPy int64 index array would use 800MB; our implementation uses a Python list.
+The list is allocated even when `shuffle=False`.
 
-**Systems insight**: Shuffle indices, not data. This is a classic systems pattern-operate on lightweight proxies (indices) rather than expensive objects (actual data).
+**Systems insight**: Shuffle indices, not data. This is a classic systems pattern, operating on lightweight proxies (indices) rather than expensive objects (actual data).
 
 ---
 
-### Bonus Challenge: Data Pipeline Design Patterns
+### Bonus Question: Data Pipeline Design Patterns
 
 Your DataLoader implements three fundamental patterns:
 
@@ -2261,7 +2265,7 @@ DataLoader: HOW to group samples into batches
 Training:   WHAT to do with batches
 ```
 
-These patterns are why PyTorch's DataLoader scales from 1,000 samples (your laptop) to 1 billion samples (Google's TPU pods) using the same API!
+These patterns are why the same DataLoader API works whether the dataset holds a thousand samples or far more than fits in memory. Nothing in the interface depends on the dataset's size, because `Dataset` only ever promises one sample at a time.
 """
 
 # %% [markdown]
@@ -2272,7 +2276,7 @@ These patterns are why PyTorch's DataLoader scales from 1,000 samples (your lapt
 
 **Why it matters:** Your DataLoader transforms scattered data into organized learning batches.
 Every neural network training loop uses this exact pattern to feed data efficiently to the model.
-The fact that it handles shuffling, batching, and iteration means you've built something production-ready.
+Its batching and iteration interface follows the same pattern used by production frameworks.
 
 Your DataLoader is ready to power neural network training!
 """
@@ -2284,7 +2288,7 @@ def demo_dataloader():
     print("=" * 45)
 
     # Create a dataset
-    X = Tensor(np.random.randn(100, 64))
+    X = Tensor(rng.standard_normal((100, 64)))
     y = Tensor(np.arange(100))
     dataset = TensorDataset(X, y)
 
@@ -2322,26 +2326,25 @@ Congratulations! You've built a complete data loading pipeline for ML training!
 
 ### Systems Insights Discovered
 - **Batch size directly impacts memory usage and training throughput**
-- **Shuffling adds minimal overhead but prevents overfitting patterns**
+- **Shuffling changes batch composition and reduces ordering effects**
 - **Data loading can become a bottleneck without proper optimization**
 - **Memory usage scales linearly with batch size and feature dimensions**
 
-### Ready for Next Steps
-Your DataLoader implementation enables efficient training of CNNs and larger models with proper data pipeline management.
-Export with: `tito module complete 05`
-
-**Apply your knowledge:**
-- Milestone 03: Train MLP on real MNIST digits
-- Milestone 04: Train CNN on CIFAR-10 images
-
-**Then continue with:** Module 09 (Convolutions) for Conv2d layers!
-
-### Real-World Connection
-You've implemented the same patterns used in:
+The same patterns appear in:
 - **PyTorch's DataLoader**: Same interface design for batching and shuffling
 - **TensorFlow's Dataset API**: Similar abstraction for data pipeline optimization
 - **Production ML**: Essential for handling large-scale training efficiently
 - **Research**: Standard foundation for all deep learning experiments
 
-Your data loading pipeline is now ready to power neural network training!
+### Ready for Next Steps
+Your DataLoader implementation enables efficient training of CNNs and larger models with proper data pipeline management.
+Your data pipeline is the input side of every training loop you will write.
+
+Apply your knowledge:
+- Milestone 03: Train MLP on TinyDigits
+- Milestone 04: Train CNN on CIFAR-10 images
+
+Export with: `tito module complete 05`
+
+**Next**: Module 06 will add autograd, so the batches you just built can actually drive learning!
 """

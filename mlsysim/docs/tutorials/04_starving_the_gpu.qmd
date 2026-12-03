@@ -1,0 +1,298 @@
+---
+title: "Starving the GPU"
+subtitle: "The GPU is ready for the next batch. The CPU is still decoding JPEGs."
+description: "Discover that the data pipeline, not the GPU, is often the binding constraint in training. Use DataModel and TransformationModel to find the crossover where CPU preprocessing stalls the accelerator."
+categories: ["data", "intermediate"]
+---
+
+```{python}
+#| echo: false
+#| output: false
+import mlsysim  # installed via `pip install mlsysim` (see workflow)
+from mlsysim.solvers import SingleNodeModel, DataModel, TransformationModel
+from mlsysim.core.units import Q_
+
+Engine = mlsysim.Engine
+_model = mlsysim.Models.Vision.ResNet50
+_hw = mlsysim.Hardware.Cloud.A100
+_sn = SingleNodeModel()
+_dm = DataModel()
+_tm = TransformationModel()
+
+_bs = 256
+_sample_size = Q_("500 KB")
+_worker_bw = Q_("250 MB/s")
+_n_workers = 8
+_cpu_tp = Q_("2 GB/s")
+
+_prof = _sn.solve(model=_model, hardware=_hw, batch_size=_bs, precision="fp16")
+_gpu_ms = _prof.latency.to("ms").magnitude
+_gpu_tp = _prof.throughput.magnitude
+
+_step_s = _prof.latency.to("s").magnitude
+_data_gb = (_bs * _sample_size.to("GB")).magnitude
+_demand_rate = Q_(_data_gb / _step_s, "GB/s")
+_data_res = _dm.solve(workload_data_rate=_demand_rate, hardware=_hw)
+
+_trans_res = _tm.solve(
+    batch_size=_bs,
+    sample_size_bytes=_sample_size,
+    cpu_throughput=_cpu_tp,
+    accelerator_step_time=_prof.latency,
+)
+_cpu_ms = _trans_res.transform_time.to("ms").magnitude
+_gpu_util_pct = _trans_res.accelerator_utilization * 100
+_gpu_idle_pct = 100 - _gpu_util_pct
+_slowdown = _trans_res.slowdown_factor
+_eff_tp = (_cpu_tp / _sample_size).to("1/s").magnitude
+
+_p1 = _sn.solve(model=_model, hardware=_hw, batch_size=1, precision="fp16")
+_t1 = _tm.solve(batch_size=1, sample_size_bytes=_sample_size, cpu_throughput=_cpu_tp, accelerator_step_time=_p1.latency)
+_p1024 = _sn.solve(model=_model, hardware=_hw, batch_size=1024, precision="fp16")
+_t1024 = _tm.solve(batch_size=1024, sample_size_bytes=_sample_size, cpu_throughput=_cpu_tp, accelerator_step_time=_p1024.latency)
+
+_p512 = _sn.solve(model=_model, hardware=_hw, batch_size=512, precision="fp16")
+_u_w8 = _tm.solve(batch_size=512, sample_size_bytes=_sample_size, cpu_throughput=Q_("2000 MB/s"), accelerator_step_time=_p512.latency).accelerator_utilization
+_u_w16 = _tm.solve(batch_size=512, sample_size_bytes=_sample_size, cpu_throughput=Q_("4000 MB/s"), accelerator_step_time=_p512.latency).accelerator_utilization
+_u_w32 = _tm.solve(batch_size=512, sample_size_bytes=_sample_size, cpu_throughput=Q_("8000 MB/s"), accelerator_step_time=_p512.latency).accelerator_utilization
+```
+
+## The Question
+
+An engineer launches `{python} _model.name` training on an `{python} _hw.name` at batch size `{python} _bs` and watches `nvidia-smi`. Active GPU duty cycle reads **`{python} f"{_gpu_util_pct:.1f}%"`**,
+far below full saturation. The model is compute-bound. The hardware is top-tier. **Why is the GPU
+sitting idle `{python} f"{_gpu_idle_pct:.1f}%"` of the time?**
+
+The answer is almost never the model or the GPU. It is the invisible pipeline upstream:
+JPEG decoding, random cropping, color jitter, and normalization, all running on the CPU.
+When the CPU cannot prepare batches fast enough, the GPU starves.
+
+::: {.callout-note}
+## Prerequisites
+Complete [Tutorial 0: Hello, Roofline](00_hello_roofline.qmd) and
+[Tutorial 1: The Memory Wall](01_memory_wall.qmd). This tutorial assumes familiarity with memory-bound
+vs. compute-bound regimes and how `Engine.solve` reports bottlenecks.
+:::
+
+::: {.callout-note}
+## Learning Objectives
+
+- **Measure** the GPU's step time in isolation using `SingleNodeModel`
+- **Calculate** the data pipeline's throughput using `DataModel` and `TransformationModel`
+- **Identify** the batch size crossover where the CPU becomes the binding constraint
+- **Predict** how many CPU workers are needed to eliminate the data bottleneck
+:::
+
+::: {.callout-tip}
+## Background: The Three Stages of a Training Step
+
+Every training step has three sequential stages. The slowest one, not the GPU alone,
+determines actual throughput:
+
+1. **Storage I/O** (Wall 8): Read raw data from disk into CPU memory
+2. **CPU Preprocessing** (Wall 9): Decode, resize, augment, normalize
+3. **Accelerator Compute** (Wall 1): Forward pass, backward pass, weight update
+
+The GPU cannot start until stages 1 and 2 finish. If either is slower than the GPU, the
+accelerator duty cycle drops below 100%. This is the data pipeline bottleneck.
+:::
+
+---
+
+## 1. Setup
+
+```python
+import mlsysim
+from mlsysim.solvers import SingleNodeModel, DataModel
+from mlsysim.solvers import TransformationModel
+```
+
+---
+
+## 2. GPU Compute Time: The Apparent Ceiling
+
+This tutorial switches from LLM serving (Tutorials 2–3) to **CNN training** because the data pipeline
+bottleneck is most visible there. LLM training on tokenized text has a tiny data footprint
+(~8 MB/s, as [Tutorial 12](12_full_stack_audit.qmd) shows). Image training with
+JPEG decoding, resizing, and augmentation can demand 10–100× more CPU work per sample,
+and that is where the GPU starves.
+
+First, establish how fast the `{python} _hw.name` processes a `{python} _model.name` forward pass at batch `{python} _bs` in isolation (note: a full forward + backward training step takes ~3× longer on the GPU, yet is still far faster than CPU JPEG decoding), with no
+data loading and no preprocessing, only compute:
+
+```{python}
+from mlsysim.solvers import SingleNodeModel
+from mlsysim.core.units import Q_
+from mlsysim.show import table, info
+
+model = mlsysim.Models.Vision.ResNet50
+hardware = mlsysim.Hardware.Cloud.A100
+solver = SingleNodeModel()
+
+# Baseline: ResNet-50 on A100, batch 256, FP16
+profile = solver.solve(model=model, hardware=hardware, batch_size=256, precision="fp16")
+
+info("GPU Compute Baseline",
+     Model=model.name,
+     Hardware=hardware.name,
+     Batch_size=256,
+     Step_latency=profile.latency.to('ms'),
+     Throughput=f"{profile.throughput.magnitude:.0f} img/s",
+     Bottleneck=profile.bottleneck)
+```
+
+The GPU finishes this `{python} _bs`-image batch in **`{python} f"{_gpu_ms:.2f} ms"`**, setting an accelerator compute ceiling of **`{python} f"{_gpu_tp:,.0f} img/s"`**. The next
+step checks whether the data pipeline can keep up.
+
+---
+
+## 3. Storage I/O Check: Disk Supply vs. Demand
+
+ImageNet images average `{python} f"{_sample_size.to('KB').magnitude:.0f} KB"` each (JPEG compressed). At batch `{python} _bs` (`{python} f"{_data_gb * 1000:.0f} MB"` per step over `{python} f"{_gpu_ms:.2f} ms"`), the GPU demands `{python} f"{_demand_rate.to('GB/s').magnitude:.2f} GB/s"` of raw image data, and the storage subsystem must supply it:
+
+```{python}
+from mlsysim.solvers import DataModel
+
+sample_size = Q_("500 KB")  # Average ImageNet JPEG
+batch_size = 256
+
+# Data demand = batch_size x sample_size / step_time
+step_time_s = profile.latency.to("s").magnitude
+data_per_step = (batch_size * sample_size.to("GB")).magnitude
+demand_rate = Q_(data_per_step / step_time_s, "GB/s")
+
+data_solver = DataModel()
+data_result = data_solver.solve(workload_data_rate=demand_rate, hardware=hardware)
+
+info("Storage I/O Check",
+     Data_demand=f"{demand_rate:.3f}",
+     Storage_supply=f"{data_result.supply_bw:.2f}",
+     Utilization=f"{data_result.utilization:.1%}",
+     Is_stalled=data_result.is_stalled)
+```
+
+Storage I/O is not the problem: the `{python} f"{_demand_rate.to('GB/s').magnitude:.2f} GB/s"` demand consumes `{python} f"{_data_res.utilization:.1%}"` of the `{python} f"{_data_res.supply_bw.to('GB/s').magnitude:.1f} GB/s"` storage supply. The bottleneck is
+not reading the bytes. It is *transforming* them.
+
+---
+
+## 4. The Reveal: CPU Preprocessing Is the Wall
+
+Even with fast storage, the CPU must decode JPEGs, apply random crops, color jitter, and
+normalization. A typical CPU worker processes ImageNet images at `{python} f"{_worker_bw.to('MB/s').magnitude:.0f} MB/s"`. With `{python} _n_workers` workers,
+total CPU ingestion throughput is `{python} f"{_cpu_tp.to('GB/s').magnitude:.0f} GB/s"` (`{python} f"{_eff_tp:,.0f} img/s"` at `{python} f"{_sample_size.to('KB').magnitude:.0f} KB"` per image):
+
+```{python}
+from mlsysim.solvers import TransformationModel
+
+transform_solver = TransformationModel()
+cpu_throughput = Q_("2 GB/s")  # 8 workers x 250 MB/s each
+
+t = transform_solver.solve(
+    batch_size=256,
+    sample_size_bytes=sample_size,
+    cpu_throughput=cpu_throughput,
+    accelerator_step_time=profile.latency
+)
+
+info("CPU vs GPU Pipeline",
+     CPU_transform_time=t.transform_time,
+     GPU_step_time=t.accelerator_step_time,
+     CPU_is_bottleneck=t.is_bottleneck,
+     GPU_utilization=f"{t.accelerator_utilization:.1%}",
+     Slowdown_factor=f"{t.slowdown_factor:.2f}x")
+```
+
+::: {.callout-important}
+## Key Insight
+
+**The binding constraint is not silicon but JPEG decoding on the CPU.** The data
+pipeline (Wall 9: Transformation) becomes the bottleneck before the GPU (Wall 1: Compute).
+The two step times above show that the `{python} _hw.name` finishes a `{python} _bs`-image batch in **`{python} f"{_gpu_ms:.2f} ms"`** (`{python} f"{_gpu_tp:,.0f} img/s"` ceiling), whereas the `{python} _n_workers` CPU workers require **`{python} f"{_cpu_ms:.1f} ms"`** (`{python} f"{_eff_tp:,.0f} img/s"` ceiling), a **`{python} f"{_slowdown:.2f}"`×** slowdown. The GPU is active for only **`{python} f"{_gpu_util_pct:.1f}%"`** of each step and sits idle for **`{python} f"{_gpu_idle_pct:.1f}%"`** waiting for data. This is why production training pipelines use
+GPU-accelerated preprocessing (NVIDIA DALI), pre-decoded datasets, or aggressive
+prefetching.
+:::
+
+---
+
+## 5. Batch Size Sweep: Watching Utilization Collapse
+
+A sweep over batch sizes shows how CPU transformation dominates across the entire operating range. Even at batch size 1, decoding a 500 KB JPEG at 2 GB/s takes longer than the A100's single-image pass, and as larger batches amortize GPU weight loads and dispatch overhead, the GPU finishes each image faster while the CPU scales linearly:
+
+```{python}
+rows = []
+for bs in [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024]:
+    p = solver.solve(model=model, hardware=hardware, batch_size=bs, precision="fp16")
+
+    t = transform_solver.solve(
+        batch_size=bs,
+        sample_size_bytes=sample_size,
+        cpu_throughput=cpu_throughput,
+        accelerator_step_time=p.latency
+    )
+
+    binding = "Transformation" if t.is_bottleneck else p.bottleneck
+    rows.append([
+        bs,
+        f"{p.latency.to('ms').magnitude:.2f} ms",
+        f"{t.transform_time.to('ms').magnitude:.2f} ms",
+        binding,
+        f"{t.accelerator_utilization:.1%}"
+    ])
+
+table(["Batch", "GPU Step", "CPU Xform", "Binding", "GPU Util"], rows)
+
+crossover = next(r[0] for r in rows if r[3] == "Transformation")
+info("Crossover", First_CPU_bound_batch=crossover)
+```
+
+Wall 9 binds immediately at batch size **`{python} crossover`**. At batch size 1 (`{python} f"{_p1.latency.to('ms').magnitude:.2f} ms"` GPU step including dispatch overhead vs. `{python} f"{_t1.transform_time.to('ms').magnitude:.2f} ms"` CPU transform), the GPU already sits at `{python} f"{_t1.accelerator_utilization:.0%}"` duty cycle because HBM weight loading and hardware dispatch briefly slow the GPU per image. Once larger batches amortize those fixed costs and push ResNet-50 onto the A100's compute ceiling, both GPU and CPU times grow linearly with batch size, so the GPU duty cycle settles near `{python} f"{_t1024.accelerator_utilization:.1%}"` (at batch 1024: `{python} f"{_p1024.latency.to('ms').magnitude:.2f} ms"` GPU step vs. `{python} f"{_t1024.transform_time.to('ms').magnitude:.1f} ms"` CPU transform).
+
+---
+
+## 6. The Fix: Adding CPU Workers
+
+The simplest fix for a CPU bottleneck is more workers. The sweep below compares 8, 16, and 32 workers at batch size 512:
+
+```{python}
+rows = []
+for n_workers in [8, 16, 32]:
+    cpu_tp = Q_(f"{n_workers * 250} MB/s")
+
+    p = solver.solve(model=model, hardware=hardware, batch_size=512, precision="fp16")
+
+    t = transform_solver.solve(
+        batch_size=512,
+        sample_size_bytes=sample_size,
+        cpu_throughput=cpu_tp,
+        accelerator_step_time=p.latency
+    )
+
+    rows.append([n_workers, cpu_tp.to('GB/s'), f"{t.accelerator_utilization:.1%}"])
+
+table(["Workers", "Throughput", "GPU Util @ bs=512"], rows)
+```
+
+Doubling workers from 8 to 16 doubles active GPU duty cycle from `{python} f"{_u_w8:.1%}"` to `{python} f"{_u_w16:.1%}"`, and 32 workers (`8 GB/s`) raise it to `{python} f"{_u_w32:.1%}"`, before the pipeline eventually hits either storage I/O limits
+(Wall 8) or PCIe bandwidth. The lesson is to check *all three stages* of the pipeline every time.
+
+---
+
+## Where This Clicks in the Textbook
+
+```{python}
+#| echo: false
+#| output: asis
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path("../scripts").resolve()))
+from curriculum_links import render_tutorial_links
+print(render_tutorial_links("04_starving_the_gpu"))
+```
+
+## Next Steps
+
+- **[Quantization: Not a Free Lunch](05_quantization.qmd)**: When reducing precision helps (and when it does not)
+- **[KV-Cache: The Hidden Tax](03_kv_cache.qmd)**: Another hidden memory consumer, the KV-cache in LLM serving
+- **[Where to Invest](09_sensitivity.qmd)**: Use sensitivity analysis to decide whether more CPU workers or a faster GPU is the better investment
+- **[Silicon Zoo](../zoo/hardware.qmd)**: Compare storage and interconnect specs across GPU platforms

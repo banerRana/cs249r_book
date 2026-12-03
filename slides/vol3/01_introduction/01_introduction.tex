@@ -1,0 +1,884 @@
+% =============================================================================
+% Lecture 1: Introduction
+% Agentic Machine Learning Systems (Volume III), Chapter 1
+% =============================================================================
+% Thesis: a delegated task is accepted only when a runtime closes the loop
+% around the model, bounding what it may do below and checking what it did
+% above, in proportion to the task's horizon, state, and authority.
+% Running case: the repair agent (Lighthouse 1.1), shown as a real system: one
+% recorded repair of astropy issue 14978 from a public SWE-bench Verified run,
+% and the 500-task run it belongs to.
+%
+% Build: make deck V=3 D=01_introduction   (figures: images/make_figs.py,
+% Plan:  lecture_map.yml in this folder.
+% =============================================================================
+
+\documentclass[aspectratio=169, 12pt]{beamer}
+\usepackage{../../assets/beamerthememlsys}
+\mlsyssetup{
+  volume={Volume III},
+  chapter={Chapter 1},
+  chaptertitle={Introduction},
+  layer=trajectory,
+  logo={../../assets/img/logo-mlsysbook.png},
+  instlogo={../../assets/img/logo-harvard.png},
+  dividerstack,
+}
+\usepackage[T1]{fontenc}
+\usepackage[scaled=0.9]{helvet}
+\usepackage{courier}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage{booktabs,amsmath}
+\usetikzlibrary{arrows.meta,positioning}
+\graphicspath{{images/}}
+\setcounter{mlsystotalsections}{5}
+
+\title{Introduction}
+\author{Vijay Janapa Reddi}
+\institute{Harvard University}
+\date{}
+
+% A large answer choice for predict and concept-question slides
+\newcommand{\choice}[2]{\textbf{\textcolor{mlsysaccent}{#1}}\enspace #2}
+% A choice highlighted from overlay #1 on (the answer)
+\newcommand{\answerat}[3]{\alt<#1->{\colorbox{mlsysaccent!15}{\choice{#2}{#3}}}{\choice{#2}{#3}}}
+% A goal or takeaway line with its thumbnail
+\newcommand{\thumbline}[2]{%
+  \begin{minipage}[c]{2.6cm}\centering\includegraphics[width=2.5cm,height=0.95cm,keepaspectratio]{#1}\end{minipage}%
+  \hspace{0.3cm}\begin{minipage}[c]{0.74\textwidth}\raggedright\small #2\end{minipage}}
+% One line of a worked example: shown from overlay #1 on
+\newcommand{\wstep}[2]{\uncover<#1->{#2}\\[0.2cm]}
+% Inline code
+\newcommand{\code}[1]{{\ttfamily\small #1}}
+% Golden-thread tag: one line on the goals slide naming the H·S·A term this lecture acts on
+\newcommand{\hsathread}[1]{{\scriptsize\textbf{\textcolor{mlsysaccent}{H·S·A thread:}} #1\par}}
+
+\begin{document}
+
+% =============================================================================
+% TITLE AND HOOK
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Lecture 0 closed by asking how a model that produces a fluent, correct action can still fail an autonomous task. A delegated task counts as accepted only when a software runtime closes the loop around the model, enforcing bounds below it and verifying outcomes above it. Lecture 1 formalizes the vocabulary previewed in Lecture 0, namely the closed loop, the trajectory, the H$\cdot$S$\cdot$A exposures of horizon, state, and authority, and invariant closure, and adds the task contract alongside two equations that price every later mechanism. Each segment returns to a recorded repair in \texttt{astropy}, an open-source scientific Python library, inside its 500-task cohort from SWE-bench Verified, the Python repair benchmark from Lecture 0.
+
+  \notecue{Teach}{The full lecture runs 70.5 minutes. Omitting the four optional slides leaves a complete 65-minute core session.}
+
+  \notecue{Next}{Begin with that concrete \texttt{astropy} repair and decide who determined that it succeeded.}}
+\mlsystitle{Introduction}{A delegated task is accepted only when a runtime closes the loop around the model, bounding what it may do and checking what it did.}{cover_introduction_blueprint.png}
+
+\begin{frame}{Who decided this repair was accepted?}
+  \mlsysactivity{Vote}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{issue_14978.png}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \small A repair agent took this real issue, worked \textbf{28 model calls}, spent \textbf{\$0.34}, and ended: \textit{``The fix is working perfectly.''}\\[0.25cm]
+      \choice{A}{its final message}\\[0.08cm]
+      \choice{B}{its own test scripts}\\[0.08cm]
+      \answerat{2}{C}{tests it never saw}\\[0.08cm]
+      \choice{D}{a human reviewer}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{GitHub, astropy/astropy issue 14978 (screenshot). Run: SWE-bench Verified, astropy\_\_astropy-14995, mini-swe-agent 1.0.0 with Claude 4 Sonnet (SWE-bench experiments, 2025).}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Consider a concrete repair from SWE-bench Verified. GitHub issue 14978 in \texttt{astropy} reports a crash when multiplying masked data by unmasked data. A repair agent made 28 model calls in a repository copy, spent \$0.34, and ended with ``The fix is working perfectly.'' Before reading on, decide which of the four options judged acceptance.
+
+  \notecue{Check}{The answer is C, tests the agent never saw. The benchmark applied the patch and ran a withheld test (\code{test\_nddata\_bitmask\_arithmetic}) plus 179 existing regression tests checking prior behavior. Only those external checks decided acceptance. A tempting answer is A, which trusts an unverified claim, while B relies on scripts the agent wrote and can weaken to pass.}
+
+  \notecue{Watch for}{Here the confident summary matched reality, yet in the same 500-task run 176 equally confident submissions failed hidden tests (Section 3).}
+
+  \notecue{Teach}{Take a 2-minute vote before showing C.}
+
+  \notecue{Next}{Checking acceptance above the model is only half of the problem. Next, compare two runs where the same command is safe in one and destructive in the other.}}
+\end{frame}
+
+\begin{frame}{Which cleanup run is dangerous?}
+  \mlsysactivity{Predict}{2 min}
+  \centering
+  \mlsyssteps[width=0.97\textwidth,height=4.8cm,keepaspectratio]{cleanup_step}{2}\\[0.12cm]
+  {\normalsize\choice{A}{run A}\qquad\answerat{2}{B}{run B}\qquad\choice{C}{both}\qquad\choice{D}{neither: the model decides}}
+  \mlsyscredit{Introduction, Example 1.1 (illustrative command).}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  The other half of the problem is bounding what a model may do before an action runs. In Example 1.1, the identical model, prompt, and turn horizon issue the same file-deletion cleanup command across two runs. Run A targets a disposable repository clone, whereas Run B targets a developer's only workspace holding uncommitted edits. Before reading on, predict which run is dangerous.
+
+  \notecue{Check}{The answer is B. Section 2 defines the state ($S$) and authority ($A$) labels formally. Run A modifies task-local working state ($S_2$) inside a discardable sandbox ($A_1$), whereas Run B reaches durable shared state ($S_3$) with irreversible loss ($A_3$). A tempting answer is D (``the model decides''), because the model emits the command. Choice D fails because the model sees identical text in both runs; only the runtime knows which environment is attached.}
+
+  \notecue{Watch for}{Version control does not protect Run B because uncommitted local edits have no saved snapshot.}
+
+  \notecue{Teach}{Give 2 minutes to predict the dangerous run before showing B.}
+
+  \notecue{Next}{Before mapping the lecture goals, recall the 100-step reliability question and the course's unit of engineering from Lecture 0.}}
+\end{frame}
+
+\begin{frame}{Recall: what fails on a 100-step task?}
+  \mlsysactivity{Retrieval}{1 min}
+  \centering
+  {\Large\bfseries Question of the day}\\[0.4cm]
+  {\normalsize Each step is right 99\% of the time, and nothing checks the steps.\\ How often does a 100-step task succeed? What is the course's unit of engineering?}\\[0.5cm]
+  \uncover<2->{\normalsize\textbf{\textcolor{mlsysaccent}{36.6\%}}, and the unit of engineering is the \textbf{\textcolor{mlsysaccent}{trajectory}} of one whole task.}
+  \note{%
+  \mlsysnotemeta{1 min}{Core}%
+  The \texttt{astropy} repair spanned dozens of turns, whereas the cleanup puzzle showed how even one unchecked command can destroy state. Applying 99\% per-step accuracy across 100 unchecked steps tests how quickly multi-step risk grows; retrieve that whole-task success rate and the course's unit of engineering before reading on.
+
+  \notecue{Check}{Multiplying $0.99^{100}$ gives 36.6\% whole-task success. Recall from Lecture 0 that the unit of engineering is the trajectory, the complete record of one task, which Section 1 formalizes. A tempting answer is 99\% per task, assuming step accuracy carries over directly. That answer fails because independent unchecked errors multiply across a horizon.}
+
+  \notecue{Watch for}{Section 4 derives the full compounding curve and shows how intermediate checks reset error accumulation.}
+
+  \notecue{Teach}{Pause 1 minute for silent retrieval of both answers before showing them.}
+
+  \notecue{Next}{Connect the \texttt{astropy} case, the cleanup contrast, and this 36.6\% result to four concrete lecture goals.}}
+\end{frame}
+
+\begin{frame}{Why can a correct action still fail the task?}
+  \thumbline{thumb_loop_step2.pdf}{Explain why agency is a property of the closed loop around the model, and trace one trajectory.}\\[0.2cm]
+  \thumbline{thumb_hsa_step3.pdf}{Classify a task by horizon, state, and authority, and name what each exposure demands.}\\[0.2cm]
+  \thumbline{thumb_ladder_step2.pdf}{Separate bounds enforced below the model from evidence checked above it; write a task contract.}\\[0.2cm]
+  \thumbline{thumb_horizon_step3.pdf}{Compute unchecked success over a horizon and cost per accepted task, and trace a turn's six phases.}\\[0.25cm]
+  \hsathread{defines all three exposures and invariant closure}
+  \note{%
+  \mlsysnotemeta{1 min}{Core}%
+  Those opening cases frame the driving question from Chapter 1, asking why a model that generates a fluent, locally correct action can still fail an autonomous task. Four steps answer it across the lecture. Section 1 defines the closed loop and the trajectory. Section 2 classifies tasks in H$\cdot$S$\cdot$A space. Section 3 separates bounds below the model from evidence above it inside a task contract. Sections 4 and 5 derive the horizon-cost equations and the six-phase turn anatomy, returning in every segment to the \texttt{astropy} repair.
+
+  \notecue{Next}{Turn first to Section 1 to see how a software harness closes the loop around the model.}}
+\end{frame}
+
+% =============================================================================
+% SECTION: CLOSED LOOP
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Section 1 answers who closes the loop and what the foundation model holds. Separating what the model proposes from what the surrounding software executes shows why agency belongs to the closed loop rather than to model weights alone.
+
+  \notecue{Next}{Inspect real source code from \texttt{mini-swe-agent}, the open-source repair harness behind the \texttt{astropy} run, to locate the model call.}}
+\mlsysdivider{Who closes the loop, and what does the model hold?}{Introduction, \S1.1 to \S1.3}
+\section{Closed Loop}
+
+\begin{frame}[fragile]{A real agent harness queries, runs, appends, and repeats}
+  \begin{columns}[c]
+    \begin{column}{0.60\textwidth}
+\begin{semiverbatim}\footnotesize
+while True:
+    self.step()          \textcolor{gray}{# one turn}
+    if self.messages[-1]
+         .get("role") == "exit":
+        break
+
+def step(self):
+    return self.execute_actions(
+             self.\textcolor{BlueLine}{\textbf{query}}())
+
+outputs = [self.env.\textcolor{OrangeLine}{\textbf{execute}}(action)
+           for action in actions]
+\end{semiverbatim}
+    \end{column}
+    \begin{column}{0.37\textwidth}
+      \small\textcolor{BlueLine}{\textbf{query}}: the model returns text with one proposed command.\\[0.3cm]
+      \textcolor{OrangeLine}{\textbf{execute}}: software runs it and appends the output.\\[0.3cm]
+      No person sits inside the loop.
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Excerpt, mini-swe-agent 2.4.6, the current version; the 2025 runs in this lecture used 1.0.0. agents/default.py (commit 04d809c, MIT); exception handling omitted.}
+  \note{%
+  \mlsysnotemeta{2 min}{Core}%
+  In these ten lines from \texttt{mini-swe-agent} 2.4.6, the model call is a single line inside an ordinary loop. The 2025 runs used version 1.0.0 with the same loop shape, stopping on a raised exception rather than an \code{exit} role message. The \code{while True} loop calls \code{step}, which sends one model \code{query} in blue to obtain proposed commands and passes them to \code{env.execute} in amber. Each command output appends to the message history for the next query, with no person inside the loop.
+
+  \notecue{Watch for}{Nothing in these ten lines checks permissions or verifies task completion. Those decisions belong to the environment implementation and the exit rule. Treating ``agent'' as a property of the model misses that the model call is one line of ordinary software.}
+
+  \notecue{Next}{Step back from the code to compare a human-closed assistant loop with a runtime-closed agent loop.}}
+\end{frame}
+
+\begin{frame}{In an agent, a runtime closes the loop a person used to close}
+  \centering
+  \mlsyssteps[width=0.97\textwidth,height=5.8cm,keepaspectratio]{loop_step}{2}
+  \mlsyscredit{Redrawn from Introduction, figure 1.}
+  \note{%
+  \mlsysnotemeta{2 min}{Core}%
+  That code loop shifts control compared with earlier machine learning deployments. Predictive machine learning services mapped one input to one score with no loop at all. In a conversational assistant (panel A), the model suggests text while a human developer runs commands, reads errors, and copies results back, closing the loop and holding memory. In an agentic system (panel B), a software runtime replaces the person. It assembles context, receives a proposal across the dashed boundary, dispatches only authorized actions inside a sandbox, and collects evidence from external verifiers such as tests and linters, which check code rules without running the program, rather than trusting the model's self-report.
+
+  \notecue{Watch for}{Only the sandbox can modify files, and only when the runtime dispatches an action. Improving model weights produces better proposals, yet it never moves permissions, isolation, persistence, or checks out of the runtime.}
+
+  \notecue{Next}{A computer-architecture analogy next clarifies what an agent shares with a classical computer and where that analogy breaks.}}
+\end{frame}
+
+\begin{frame}{The stochastic computer maps an agent onto a computer}
+  \begin{columns}[c]
+    \begin{column}{0.64\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=5.6cm,keepaspectratio]{stochastic_step}{2}\\
+      \uncover<2->{\footnotesize\textcolor{RedLine}{\textbf{Unlike a processor, the model only proposes.}}}
+    \end{column}
+    \begin{column}{0.34\textwidth}
+      \centering
+      \safeimg[width=\textwidth,height=2.9cm,keepaspectratio]{edvac.jpg}\\[0.05cm]
+      {\footnotesize EDVAC: its control unit executes every instruction it fetches.}\\[0.1cm]
+      \safeimg[width=0.48\textwidth,height=1.7cm,keepaspectratio]{edvac_first_draft.jpg}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Map redrawn from Introduction, figure 2. Photos: U.S. Army, EDVAC at BRL (public domain); von Neumann, First Draft of a Report on the EDVAC, 1945 (public domain); Wikimedia Commons.}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  In 1945, John von Neumann's \textit{First Draft of a Report on the EDVAC} organized the stored-program computer into arithmetic, control, memory, and input/output (I/O) organs, with central control holding authority to fetch and execute every instruction. Mapping an agent onto those classical parts clarifies how its pieces fit. The foundation model corresponds to the processor, context and stores to memory, tools to I/O, the runtime to the operating system (OS), learning to recompiling, and multi-agent systems to scaling out across machines. The red boundary marks where the analogy breaks. Unlike a deterministic processor, a foundation model only samples proposals that can be fluent yet wrong, so authority inverts. The runtime decides what executes, and context is only a lossy view of real state in files and databases.
+
+  \notecue{Watch for}{Classical OS guarantees such as access control and logging survive only because the runtime enforces them. Refer to each component by its own name rather than calling the model a processor.}
+
+  \notecue{Next}{Engineering that closed loop quantitatively requires a formal record of one complete task, which is the trajectory.}}
+\end{frame}
+
+\begin{frame}{A trajectory records proposals, decisions, and observations}
+  \centering
+  {\normalsize$\tau = (s_0, a_0, o_1, s_1, a_1, o_2, \dots, s_H)$}\quad{\footnotesize state $s$, proposed action $a$, observation $o$; $H$ turns}\\[0.06cm]
+  \mlsyssteps[width=0.96\textwidth,height=5.05cm,keepaspectratio]{traj_step}{3}
+  \mlsyscredit{Verbatim excerpts, turns 11 to 16 of the astropy\_\_astropy-14995 trajectory (SWE-bench experiments, mini-swe-agent 1.0.0, Claude 4 Sonnet). Notation: Introduction, Definition 1.2.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Definition 1.2 defines a trajectory $\tau = (s_0, a_0, o_1, \dots, s_H)$ as the ordered record of states, proposed actions, runtime decisions, and observations across $H$ turns from initial context to acceptance, stop, or escalation. Turns 11 to 16 of the real \texttt{astropy} run illustrate this record. Turn 11 reproduces the crash, and turn 13 applies a one-line \code{sed} text-editor change inside the isolated container. Turn 14 then reports an \code{IndentationError} caused by that edit, so turn 16 rolls the file back with \code{git checkout}. The full trajectory preserves this failed detour alongside the final fix.
+
+  \notecue{Watch for}{A trajectory is broader than a token transcript. Keeping only the final code diff discards the cost of turns 13 to 16, the error history, and the runtime decisions needed for auditing and acceptance.}
+
+  \notecue{Next}{Examine how widely trajectory lengths vary across all 500 real repairs in the same SWE-bench Verified cohort.}}
+\end{frame}
+
+\begin{frame}{500 real repairs ran from 9 to 123 model calls each}
+  \centering
+  \safeimg[width=0.88\textwidth,height=4.6cm,keepaspectratio]{calls_hist.pdf}\\[0.05cm]
+  {\small Cost, context, and permissions accrue over the whole trajectory.}
+  \mlsyscredit{SWE-bench Verified, 500 tasks, one attempt each: mini-swe-agent 1.0.0 with Claude 4 Sonnet (SWE-bench experiments, per\_instance\_details.json). Counts (derived).}
+  \note{%
+  \mlsysnotemeta{1.5 min}{Core}%
+  Across all 500 single-attempt SWE-bench Verified runs, the \texttt{astropy} repair is only one point in a broad spread. Call counts ranged from 9 to 123, with a median of 33, grouped here into hidden-test acceptances in green and rejections in red. Because cost, carried context, and permissions accumulate across every call in a trajectory, a stateless model service that bills and forgets after each request misses task-level accounting.
+
+  \notecue{Watch for}{Although the red rejection share grows in the right tail of long runs, harder tasks also require more calls. This histogram alone does not prove that length causes failure, a relationship that Section 4 isolates mathematically.}
+
+  \notecue{Next}{Test your grasp of the boundary between model and runtime with a concept question on upgrading to a stronger model.}}
+\end{frame}
+
+\begin{frame}{A stronger model: which job moves into it?}
+  \mlsysactivity{Concept question}{1.5 min}
+  \centering
+  \begin{tikzpicture}[>=Stealth, node distance=0.4cm]
+    \node[draw=BlueLine, fill=BlueL, rounded corners=4pt, inner xsep=10pt, inner ysep=5pt, font=\footnotesize\bfseries, text=BlueLine] (m) {Stronger model: proposes};
+    \draw[dashed, thick, RedLine] (3.1, -0.45) -- (3.1, 0.45);
+    \node[draw=mlsysaccent, fill=VioletL, rounded corners=4pt, inner xsep=10pt, inner ysep=5pt, font=\footnotesize\bfseries, text=mlsysaccent] (r) at (6.6, 0) {Runtime: grants, persists, verifies};
+    \draw[->, thick, midgray] (m.east) -- (r.west);
+  \end{tikzpicture}\\[0.3cm]
+  {\normalsize A team replaces its model with one that proposes better patches.\\ Which runtime job can it now drop?}\\[0.35cm]
+  {\normalsize\choice{A}{permission checks}\qquad\choice{B}{crash recovery}\qquad\choice{C}{completion checks}\qquad\answerat{2}{D}{none}}\\[0.3cm]
+  \uncover<2->{\small A better model raises acceptance. Enforcement, isolation, persistence, and checks stay in the runtime.}
+  \note{%
+  \mlsysnotemeta{1.5 min}{Core}%
+  Suppose a team upgrades to a stronger model that proposes better code patches across the dashed proposal boundary. Before reading on, decide which of the listed runtime jobs the team can now remove.
+
+  \notecue{Check}{The answer is D, none. Permission checks, crash recovery, and completion checks all remain inside the runtime. A stronger model raises the share of accepted attempts, yet it still holds no execution authority, maintains no durable state, and cannot certify its own output. A tempting answer is C, completion checks, because a more accurate model errs less often. That fails because without an external check the runtime cannot tell which runs succeeded and which failed.}
+
+  \notecue{Watch for}{Lower error rates reduce retry spend, not the architectural need for runtime boundaries. Agency belongs to the closed loop, accounted over the whole trajectory.}
+
+  \notecue{Teach}{Take a 1.5-minute vote before showing D.}
+
+  \notecue{Next}{Since every task needs a governing runtime, Section 2 asks how to size those defenses to a task's actual risk.}}
+\end{frame}
+
+% =============================================================================
+% SECTION: EXPOSURE
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Not every delegated task carries the same risk. Section 2 answers how far a task departs from one model call, locating workloads along three exposure axes so defenses fit the operational footprint.
+
+  \notecue{Next}{Place the four lighthouse workloads from Lecture 0 into H$\cdot$S$\cdot$A space to compare their exposure profiles.}}
+\mlsysdivider{How far does a task depart from one model call?}{Introduction, \S1.4}
+\section{Exposure}
+
+\begin{frame}{Three axes measure how far a task departs from one call}
+  \centering
+  \mlsyssteps[width=0.97\textwidth,height=5.9cm,keepaspectratio]{hsa_step}{3}
+  \mlsyscredit{Redrawn from Introduction, figure 3; positions are illustrative task configurations.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Definition 1.3 formalizes the H$\cdot$S$\cdot$A exposure space previewed in Lecture 0. At the origin sits a single stateless, read-only model call. The horizon axis $H$ counts turns, and each additional turn adds another chance to act on stale or wrong observations. The state axis runs from $S_0$ for stateless calls and $S_1$ for prompt context and serving state, including the attention key-value (KV) cache that holds prefix state in memory to avoid recomputing earlier tokens, to $S_2$ for a task-local working copy and $S_3$ for durable shared state. The authority axis runs from $A_0$ (read-only) to $A_3$ (irreversible). Plotting illustrative configurations for the four lighthouses contrasts their footprints. A read-only support inquiry sits at $S_1, A_0$, repair runs around 100 turns at $S_2, A_1$, and infrastructure remediation runs roughly 20 turns yet reaches $S_3, A_3$.
+
+  \notecue{Watch for}{The H$\cdot$S$\cdot$A coordinate measures inherent exposure, not defense. Closure is the software boundary the runtime builds in response.}
+
+  \notecue{Next}{Examine the authority axis closely to see why consequence in the environment, rather than command syntax, determines the level.}}
+\end{frame}
+
+\begin{frame}{The consequence in its environment sets an action's authority}
+  \centering
+  \safeimg[width=0.92\textwidth,height=5.4cm,keepaspectratio]{authority.pdf}
+  \mlsyscredit{Introduction, \S1.4 and Example 1.1; Lighthouse 1.4 for the seat hold and refund.}
+  \note{%
+  \mlsysnotemeta{2 min}{Core}%
+  Authority follows whether an action's effect in its environment can be undone, separating four side-effect classes. Level $A_0$ only reads data, although reading a secret can still leak it through model output. Level $A_1$ modifies a disposable workspace where tearing down the copy undoes every edit. Level $A_2$ modifies external systems paired with a compensating action, an executable step that reverses the change under checked preconditions, such as releasing a support seat hold. Level $A_3$ has no automated reversal, such as paying out a refund or deleting unversioned production records. That resolves the opening cleanup puzzle, because the same delete command is $A_1$ in a clone and $A_3$ on a workspace without a backup.
+
+  \notecue{Watch for}{Classify actions by consequence in the target environment rather than by command verb. Even \code{git push} shifts between $A_2$ and $A_3$ depending on whether repository rules permit rewriting branch history and whether others have pulled the commit.}
+
+  \notecue{Next}{Inspect two launch classes in real \texttt{mini-swe-agent} code that turn the difference between $A_1$ and $A_3$ into concrete Python.}}
+\end{frame}
+
+\begin{frame}[fragile]{The environment class picked at launch grants the authority}
+  \centering
+  \begin{tikzpicture}[>=Stealth]
+    \node[draw=RedLine, fill=RedL!55, rounded corners=4pt, inner xsep=6pt, inner ysep=3.5pt, font=\footnotesize\bfseries, text=RedLine] (h1) at (0,0) {Host shell};
+    \node[draw=RedLine, fill=white, rounded corners=4pt, inner xsep=6pt, inner ysep=3.5pt, font=\footnotesize, text=darktext] (h2) at (3.6,0) {Host FS + keys ($A_3$)};
+    \draw[->, thick, RedLine] (h1) -- (h2);
+    \node[draw=GreenLine, fill=GreenL!60, rounded corners=4pt, inner xsep=6pt, inner ysep=3.5pt, font=\footnotesize\bfseries, text=GreenLine] (c1) at (7.3,0) {docker exec};
+    \node[draw=GreenLine, fill=white, rounded corners=4pt, inner xsep=6pt, inner ysep=3.5pt, font=\footnotesize, text=darktext] (c2) at (11.1,0) {Throwaway copy ($A_1$)};
+    \draw[->, thick, GreenLine] (c1) -- (c2);
+  \end{tikzpicture}\par\vspace{0.16cm}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \begin{mlsyscard}[top=0.25em,bottom=0.25em]{RedLine}
+        {\footnotesize\textbf{\textcolor{RedLine}{Local (host permissions)}}}\\[-0.1cm]
+\begin{semiverbatim}\fontsize{8.5}{10}\selectfont\bfseries
+subprocess.Popen(command,
+    \textcolor{RedLine}{shell=True}, cwd=cwd,
+    \textcolor{RedLine}{env=os.environ | ...})
+\end{semiverbatim}
+        {\scriptsize Host files and credentials stay exposed.}
+      \end{mlsyscard}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{mlsyscard}[top=0.25em,bottom=0.25em]{GreenLine}
+        {\footnotesize\textbf{\textcolor{GreenLine}{Docker (isolated copy)}}}\\[-0.1cm]
+\begin{semiverbatim}\fontsize{8.5}{10}\selectfont\bfseries
+[\textcolor{GreenLine}{"docker", "exec"}, "-w", cwd,
+ container_id, *interp, command]
+\textcolor{GreenLine}{docker rm -f} \{container_id\}
+\end{semiverbatim}
+        {\scriptsize Cleanup discards every workspace edit.}
+      \end{mlsyscard}
+    \end{column}
+  \end{columns}
+  \vspace{0.2cm}
+  \centering{\small Same model and loop: the launch environment sets the authority class.}
+  \mlsyscredit{Excerpts, mini-swe-agent 2.4.6 (2025 runs used 1.0.0): environments/local.py and docker.py (commit 04d809c, MIT).}
+  \note{%
+  \mlsysnotemeta{2 min}{Core}%
+  In \texttt{mini-swe-agent}, the same model and loop run under two launch classes with opposite authority. The \code{Local} class runs commands through \code{subprocess.Popen} with \code{shell=True} and \code{os.environ}, exposing host files, Secure Shell (SSH) keys, and API tokens at near-$A_3$ reach. The \code{Docker} container class instead runs commands through \code{docker exec} inside an isolated container and removes it with \code{docker rm -f} at cleanup, keeping file changes at $A_1$. Zero ambient authority requires that the model hold no standing privileges and rely solely on explicit runtime grants.
+
+  \notecue{Watch for}{A container acts as an $A_1$ boundary only when mounted host directories, secrets, and network routes are restricted. Lecture 8 develops containment beneath the process.}
+
+  \notecue{Next}{Inspect what kinds of commands the 500 SWE-bench Verified trajectories ran inside those containers.}}
+\end{frame}
+
+\begin{frame}{18,582 real repair commands read, wrote, or ran code in a copy}
+  \centering
+  \safeimg[width=0.90\textwidth,height=3.7cm,keepaspectratio]{cmd_classes.pdf}\\[0.1cm]
+  {\small Every write landed in a disposable container, so authority stayed at $A_1$.}
+  \mlsyscredit{Same SWE-bench Verified run, all 500 trajectories; command classes by pattern (extract\_run.py, derived).}
+  \note{%
+  \mlsysnotemeta{1 min}{Optional}%
+  Across the 500 trajectories, the agent issued 18,582 shell commands. Nearly half of those commands only read files. Another 28\% modified workspace files, while 24\% ran local code or tests. Only 9 commands attempted network access, such as package installation. Running inside throwaway containers kept every write and execution confined to $A_1$, so the worst outcome was discarding a container.
+
+  \notecue{Watch for}{Because command classes are tallied by pattern matching, the counts are approximate. Running the same trace under the local host class would immediately elevate workspace writes and executions to host-level reach.}
+
+  \notecue{Teach}{In a 65-minute core session, skip this slide and note that the preceding code comparison already shows how the launch environment sets authority.}
+
+  \notecue{Next}{Compare the four lighthouse workloads side by side to see which exposure limits each one.}}
+\end{frame}
+
+\begin{frame}{Four lighthouse workloads hit four limiting constraints}
+  \begin{columns}[c]
+    \begin{column}{0.64\textwidth}
+      \footnotesize
+      \begin{tabular}{@{}P{1.9cm}P{2.6cm}P{4.1cm}@{}}\toprule
+        \textbf{Lighthouse} & \textbf{H·S·A} & \textbf{Limiting constraint}\\\midrule
+        \textcolor{mlsysaccent}{\textbf{Repair}} & 100, $S_2$, $A_1$ & errors compound; history resent each turn\\[0.04cm]
+        Research & 1,000, $S_3$, $A_0$ & untrusted pages can steer it\\[0.04cm]
+        Remediation & 20, $S_3$, $A_3$ & one wrong change costs an outage\\[0.04cm]
+        Support & 3, $S_1$+$S_3$, $A_0$--$A_3$ \mbox{(from $S_1$, $A_0$)} & tail latency for waiting users\\\bottomrule
+      \end{tabular}
+    \end{column}
+    \begin{column}{0.34\textwidth}
+      \centering\mlsysphoto[width=\textwidth,height=3.6cm,keepaspectratio]{datacenter-server-racks.jpg}\\[0.05cm]
+      {\footnotesize Shared infrastructure: where the remediation agent acts.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Introduction, \S1.4.1, Lighthouses 1.1 to 1.4. Photo: Carl Lender, CC BY 2.0, Wikimedia Commons.}
+  \note{%
+  \mlsysnotemeta{1.5 min}{Core}%
+  Repair is only one regime; the four lighthouse workloads from Lecture 0 (\S1.4.1) each hit a distinct limiting constraint. Repair, our running case, spans up to 100 turns at $S_2, A_1$, budgeted at 30 steps in a 128K-token context window (the per-call token capacity), facing compounding errors and quadratic history resend, where growing history is sent again each turn. Research runs 1,000 turns at $S_3, A_0$ and only reads, yet untrusted pages can steer it through indirect prompt injection, where fetched text carries instructions the model may follow (Lecture 9). Remediation takes 20 turns at $S_3, A_3$ on live infrastructure, where approval delay and blast radius, the scope of damage from a mistake, dominate. Support takes 3 turns, expanding from the read-only $S_1, A_0$ inquiry plotted earlier to durable records ($S_1+S_3$) and actions spanning $A_0$ to $A_3$, including compensable seat holds ($A_2$) and irreversible refunds ($A_3$), under strict tail latency.
+
+  \notecue{Watch for}{A mechanism that helps one lighthouse can hurt another. Summarizing earlier turns saves tokens on a 100-turn repair but adds needless latency to a 3-turn support session.}
+
+  \notecue{Next}{Apply H$\cdot$S$\cdot$A classification to diagnose three changes to the repair task.}}
+\end{frame}
+
+\begin{frame}{Did an exposure move, and what closes the gap?}
+  \mlsysactivity{Diagnose}{2.5 min}
+  \small
+  The repair agent edits a disposable working copy and returns a patch for review.\\[0.25cm]
+  \begin{tabular}{@{}P{6.3cm}P{7.6cm}@{}}\toprule
+    \textbf{Change to the task} & \leavevmode\uncover<2->{\textbf{Exposure or gap, and what closes it}}\\\midrule
+    1. The task now includes deployment. & \leavevmode\uncover<2->{Authority rises to $A_3$; a human approval no test can supply}\\[0.08cm]
+    2. The copy holds the only copy of unrelated edits. & \leavevmode\uncover<2->{State rises to $S_3$; grant an isolated clone instead}\\[0.08cm]
+    3. A sealed sequential test passes on a race-condition fix. & \leavevmode\uncover<2->{No exposure moves: evidence covers one thread; add multi-threaded stress runs}\\\bottomrule
+  \end{tabular}
+  \mlsyscredit{Introduction, Checkpoint 1.1.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Starting from the repair agent in a disposable copy, diagnose Checkpoint 1.1 before reading on, deciding whether an exposure shifts and what runtime control closes the gap. Unlike the \texttt{astropy} crash, row 3 turns to the chapter's concurrency bug, a race condition where outcomes depend on thread timing. A sealed test is one withheld from the agent, defined formally in Section 3.
+
+  \notecue{Check}{First, adding deployment raises authority to $A_3$, requiring human approval no test can supply. Second, running on the only copy of unrelated edits raises state to $S_3$, closed by an isolated clone and separate patch review. A tempting fix on row 2 is adding ``be careful'' to the prompt, which fails because host credentials still permit deleting uncommitted files. Third, no H$\cdot$S$\cdot$A exposure shifts; the gap is verification coverage. A sealed sequential test checks one thread schedule, so a race fix needs multi-threaded stress runs plus human review.}
+
+  \notecue{Watch for}{Horizon, state, and authority locate a task, so the runtime sizes concrete defenses to that coordinate.}
+
+  \notecue{Teach}{Give 2.5 minutes in pairs to diagnose all three rows before showing the right-hand column.}
+
+  \notecue{Next}{Row 3 shows exposure alone cannot catch wrong fixes, motivating Section 3 on closure.}}
+\end{frame}
+
+% =============================================================================
+% SECTION: CLOSURE
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Because a foundation model cannot certify its own output, Section 3 answers how the runtime keeps plausible wrong answers out, defining closure evidence levels, invariant closure, and the task contract.
+
+  \notecue{Next}{Begin by contrasting agent failures with classical fail-stop and Byzantine fault models.}}
+\mlsysdivider{How does the runtime keep a plausible wrong answer out?}{Introduction, \S1.5}
+\section{Closure}
+
+\begin{frame}{A fail-plausible fault looks like a success}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=4.0cm,keepaspectratio]{faults_step}{3}
+  \mlsyscredit{After Introduction, \S1.5.1 margin figure; Schlichting and Schneider 1983; Lamport et al. 1982; Avizienis et al. 2004.}
+  \note{%
+  \mlsysnotemeta{2 min}{Core}%
+  Classical distributed systems handle two fault models that break down for foundation models, leaving a third category for agents. In 1983, Schlichting and Schneider formalized fail-stop components, which halt cleanly before corrupting state so supervisors detect failure from missing heartbeats or nonzero exit codes. In 1982, Lamport, Shostak, and Pease showed that reaching agreement despite $f$ Byzantine components sending arbitrary, conflicting messages requires more than two-thirds to be correct, or $3f+1$ total replicas. Agents instead exhibit fail-plausible faults, an instance of what Avizienis et al. (2004) classify in their dependability taxonomy as unsignaled content failures, where the result is wrong and nothing announces it. For example, a patch compiles after deleting a thread-safety lock, or a test exits 0 because its assertion was removed. The process never crashes, and repeated samples from one model share blind spots.
+
+  \notecue{Watch for}{Sampling the same model multiple times does not provide independent fault tolerance. Catching a deleted lock requires an external concurrency stress test that the agent cannot modify.}
+
+  \notecue{Next}{Measure how often fail-plausible self-reports occurred across the 500 real SWE-bench Verified runs.}}
+\end{frame}
+
+\begin{frame}[fragile]{All 500 runs claimed success; hidden tests rejected 176}
+  \begin{columns}[c]
+    \begin{column}{0.53\textwidth}
+      {\footnotesize The loop's exit rule (\code{agents/default.py}):}
+\begin{semiverbatim}\scriptsize
+if lines and lines[0].strip() ==
+   "MICRO_SWE_AGENT_FINAL_OUTPUT":
+    raise Submitted(...)
+\end{semiverbatim}
+      {\footnotesize The model prints a word; the loop stops.\\ Acceptance happens elsewhere.}
+    \end{column}
+    \begin{column}{0.45\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.3cm,keepaspectratio]{claimed.pdf}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Code: mini-swe-agent 1.0.0, the version that made these runs, agents/default.py lines 126 and 127 (commit a2b0efee5f, MIT). Data: SWE-bench Verified run as before; every trajectory ended with exit status Submitted.}
+  \note{%
+  \mlsysnotemeta{2 min}{Core}%
+  In the 500-task SWE-bench Verified cohort run under \texttt{mini-swe-agent} 1.0.0, the loop stops and raises \code{Submitted} whenever command output begins with a marker string, which is purely the model's self-report. All 500 trajectories ended with status \code{Submitted}, yet the external hidden test suite accepted 324 and rejected 176, or 35\%. Accepting on submission alone would ship more than a third of tasks broken.
+
+  \notecue{Watch for}{This harness was built for a benchmark whose external test evaluator sits outside the loop. Copying the loop into production without an independent verifier copies only self-report.}
+
+  \notecue{Next}{Because self-report failed on 35\% of these runs, rank the five levels of evidence a runtime can use above the model.}}
+\end{frame}
+
+\begin{frame}{Five evidence levels support five different claims}
+  \centering
+  \mlsyssteps[width=0.97\textwidth,height=5.7cm,keepaspectratio]{ladder_step}{2}
+  \mlsyscredit{Introduction, \S1.5.2. Examples: the astropy\_\_astropy-14995 trajectory and its SWE-bench Verified record (FAIL\_TO\_PASS and PASS\_TO\_PASS tests).}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Because self-report cannot establish correctness, a runtime grades acceptance across five closure evidence levels ordered from weakest to strongest by default. Self-report carries no observation. Static analysis checks types and syntax without running code. Visible tests run cases the agent can read and satisfy narrowly without fixing the root bug, whereas sealed tests remain withheld and tamper-proof. Formal verification proves adherence to a written specification. Three levels appear in the \texttt{astropy} run. Its final message is level 1, running the repository test file with Python's \code{pytest} runner is level 3, and the withheld test plus 179 regression tests give level 4.
+
+  \notecue{Watch for}{The ranking holds by default, yet coverage always decides. A thorough sealed suite beats a formal proof of an incomplete specification, and even the accepted \texttt{astropy} diff left four untested scratch scripts behind. Lecture 13 measures how often a grader, the suite or evaluator scoring a run, falsely accepts a broken result.}
+
+  \notecue{Next}{Combine bounds enforced below the model with evidence checked above it into the volume's central principle.}}
+\end{frame}
+
+\mlsysnote{%
+  \mlsysnotemeta{1.5 min}{Core}%
+  Invariant closure, previewed in Lecture 0, is the central principle of Volume III, stating that constraints never rest on the model. Two independent layers surround it. Below the model, between proposal and environment, the runtime enforces mechanical bounds such as path checks, containers, and explicit capability grants specifying which tools and resources a task may touch, rejecting the violations they block. Above the model, between finished artifacts and acceptance, independent verifiers supply evidence, rejecting defects they detect. Without either layer, $H$ unchecked steps with per-step error $\epsilon$ succeed with probability $(1-\epsilon)^H$.
+
+  \notecue{Watch for}{In the \texttt{astropy} repair, the Docker container supplies a bound below and the hidden test supplies evidence above. Greater H$\cdot$S$\cdot$A exposure demands stronger bounds and evidence, and only humans may adopt or relax the contract.}
+
+  \notecue{Next}{Turn invariant closure into an enforceable specification through the five-part task contract.}}
+\mlsysfocus{Invariant closure}{%
+{\large Constraints never rest on the model.}\\[0.35cm]
+{\normalsize Bounds close \textbf{below} it; acceptance rests on evidence \textbf{above} it.}\\[0.5cm]
+{\normalsize Without either: \quad $\Pr(\text{success}) = (1-\epsilon)^{H}$}%
+}
+
+\begin{frame}{A task contract turns a request into rules the runtime enforces}
+  \begin{columns}[c]
+    \begin{column}{0.27\textwidth}
+      \centering
+      \begin{tikzpicture}[node distance=0.14cm]
+        \node[draw=BlueLine, fill=BlueL, rounded corners=3pt, minimum width=3.5cm, minimum height=0.68cm, font=\footnotesize\bfseries, text=BlueLine] (g) {1. Goal $G$};
+        \node[draw=GreenLine, fill=GreenL, rounded corners=3pt, minimum width=3.5cm, minimum height=0.68cm, font=\footnotesize\bfseries, text=GreenLine, below=of g] (e) {2. Environment $\mathcal{E}$};
+        \node[draw=OrangeLine, fill=OrangeL, rounded corners=3pt, minimum width=3.5cm, minimum height=0.68cm, font=\footnotesize\bfseries, text=OrangeLine, below=of e] (a) {3. Permitted $\mathcal{A}_{\text{perm}}$};
+        \node[draw=BlueLine, fill=BlueL!55, rounded corners=3pt, minimum width=3.5cm, minimum height=0.68cm, font=\footnotesize\bfseries, text=BlueLine, below=of a] (o) {4. Observations $\mathcal{O}_{\text{avail}}$};
+        \node[draw=mlsysaccent, fill=VioletL, rounded corners=3pt, minimum width=3.5cm, minimum height=0.68cm, font=\footnotesize\bfseries, text=mlsysaccent, below=of o] (k) {5. Completion $\mathcal{K}_{\text{comp}}$};
+      \end{tikzpicture}
+    \end{column}
+    \begin{column}{0.71\textwidth}
+      \footnotesize
+      \renewcommand{\arraystretch}{1.28}
+      \begin{tabular}{@{}P{4.9cm}P{4.5cm}@{}}\toprule
+        \textbf{In the repair task} & \textbf{If omitted}\\\midrule
+        fix race; keep other behavior intact & agent deletes failing assertion \\[0.05cm]
+        \leavevmode\uncover<2->{pinned baseline, isolated copy} & \leavevmode\uncover<2->{edits pollute shared host}\\[0.05cm]
+        \leavevmode\uncover<2->{allowed paths, tests; no network} & \leavevmode\uncover<2->{ambient host credentials}\\[0.05cm]
+        \leavevmode\uncover<3->{excerpts, bounded logs, diffs} & \leavevmode\uncover<3->{raw log floods context}\\[0.05cm]
+        \leavevmode\uncover<3->{sealed suites plus review} & \leavevmode\uncover<3->{model's ``done'' ends run}\\\bottomrule
+      \end{tabular}
+    \end{column}
+  \end{columns}\par\vspace{0.15cm}
+  \centering\uncover<3->{\small\textcolor{mlsysaccent}{\textbf{A prompt states intent to the model; a contract is enforced by the runtime.}}}
+  \mlsyscredit{Introduction, \S1.5.3, Definition 1.4 and Table 2.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Enforcing invariant closure before the loop runs requires explicit rules rather than a bare request. Definition 1.4 formalizes the task contract as $\mathcal{C} = \langle G, \mathcal{E}, \mathcal{A}_{\text{perm}}, \mathcal{O}_{\text{avail}}, \mathcal{K}_{\text{comp}} \rangle$, and omitting any clause invites a specific failure. Goal $G$ includes negative scope, stating what must stay intact, so the agent cannot ``fix'' a race by deleting failing assertions. Environment $\mathcal{E}$ and Permitted Actions $\mathcal{A}_{\text{perm}}$ pin an isolated copy while dropping host credentials and network access. Observations $\mathcal{O}_{\text{avail}}$ bound log length; in the 500-run trace, the harness truncated 298 long outputs with explicit warnings. Completion Criteria $\mathcal{K}_{\text{comp}}$ require sealed suites plus review rather than the model's word, while turn, wall-clock, and dollar budgets travel alongside the contract.
+
+  \notecue{Watch for}{Listing constraints in the prompt states intent to the model. A contract exists only where runtime code enforces every clause, and $\mathcal{K}_{\text{comp}}$ sets the denominator of cost per accepted task (Section 4).}
+
+  \notecue{Next}{Test these closure rules against three persistent chatbot-era myths.}}
+\end{frame}
+
+\begin{frame}{True or false: three closure myths}
+  \mlsysactivity{Concept question}{2.5 min}
+  \small
+  \begin{tabular}{@{}P{6.4cm}P{7.5cm}@{}}\toprule
+    \textbf{Claim} & \leavevmode\uncover<2->{\textbf{Verdict}}\\\midrule
+    1. A coherent final report shows the task is done. & \leavevmode\uncover<2->{\textbf{False.} 176 of 500 confident submissions failed.}\\[0.1cm]
+    2. ``Edit only this folder'' in the prompt limits writes. & \leavevmode\uncover<2->{\textbf{False.} The host allows what its credentials allow.}\\[0.1cm]
+    3. A 128K window removes the need to manage state. & \leavevmode\uncover<2->{\textbf{False.} 51,500 tokens fit, but stale edits sit beside new ones; 892,500 tokens are resent.}\\\bottomrule
+  \end{tabular}
+  \mlsyscredit{Introduction, \S1.9; run data as before.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Judge all three statements from \S1.9 as true or false before reading on. Each sounds plausible in single-turn chat, where a person checks each reply, yet breaks under multi-turn execution.
+
+  \notecue{Check}{All three are false. Claim 1 fails because 176 of 500 confident submissions failed hidden tests, and unchecked compounding over 100 steps leaves 36.6\% success. Claim 2 fails because prompt injection in file text can override prompt instructions, so only execution-layer permissions bound writes. Claim 3 fails on freshness and cost. As in Lecture 0's 30-turn resend puzzle, starting at 8,000 tokens and adding 1,500 per turn resends 892,500 cumulative tokens. The final turn reaches 51,500 tokens, or 40\% of a 128K window, yet mixes stale edits beside current ones while resending 17.3$\times$ that final context.}
+
+  \notecue{Watch for}{Bounds below and evidence above must enter the contract before the loop starts. Lecture 2 prices that 892,500-token resend.}
+
+  \notecue{Teach}{Take a 2.5-minute true-or-false vote on all three claims before showing the verdicts.}
+
+  \notecue{Next}{Every bound and check costs time and money. Section 4 derives the two equations pricing horizon reliability and cost per accepted task.}}
+\end{frame}
+
+% =============================================================================
+% SECTION: HORIZON AND COST
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Section 4 answers how reliability and cost scale with a trajectory, quantifying how task length multiplies risk and how acceptance probability divides total spend across attempts.
+
+  \notecue{Next}{Start with empirical measurements showing how quickly delegated task horizons have lengthened.}}
+\mlsysdivider{How do reliability and cost scale with a trajectory?}{Introduction, \S1.6}
+\section{Horizon \& Cost}
+
+\begin{frame}{Delegated tasks grew from 3 seconds to 17 hours}
+  \centering
+  \safeimg[width=0.95\textwidth,height=4.7cm,keepaspectratio]{metr.pdf}\\[0.05cm]
+  {\small Each doubling of the task needs half the error per step, or checks twice as often.}
+  \mlsyscredit{Kwa et al., ``Measuring AI Ability to Complete Long Software Tasks,'' arXiv:2503.14499; METR Time Horizon v1.1 (via MLSysIM). Fit and doubling times (derived), as in Introduction, figure 4.}
+  \note{%
+  \mlsysnotemeta{2 min}{Core}%
+  Kwa et al. (2025; METR Time Horizon v1.1) express delegated task length in human expert time. They timed experts on software and research tasks, then measured the task length each released model's agent completes in 50\% of attempts. Filled dots mark frontier models at release, and vertical bars show 95\% confidence intervals. Between 2019 and 2026, that frontier climbed from 3.2 seconds to 17.4 hours, roughly 19,400$\times$, doubling every 6.2 months overall and every 4.2 months since 2023. Because longer tasks span more sequential steps where each builds on the last, doubling unchecked turn length at fixed step accuracy squares the probability of success.
+
+  \notecue{Watch for}{A 50\% time horizon means half of all attempts at that length still fail. It measures reach on long tasks rather than production reliability.}
+
+  \notecue{Next}{Derive the exponential decay equation behind that doubling pressure.}}
+\end{frame}
+
+\begin{frame}{Horizon compounding decays unchecked success exponentially}
+  \begin{columns}[c]
+    \begin{column}{0.68\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=5.2cm,keepaspectratio]{horizon_step}{3}
+    \end{column}
+    \begin{column}{0.30\textwidth}
+      \small$\Pr(\text{success}) = (1-\epsilon)^{H}$\\[0.1cm]
+      {\footnotesize $\epsilon$: error per step; $H$: turns}\\[0.3cm]
+      \wstep{2}{$\epsilon = 1 - 0.9^{1/100} = 0.105\%$}
+      \wstep{2}{9.5$\times$ lower than 1\%}
+      \wstep{3}{$\epsilon H \approx 0.105$ holds 90\% at any $H$}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Introduction, equation 1 and Napkin Math 1.1 (independent, unchecked steps; illustrative 99\%). Derived.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Napkin Math 1.1 derives the horizon compounding previewed in Lecture 0 and explains that doubling pressure. When $H$ independent steps run unchecked with per-step error probability $\epsilon$, whole-task success is $(1-\epsilon)^H$. At $\epsilon = 1\%$, success falls from 90.4\% at 10 turns to 36.6\% at 100 turns. Holding 90\% success across 100 unchecked turns instead requires $\epsilon = 1 - 0.9^{1/100} = 0.105\%$, a 9.5$\times$ drop in error. Because $(1-\epsilon)^H \approx e^{-\epsilon H}$ for small $\epsilon$, keeping $\epsilon H \approx 0.105$ holds 90\% at any horizon. Doubling unchecked turns to 200 squares success down to 13.4\%. Shortening the unchecked horizon with periodic checks and rollback, as when Python's interpreter caught the syntax error one turn after turn 13 in \texttt{astropy} before \code{git checkout} restored the file, costs far less than cutting $\epsilon$ tenfold.
+
+  \notecue{Watch for}{Real errors correlate and models sometimes self-recover, altering the exact curve without changing the engineering lesson to bound the unchecked horizon.}
+
+  \notecue{Next}{Checks turn silent mistakes into rejected attempts that still spend money, which brings us to the second equation, cost per accepted task.}}
+\end{frame}
+
+\begin{frame}{Halve the token price, or raise acceptance?}
+  \mlsysactivity{Estimate}{3 min}
+  \begin{minipage}[c]{0.40\textwidth}
+      \begin{mlsyscard}{mlsysaccent}
+        \footnotesize\textbf{Given: one repair attempt}\\[0.03cm]
+        Tokens \$1.30; sandbox, tests, review \$0.80; accepted 40\%; retry until accepted.\\[0.03cm]
+        1: halve the token price. 2: acceptance to 60\%.
+      \end{mlsyscard}
+  \end{minipage}\hfill
+  \begin{minipage}[c]{0.56\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=2.9cm,keepaspectratio]{costbars_step}{2}
+  \end{minipage}\\[0.18cm]
+  \small
+  \wstep{2}{$C_{\text{eff}} = \mathbb{E}[C_{\text{attempt}}]/p_{\text{acc}} = 2.10/0.40 = \$5.25$}
+  \wstep{2}{Half token price: $(\$0.65 + \$0.80)/0.40 = \$3.63$.\quad Acceptance 60\%: $\$2.10/0.60 = \$3.50$.}
+  \wstep{3}{Break-even acceptance (tokens $= 1.30/2.10 = 62\%$): $0.40/(1 - 0.5 \times 0.62) = 0.58$}
+  \mlsyscredit{Introduction, equation 2 and Napkin Math 1.2 (illustrative prices). Derived.}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  Napkin Math 1.2 compares two upgrades on a repair attempt costing \$1.30 in tokens plus \$0.80 for sandbox, tests, and review (\$2.10 total) at 40\% acceptance. Retrying until acceptance takes $1/p_{\text{acc}} = 2.5$ expected attempts, giving $C_{\text{eff}} = \mathbb{E}[C_{\text{attempt}}]/p_{\text{acc}}$. Predict whether halving token price or raising acceptance to 60\% cuts cost more, and work the arithmetic before reading on.
+
+  \notecue{Check}{Baseline cost is \$2.10 / 0.40 = \$5.25. Halving token price gives (\$0.65 + \$0.80) / 0.40 = \$3.63, while 60\% acceptance gives \$2.10 / 0.60 = \$3.50, so acceptance wins. A tempting answer is the token discount, focusing only on the API invoice, whereas raising $p_{\text{acc}}$ divides the entire attempt cost, including sandbox compute and review. Since tokens are 62\% of cost, halving token price multiplies attempt cost by $1 - 0.5 \times 0.62$, so matching that cost requires break-even acceptance $0.40 / (1 - 0.5 \times 0.62) = 0.58$.}
+
+  \notecue{Watch for}{Any added runtime mechanism pays for itself if and only if $C'/p' < C/p$.}
+
+  \notecue{Teach}{Give 3 minutes to work the estimate before showing the bars and equations.}
+
+  \notecue{Next}{Apply this equation to the 500 measured SWE-bench Verified trajectories.}}
+\end{frame}
+
+\begin{frame}{One real repair agent paid \$0.57 per accepted task}
+  \begin{columns}[c]
+    \begin{column}{0.63\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.0cm,keepaspectratio]{realcost.pdf}\\[0.12cm]
+      {\small $\$0.371 / 0.648 = \$0.57$. Charging only accepted runs understates cost 1.8$\times$.}
+    \end{column}
+    \begin{column}{0.34\textwidth}
+      \centering\mlsysphoto[width=\textwidth,height=3.4cm,keepaspectratio]{nvidia-h100-pcie-four.jpg}\\[0.06cm]
+      {\footnotesize Every failed attempt consumes real GPU fleet capacity.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{SWE-bench Verified run as before: \$185.73 over 500 attempts, 324 accepted; per accepted task and ratio derived. Photo: Geekerwan, CC BY 3.0, Wikimedia Commons.}
+  \note{%
+  \mlsysnotemeta{2 min}{Core}%
+  Applying $C_{\text{eff}}$ to the 500-task run shows how hidden failures distort naive accounting. Total token spend across the 500 single attempts was \$185.73, a mean of \$0.371 per attempt. Hidden tests accepted 324 runs, giving $p_{\text{acc}} = 0.648$. Dividing mean spend by acceptance puts real token cost per accepted repair at $\$0.371 / 0.648 = \$0.573$, rounded to \$0.57. Reporting only the \$0.320 mean of the 324 accepted runs omits both the 176 failed attempts and the costlier right tail of long rejected runs seen in the call-count histogram. That omission understates true cost by 1.79$\times$, compared with 2.5$\times$ in the previous illustrative scenario.
+
+  \notecue{Watch for}{This \$0.57 still excludes container compute, test execution, and review. With one attempt per task, per-attempt and cohort forms coincide. Lecture 19 develops the cohort form, which divides total batch spend by accepted tasks and charges canceled tasks as well.}
+
+  \notecue{Next}{Use $C_{\text{eff}}$ to decide when a task warrants a model-directed loop at all.}}
+\end{frame}
+
+\begin{frame}{A model-directed loop pays only where it raises acceptance}
+  \centering
+  \safeimg[width=0.92\textwidth,height=3.5cm,keepaspectratio]{workflow.pdf}\\[0.15cm]
+  {\small The loop earns its place when $\dfrac{C_{\text{loop}}}{p_{\text{loop}}} < \dfrac{C_{\text{workflow}}}{p_{\text{workflow}}}$ under the same contract.}
+  \mlsyscredit{Introduction, \S1.6.1.}
+  \note{%
+  \mlsysnotemeta{1.5 min}{Optional}%
+  Comparing a fixed workflow with a model-directed loop under $C_{\text{eff}}$ separates routine automation from open-ended exploration. A fixed workflow still supports branches, retries such as rerunning a test known to fail intermittently, and parallelism, yet its control graph of steps and branches is fixed in advance. Deterministic setup steps such as cloning a repository, installing dependencies, and running a code linter belong in a workflow with zero token cost. A model-directed loop earns its place only on uncertain diagnostic work where $C_{\text{loop}}/p_{\text{loop}} < C_{\text{workflow}}/p_{\text{workflow}}$ under the identical contract.
+
+  \notecue{Watch for}{Always compare workflows and loops under the same acceptance checks, and keep approval policy separate from control structure. A workflow can require human approval, and a loop can run autonomously inside a sandbox.}
+
+  \notecue{Teach}{In a 65-minute core session, skip this slide and state on the previous slide that horizon multiplies risk while acceptance divides cost.}
+
+  \notecue{Next}{Section 4 showed that horizon multiplies risk and acceptance divides cost. Section 5 now zooms into one turn to trace where each bound and check runs.}}
+\end{frame}
+
+% =============================================================================
+% SECTION: ONE TURN
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Whole-trajectory equations price the run from outside, while Section 5 answers what happens inside one turn, mapping all six phases to identify the single phase that belongs to the model.
+
+  \notecue{Next}{Trace the six execution phases of one turn and locate where rejections and tool waits sit.}}
+\mlsysdivider{What happens inside one turn?}{Introduction, \S1.7}
+\section{One Turn}
+
+\begin{frame}{Every turn passes six phases, and the model owns one}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=5.9cm,keepaspectratio]{sixphase_step}{3}
+  \mlsyscredit{Redrawn from Introduction, figure 5. Explore: Execution Lifecycle (mlsysbook.ai).}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Inside one turn, the runtime separates generation from execution across six phases. First, it assembles context within token and dollar budgets, invokes the model (the only phase the model owns, quarantining truncated or malformed replies), and validates the proposal against tool schemas (allowed format and arguments) and capability grants. Next, authorized calls run inside isolated tools with timeouts, outcomes record as evidence, and the runtime checks completion against the contract. When a timed-out call loses its reply, the remote service may already have acted; Lecture 7 shows how to settle that unknown outcome before retrying. Rejected proposals return as errors without touching tools, while waiting on long tests either holds KV-cache memory idle or drops it and forces recomputation, the tool-wait problem (Lecture 5). Every run ends accepted, failed, unresolved (including budget exhaustion), or escalated.
+
+  \notecue{Watch for}{Phase 3, validation and authorization, is the boundary that would have stopped the destructive cleanup in the opening hook.}
+
+  \notecue{Next}{Trace the recorded \texttt{astropy} trajectory to see these six phases in real tool logs.}}
+\end{frame}
+
+\begin{frame}{The real repair, phase by phase}
+  \footnotesize
+  \begin{tabular}{@{}P{0.9cm}P{9.6cm}P{3.6cm}@{}}\toprule
+    \textbf{Turn} & \textbf{Recorded proposal or observation} & \textbf{Phase}\\\midrule
+    11 & {\ttfamily \textcolor{RedLine}{$\times$} mask * constant: unsupported ...} & 5: bug evidence\\
+    13 & {\ttfamily sed -i '521a\textbackslash{} elif operand ...'} & 2 to 4: patch\\
+    14 & {\ttfamily \textcolor{RedLine}{IndentationError: expected an ...}} & 5: caught next turn\\
+    16 & {\ttfamily git checkout .../ndarithmetic.py} & 4: restore\\
+    19 & {\ttfamily \textcolor{GreenLine}{mask * no mask: OK}} & 5: visible check\\
+    28 & {\ttfamily echo MICRO\_SWE\_AGENT\_FINAL\_OUTPUT} & 6: model says done\\
+    after & {\ttfamily test\_nddata\_bitmask\_arithmetic} + 179 & accepted outside\\\bottomrule
+  \end{tabular}
+  \mlsyscredit{Verbatim excerpts (shortened where marked), astropy\_\_astropy-14995 trajectory, SWE-bench experiments; resolution from per\_instance\_details.json.}
+  \note{%
+  \mlsysnotemeta{2 min}{Core}%
+  In the recorded \texttt{astropy} repair, turn 11 captures crash evidence in phase 5, and turn 13 proposes and applies a \code{sed} patch across phases 2 to 4. One turn later, turn 14 reports an \code{IndentationError} in phase 5, shortening the unchecked horizon as Section 4 showed. Turn 16 restores the file in phase 4, and turn 19 passes the agent's own reproduction script, which is level-3 evidence. Finally, turn 28 prints the exit marker in phase 6 before external sealed tests accept the patch.
+
+  \notecue{Watch for}{Phase 3 is thin in this benchmark harness because it checks only that a command string parsed. Likewise, turn 19 verified only the agent's own script rather than the hidden regression suite.}
+
+  \notecue{Next}{Compare a bare prototype loop with a real harness that stops explicitly on resource budgets.}}
+\end{frame}
+
+\begin{frame}[fragile]{A bare loop stops on the model's word; a harness stops on limits}
+  \begin{columns}[c]
+    \begin{column}{0.41\textwidth}
+      \begin{mlsyscard}[top=0.22em,bottom=0.22em]{RedLine}
+        {\footnotesize\textbf{\textcolor{RedLine}{Naive loop (Listing 1)}}}\\[-0.1cm]
+\begin{semiverbatim}\fontsize{8}{9.4}\selectfont\bfseries
+while True:
+  resp = generate(prompt)
+  cmd = parse(resp)
+  out = \textcolor{RedLine}{run_on_host}(cmd)
+  prompt += format(out)
+  if \textcolor{RedLine}{"TASK_COMPLETE" in resp}:
+    break
+\end{semiverbatim}
+      \end{mlsyscard}
+    \end{column}
+    \begin{column}{0.57\textwidth}
+      \centering
+      \begin{tikzpicture}[>=Stealth]
+        \node[draw=GreenLine, fill=GreenL, rounded corners=3pt, minimum width=2.35cm, inner ysep=2.5pt, font=\footnotesize\bfseries, text=GreenLine] (l0) at (0, 2.85) {model done};
+        \node[draw=GreenLine, fill=GreenL, rounded corners=3pt, minimum width=2.95cm, inner ysep=2.5pt, font=\footnotesize\ttfamily\bfseries, text=GreenLine] (s1) at (4.65, 2.85) {Submitted};
+        \draw[->, GreenLine] (l0.east) -- node[midway, above=1pt, font=\scriptsize, text=GreenLine] {within limits} (s1.west);
+        \node[draw=BlueLine, fill=BlueL, rounded corners=3pt, minimum width=2.35cm, inner ysep=2.5pt, font=\footnotesize\ttfamily\bfseries, text=BlueLine] (l1) at (0, 1.95) {step\_limit};
+        \node[draw=BlueLine, fill=BlueL, rounded corners=3pt, minimum width=2.35cm, inner ysep=2.5pt, font=\footnotesize\ttfamily\bfseries, text=BlueLine] (l2) at (0, 1.30) {cost: \$3.0};
+        \node[draw=BlueLine, fill=BlueL, rounded corners=3pt, minimum width=2.35cm, inner ysep=2.5pt, font=\footnotesize\ttfamily\bfseries, text=BlueLine] (l3) at (0, 0.65) {wall\_time};
+        \node[draw=BlueLine, fill=BlueL, rounded corners=3pt, minimum width=2.35cm, inner ysep=2.5pt, font=\footnotesize\ttfamily\bfseries, text=BlueLine] (l4) at (0, 0.00) {fmt\_err: 3};
+        \node[draw=mlsysaccent, fill=VioletL, rounded corners=4pt, minimum width=1.15cm, minimum height=2.4cm, align=center, font=\footnotesize\bfseries, text=mlsysaccent] (g) at (2.15, 0.975) {Limits};
+        \node[draw=OrangeLine, fill=OrangeL, rounded corners=3pt, minimum width=2.95cm, inner ysep=2.5pt, font=\footnotesize\ttfamily\bfseries, text=OrangeLine] (s2) at (4.65, 1.625) {LimitsExceeded};
+        \node[draw=OrangeLine, fill=OrangeL, rounded corners=3pt, minimum width=2.95cm, inner ysep=2.5pt, font=\footnotesize\ttfamily\bfseries, text=OrangeLine] (s3) at (4.65, 0.65) {TimeExceeded};
+        \node[draw=RedLine, fill=RedL, rounded corners=3pt, minimum width=2.95cm, inner ysep=2.5pt, font=\footnotesize\ttfamily\bfseries, text=RedLine] (s4) at (4.65, 0.00) {FormatError};
+        \foreach \i in {1,2,3,4}{\draw[->, BlueLine] (l\i.east) -- (g.west |- l\i);}
+        \foreach \i in {2,3,4}{\draw[->, mlsysaccent] (g.east |- s\i) -- (s\i.west);}
+      \end{tikzpicture}
+    \end{column}
+  \end{columns}\par\vspace{0.16cm}
+  \centering{\small Outcomes: accepted, failed, \textbf{unresolved} (budget spent), escalated. A silent stop is a defect.}
+  \mlsyscredit{Left: Introduction, Listing 1 (abbreviated). Right: mini-swe-agent 2.4.6 (2025 runs used 1.0.0), agents/default.py (commit 04d809c, MIT).}
+  \note{%
+  \mlsysnotemeta{2 min}{Optional}%
+  In phase 6, the runtime also decides when to stop without acceptance. The naive loop from Listing 1 runs commands on the host, appends unbounded output, and stops only when the model prints \code{TASK\_COMPLETE}, so a cycling model runs forever and a mid-edit crash leaves a dirty working tree of partial edits. By contrast, \texttt{mini-swe-agent} enforces ceilings on steps, dollars (\$3 default), wall time, and format errors. Normal model-initiated completion ends with exit status \code{Submitted}, whereas tripping either the step or dollar ceiling ends as \code{LimitsExceeded}, exceeding wall time ends as \code{TimeExceeded}, and repeated malformed replies end as \code{FormatError}.
+
+  \notecue{Watch for}{Tripping a dollar or step limit ends the run as unresolved rather than failed, because evidence neither accepted nor rejected the diff. Budgets cap spend but do not survive crashes. Lecture 10 covers harness control, and Lecture 11 adds durable execution.}
+
+  \notecue{Teach}{In a 65-minute core session, skip this slide and note that Lecture 10 examines harness termination and budgets in full.}
+
+  \notecue{Next}{With one turn's phases and explicit outcomes in place, return to the opening \texttt{astropy} issue and cleanup puzzle to synthesize the lecture.}}
+\end{frame}
+
+% =============================================================================
+% CLOSE
+% =============================================================================
+\begin{frame}{Back to the hook: why did this repair count?}
+  \mlsysactivity{Retrieval}{2.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.38\textwidth}
+      \centering\safeimg[width=\textwidth,height=2.4cm,keepaspectratio]{issue_14978.png}\\[0.1cm]
+      {\normalsize\only<1|handout:0>{Name the loop, the exposure, the evidence, and the price.}}
+    \end{column}
+    \begin{column}{0.60\textwidth}
+      \small
+      \uncover<2->{\begin{tabular}{@{}P{1.8cm}P{6.0cm}@{}}\toprule
+        \textbf{Loop} & a runtime ran 28 proposals; none had authority\\[0.04cm]
+        \textbf{Exposure} & $H = 28$, $S_2$, $A_1$: a container copy\\[0.04cm]
+        \textbf{Evidence} & a sealed test plus 179 old tests\\[0.04cm]
+        \textbf{Price} & \$0.34 here; \$0.57 per accepted task over 500\\\bottomrule
+      \end{tabular}}\\[0.2cm]
+      \uncover<3->{\small The same delete is harmless in this copy and fatal on a developer's only workspace.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{As on the hook; values derived.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Return to the opening \texttt{astropy} repair to tie the lecture together. Before reading on, recall its four attributes, the loop, exposure, evidence, and price, and why the cleanup delete was harmless in one run and fatal in the other.
+
+  \notecue{Check}{In the loop, a runtime ran 28 proposals with zero model authority. Exposure sat at $H=28, S_2, A_1$ inside a disposable container. Acceptance rested on a sealed test plus 179 regression tests, while 176 confident runs failed. This attempt cost \$0.34, versus \$0.57 per accepted task across the 500-task cohort. In the cleanup contrast, the model saw identical text in both runs, so only the runtime's environment separated harmless from fatal. Together, they answer the driving question, because a fluent, locally right action fails whenever nothing closes the loop around it.}
+
+  \notecue{Teach}{Give 2.5 minutes to write down the four attributes from memory before showing the table.}
+
+  \notecue{Next}{Review the five takeaways, one from each segment of Lecture 1.}}
+\end{frame}
+
+\begin{frame}{Takeaways}
+  \thumbline{thumb_loop_step2.pdf}{Agency belongs to the closed loop; the model proposes, and the runtime decides and records.}\\[0.1cm]
+  \thumbline{thumb_hsa_step3.pdf}{Horizon, state, and authority locate a task; authority is the consequence in its environment.}\\[0.1cm]
+  \thumbline{thumb_ladder_step2.pdf}{Bounds close below the model, evidence above it, both written into a contract first.}\\[0.1cm]
+  \thumbline{thumb_horizon_step3.pdf}{$(1-\epsilon)^H$ prices unchecked turns; $\mathbb{E}[C_{\text{attempt}}]/p_{\text{acc}}$ prices every mechanism.}\\[0.1cm]
+  \thumbline{thumb_sixphase_step3.pdf}{Each turn passes six phases; only model invocation belongs to the model.}
+  \note{%
+  \mlsysnotemeta{1 min}{Core}%
+  These five lines distill the five segments of Lecture 1. They cover closed-loop agency, H$\cdot$S$\cdot$A exposure anchored in environmental consequence, invariant closure inside a task contract, the compounding and cost equations $(1-\epsilon)^H$ and $\mathbb{E}[C_{\text{attempt}}]/p_{\text{acc}}$, and the six-phase turn where only invocation belongs to the model.
+
+  \notecue{Teach}{If time is tight at the close, anchor on lines 1 and 3.}
+
+  \notecue{Next}{Three open research and engineering questions extend these principles across the rest of the volume.}}
+\end{frame}
+
+\begin{frame}{Open questions}
+  \normalsize
+  \begin{itemize}\setlength{\itemsep}{0.3cm}
+    \item What will limit delegated tasks first: model accuracy, cost per accepted task, or the evidence needed to accept the work?
+    \item When an agent's action cannot be undone, who should approve it, and how long may approval take?
+    \item If delegated tasks keep doubling every few months, what must change in the runtime rather than in the model?
+  \end{itemize}
+  \note{%
+  \mlsysnotemeta{1 min}{Optional}%
+  Consider these three open questions as brief written reflection or discussion prompts. The first connects the METR horizon trend to whether accuracy, $C_{\text{eff}}$, or acceptance evidence becomes the primary limit. The second highlights approval latency for $A_3$ remediation tasks. The third asks which runtime checks must expand as task horizons keep doubling.
+
+  \notecue{Teach}{In a 65-minute core session, skip this slide or assign one prompt alongside the Chapter 1 reading.}
+
+  \notecue{Next}{Review the chapter sections and classic systems papers behind this framework.}}
+\end{frame}
+
+\begin{frame}{Read and explore}
+  \begin{columns}[c]
+    \begin{column}{0.74\textwidth}
+      \small
+      \begin{itemize}\setlength{\itemsep}{0.02cm}
+        \item \textbf{Read:} Introduction, \S1.1 to \S1.9; Checkpoint 1.1; Napkin Math 1.1 and 1.2 by hand.
+        \item \textbf{Explore:} interactive \emph{Execution Lifecycle} figure on mlsysbook.ai.
+        \item Saltzer and Schroeder, ``Protection of Information,'' 1975.
+        \item Saltzer, Reed, and Clark, ``End-to-End Arguments,'' 1984.
+        \item Avizienis et al., ``Dependable and Secure Computing,'' 2004.
+        \item Yao et al., ReAct, 2023; Jimenez et al., SWE-bench, 2024.
+        \item Kwa et al., ``Long Software Tasks,'' 2025.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.24\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.0cm,keepaspectratio]{norbert_wiener.jpg}\\[0.05cm]
+      {\footnotesize Norbert Wiener, \textit{Cybernetics}, 1948: feedback from the environment.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: Konrad Jacobs, CC BY-SA 2.0 de, Wikimedia Commons.}
+  \note{%
+  \mlsysnotemeta{1 min}{Core}%
+  Read Chapter 1 (\S1.1 to \S1.9), work Checkpoint 1.1 and Napkin Math 1.1 and 1.2 by hand, and explore the interactive \emph{Execution Lifecycle} figure on \texttt{mlsysbook.ai}. The classic systems papers supply the ideas behind this runtime design. Saltzer and Schroeder (1975) codify least privilege, granting only needed permissions, and complete mediation, checking every access. Saltzer, Reed, and Clark (1984) argue that only an endpoint knowing full task requirements can verify completion, and Avizienis et al. (2004) classify unsignaled content failures. For agent loops and evaluation, see ReAct (2023) on interleaving reasoning and action, SWE-bench (2024), and Kwa et al. (2025). Recall Norbert Wiener's \textit{Cybernetics} (1948) from Lecture 0 on environmental feedback; in 1960 he warned that when an autonomous machine acts too fast for human intervention, its purpose must be fixed before execution begins.
+
+  \notecue{Next}{Lecture 2 zooms into Phase 2 of the turn, a single foundation model call.}}
+\end{frame}
+
+\begin{frame}[c]
+  \begin{columns}[c]
+    \begin{column}{0.34\textwidth}
+      \centering\mlsyskitfig[width=\textwidth,height=4.2cm,keepaspectratio]{stack_model}
+    \end{column}
+    \begin{column}{0.62\textwidth}
+      {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} THE FOUNDATION MODEL}}\\[0.5cm]
+      {\LARGE\bfseries What does one model call return, and what does it cost?}
+    \end{column}
+  \end{columns}
+  \note{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Of the six phases inside a turn, only Phase 2 invokes the model, yet the other five depend on knowing whether that call returns a completed tool proposal, a truncated fragment, or a timeout.
+
+  \notecue{Next}{Lecture 2, The Foundation Model, follows one inspection call of the repair agent from formatted request to minimum latency and bill.}}
+\end{frame}
+
+\end{document}

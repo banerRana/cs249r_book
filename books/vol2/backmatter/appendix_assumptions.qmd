@@ -1,0 +1,1051 @@
+---
+engine: jupyter
+format:
+  html:
+    number-sections: false
+---
+
+# System Assumptions {#sec-appdx-fleet-system-assumptions}
+
+Every quantitative example in this book, from cluster failure rates to collective-communication costs to carbon footprint estimates, uses a specific set of assumed numbers: canonical cluster sizes, fabric bandwidths, accelerator reliability, power usage effectiveness, regional carbon intensity, and model utilization ranges. This appendix collects those fleet-scale assumptions in one place so the book's arithmetic can be audited, checked against chapter napkin math, or substituted into worked examples.
+
+## How to Use This Appendix {.unnumbered}
+
+Use this appendix to verify a fleet-scale estimate, swap in an alternative assumption (for example, NDR vs. HDR fabric, Quebec vs. Poland carbon intensity, or a different model FLOPs utilization (MFU)), or identify which numerical constants a chapter calculation depends on. Locate the relevant section, read the `Value` and `Unit` columns, and substitute those values into target arithmetic:
+
+- **When auditing or substituting the baseline 175B training job**: Use @sec-appdx-fleet-reference-workload and @sec-appdx-fleet-hardware-recap.
+- **When scaling a calculation across cluster sizes or network fabrics**: Use @sec-appdx-fleet-cluster-configurations, @sec-appdx-fleet-network-interconnects, and @sec-appdx-fleet-comm-model-params.
+- **When estimating failure frequency or recovery downtime**: Use the component lifetime and recovery tables in @sec-appdx-fleet-reliability-assumptions.
+- **When pricing power, water, carbon, or cloud infrastructure**: Use @sec-appdx-fleet-sustainability-assumptions and @sec-appdx-fleet-economic-assumptions.
+- **When discounting peak FLOP/s to delivered throughput or checking units and sources**: Use @sec-appdx-fleet-capacity-planning and @sec-appdx-fleet-unit-conventions, and trace each constant's evidence class in @sec-appdx-fleet-assumption-provenance.
+
+Three worked estimates in napkin math \ref{nbk-appendix-assumptions-quick-calculations-constants} combine these constants to calculate cluster failure rate, AllReduce time, and monthly carbon footprint. Hardware and link bandwidths are ceilings unless a chapter states an effective-bandwidth discount; treat the tables as this edition's shared assumption sheet rather than immutable physical laws.
+
+```{python}
+#| echo: false
+
+from mlsysim import *
+from mlsysim.core.units import *
+from mlsysim.physics import calc_mtbf_cluster
+
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FLEET QUICK CALC EXAMPLES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: callout "Quick Calculations with These Constants"
+# │
+# │ Goal:    Compute three fleet-scale estimates using book constants.
+# │ Show:    Failure rate, AllReduce time, carbon footprint.
+# │ How:     Scalar arithmetic from mlsysim.core.units.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import (
+    MarkdownStr,
+    check,
+    fmt,
+    fmt_bandwidth,
+    fmt_carbon_intensity,
+    fmt_count,
+    fmt_emissions,
+    fmt_memory,
+    fmt_params,
+    fmt_power,
+    fmt_rate,
+    fmt_time,
+)
+
+class FleetQuickCalc:
+    # ┌── 1. LOAD ──────────────────────────────────────────
+    n_gpus_small = Systems.Clusters.Frontier_8K.total_accelerators
+    n_gpus_large = Systems.Clusters.Mega_100K.total_accelerators
+    mttf_h = Systems.Reliability.Gpu.mttf_hours
+    model_params = Models.Language.Llama2_70B.parameters
+    model_params_b = Models.Language.Llama2_70B.parameters.to(param).magnitude / BILLION
+    bf16_bytes = BYTES_FP16.to(byte).magnitude
+    ib_bw = Systems.Fabrics.InfiniBand_NDR.bandwidth
+    n_gpus_carbon = Systems.Clusters.Training_10K.total_accelerators
+    tdp = Hardware.Cloud.H100.tdp
+    pue = Infrastructure.FacilityCooling.BestAir.pue
+    carbon_quebec = Infrastructure.Grids.Quebec.carbon_intensity_g_kwh * (gram / kWh)
+    carbon_poland = Infrastructure.Grids.Poland.carbon_intensity_g_kwh * (gram / kWh)
+    hours_per_month = DAYS_PER_MONTH * HOURS_PER_DAY * hour  # book convention: 30-day month
+
+    # ┌── 2. EXECUTE ───────────────────────────────────────
+    # Failure rate
+    cluster_mtbf_small = calc_mtbf_cluster(mttf_h, n_gpus_small)
+    cluster_mtbf_large = calc_mtbf_cluster(mttf_h, n_gpus_large)
+    fail_per_hour = 1 / cluster_mtbf_small
+    fail_per_day = fail_per_hour * HOURS_PER_DAY * hour
+    fail_large_per_day = 1 / cluster_mtbf_large * HOURS_PER_DAY * hour
+
+    # AllReduce time — the napkin-math 2M/beta form the adjacent prose spells
+    # out ("approximately 2 x grad/bw"); the exact 2(N-1)/N ring model lives in
+    # calc_ring_allreduce_time and the AllReduce cost model section below.
+    grad_q = model_params.to(param).magnitude * BYTES_FP16
+    allreduce_time = (2 * grad_q / ib_bw).to(second)
+
+    # Carbon footprint
+    facility_power_q = n_gpus_carbon * tdp * pue
+    facility_energy_month = (facility_power_q * hours_per_month).to(kWh)
+    co2_quebec = (facility_energy_month * carbon_quebec).to(metric_ton)
+    co2_poland = (facility_energy_month * carbon_poland).to(metric_ton)
+    carbon_ratio = (co2_poland / co2_quebec).to("").magnitude
+
+    # ┌── 3. GUARD ─────────────────────────────────────────
+    check(fail_per_day > 1, "Should see multiple failures per day")
+    check(allreduce_time > 1 * second, "AllReduce should take multiple seconds")
+    check(carbon_ratio > 30, "Poland/Quebec ratio should be large")
+
+    # ┌── 4. OUTPUT ────────────────────────────────────────
+    n_small_str = fmt_count(n_gpus_small, label="GPU")
+    mttf_hours_str = fmt_time(mttf_h, 'hour', precision=0, commas=True, style='word')
+    fail_hr_str = fmt_rate(fail_per_hour, "failures/hour", precision=2, commas=False)
+    fail_day_str = fmt_rate(fail_per_day, "failures/day", precision=1, commas=False)
+    n_large_str = fmt_count(n_gpus_large, label="GPU")
+    fail_large_str = fmt_rate(fail_large_per_day, "failures/day", precision=0, commas=False)
+
+    model_b_str = fmt_params(model_params, scale="B", commas=False)
+    bf16_bytes_value_str = fmt(bf16_bytes, precision=0, commas=False)
+    grad_gb_str = fmt_memory(grad_q, unit=GB, precision=0, commas=False)
+    ib_bw_gb_per_s_str = fmt_bandwidth(ib_bw, unit=GB / second, precision=0, commas=False)
+    allreduce_s_str = fmt_time(allreduce_time, second, precision=1, commas=False)
+
+    n_carbon_str = fmt_count(n_gpus_carbon, label="GPU")
+    n_carbon_count_str = fmt_count(n_gpus_carbon)
+    tdp_w_str = fmt_power(tdp, unit=watt, precision=0, commas=False)
+    pue_str = fmt(pue, precision=2, commas=False)
+    facility_mw_str = fmt_power(facility_power_q, unit=MW, precision=2, commas=False)
+    carbon_q_g_kwh_str = fmt_carbon_intensity(carbon_quebec, unit=gram / kWh, precision=0, commas=False)
+    co2_q_str = fmt_emissions(co2_quebec, unit=metric_ton, precision=1, commas=False)
+    carbon_p_g_kwh_str = fmt_carbon_intensity(carbon_poland, unit=gram / kWh, precision=0, commas=False)
+    co2_p_str = fmt_emissions(co2_poland, unit=metric_ton, precision=1, commas=True)
+    ratio_mult_str = fmt_multiple(carbon_ratio, precision=0, commas=False)
+    model_params_b_value_str = fmt(model_params_b, precision=0, commas=False)
+    hours_per_month_str = fmt(hours_per_month.to(hour).magnitude, precision=0, commas=False)
+```
+
+::: {#nbk-appendix-assumptions-quick-calculations-constants .callout-notebook title="Quick calculations with these assumptions"}
+
+These tables support quick distributed-systems napkin math. Three examples show how several assumptions combine.
+
+**Problem**:
+How many GPU failures should a large training cluster expect per day?
+
+**Variables**:
+Use a cluster of `{python} FleetQuickCalc.n_small_str` and an individual GPU mean time to failure (MTTF) of `{python} FleetQuickCalc.mttf_hours_str`.
+
+**Math**:
+The GPU failure rate is `{python} FleetQuickCalc.n_small_str`/`{python} FleetQuickCalc.mttf_hours_str` $\approx$ `{python} FleetQuickCalc.fail_hr_str`, or roughly `{python} FleetQuickCalc.fail_day_str`.
+
+**Result**:
+This estimate excludes network interface card (NIC), PSU, and cable failures. At `{python} FleetQuickCalc.n_large_str`, the GPU-only rate is approximately `{python} FleetQuickCalc.fail_large_str`; adding NIC, PSU, and cable failures, whose MTTFs appear in @tbl-fleet-mttf, raises the operational incident stream further.
+
+**Systems insight**:
+At fleet scale, failure becomes a continuous background process rather than an exceptional event.
+
+**Problem**:
+How long does one AllReduce of the gradients of a `{python} FleetQuickCalc.model_b_str` model take?
+
+**Variables**:
+Use BF16 parameters and InfiniBand NDR with a nominal byte rate of `{python} FleetQuickCalc.ib_bw_gb_per_s_str` per port.
+
+**Math**:
+The gradient payload is `{python} FleetQuickCalc.model_params_b_value_str` $\times 10^9 \times$ `{python} FleetQuickCalc.bf16_bytes_value_str` bytes = `{python} FleetQuickCalc.grad_gb_str`. The ring AllReduce napkin estimate is 2 $\times$ `{python} FleetQuickCalc.grad_gb_str`/`{python} FleetQuickCalc.ib_bw_gb_per_s_str` $\approx$ `{python} FleetQuickCalc.allreduce_s_str`.
+
+**Result**:
+The collective can consume a significant fraction of a training step.
+
+**Systems insight**:
+Pipeline and tensor parallelism exist partly to shrink the gradient volume each rank must communicate.
+
+**Problem**:
+What is the monthly carbon footprint of a `{python} FleetQuickCalc.n_carbon_count_str`-GPU training run, and how much does the grid change it?
+
+**Variables**:
+Each H100 draws `{python} FleetQuickCalc.tdp_w_str` at thermal design power (TDP). Use power usage effectiveness (PUE) `{python} FleetQuickCalc.pue_str`, Quebec grid intensity `{python} FleetQuickCalc.carbon_q_g_kwh_str`, and Poland grid intensity `{python} FleetQuickCalc.carbon_p_g_kwh_str`.
+
+**Math**:
+A GPU-only facility-power proxy is `{python} FleetQuickCalc.n_carbon_str` $\times$ `{python} FleetQuickCalc.tdp_w_str` $\times$ `{python} FleetQuickCalc.pue_str` = `{python} FleetQuickCalc.facility_mw_str`. In Quebec, `{python} FleetQuickCalc.facility_mw_str` $\times$ `{python} FleetQuickCalc.hours_per_month_str` h/month $\times$ `{python} FleetQuickCalc.carbon_q_g_kwh_str` = `{python} FleetQuickCalc.co2_q_str` CO$_2$ per month.
+
+**Result**:
+The same run in Poland emits `{python} FleetQuickCalc.co2_p_str`, a `{python} FleetQuickCalc.ratio_mult_str` difference.
+
+**Systems insight**:
+Grid carbon intensity can dominate the emissions difference for the same hardware, model, and training duration. This proxy excludes host, memory, network, and storage power; total IT power must include those loads before applying PUE for a complete facility estimate.
+
+:::
+
+```{python}
+#| echo: false
+#| label: appendix-h100-recap
+from mlsysim.core import units
+from mlsysim.fmt import MarkdownStr, fmt, fmt_bandwidth, fmt_flop_rate, fmt_int, fmt_memory_capacity, fmt_power, fmt_unit, fmt_val
+
+def _fmt_plain(val, unit_str=""):
+    """Format a plain scalar with an explicit unit string. Returns (MarkdownStr, MarkdownStr)."""
+    return MarkdownStr(f"{val:,.10g}"), MarkdownStr(unit_str)
+
+class H100Recap:
+    fp16_tflop_per_s_str = fmt_flop_rate(Hardware.Cloud.H100.compute.peak_flops, unit=TFLOP / second, precision=0, commas=False)
+    fp8_tflop_per_s_str = fmt_flop_rate(Hardware.Cloud.H100.compute.precision_flops['fp8'], unit=TFLOP / second, precision=0, commas=True)
+    bw_tb_per_s_str = fmt_bandwidth(Hardware.Cloud.H100.memory.bandwidth, unit=TB / second, precision=2, commas=False)
+    cap_gb_str = fmt_memory_capacity(Hardware.Cloud.H100.memory.capacity, unit=GiB, precision=0, commas=False)
+    tdp_w_str = fmt_power(Hardware.Cloud.H100.tdp, unit=watt, precision=0, commas=False)
+```
+
+## Foundational Hardware Recap {#sec-appdx-fleet-hardware-recap}
+
+Before a fleet calculation can attribute a slowdown to collective communication or stragglers, it needs the compute, memory-bandwidth, capacity, and thermal ceilings of one accelerator in isolation. The book's primary single-node reference is the NVIDIA H100 (@tbl-fleet-foundation-recap), and @sec-appdx-dam-taxonomy derives the single-machine quantities built on these specifications, including the ridge point, the memory hierarchy, and the per-parameter memory of training.
+
+| **Category** |       **Assumption**      |                 **Value**                 |
+|:-------------|:-------------------------:|:-----------------------------------------:|
+| Compute      | H100 FP16 peak throughput | `{python} H100Recap.fp16_tflop_per_s_str` |
+| Compute      |  H100 FP8 peak throughput |  `{python} H100Recap.fp8_tflop_per_s_str` |
+| Memory       |       HBM3 bandwidth      |    `{python} H100Recap.bw_tb_per_s_str`   |
+| Memory       |       HBM3 capacity       |      `{python} H100Recap.cap_gb_str`      |
+| Thermal      |            TDP            |       `{python} H100Recap.tdp_w_str`      |
+
+: **Single-Node H100 Assumptions**: Peak specs from [@choquette2023] and NVIDIA H100 documentation. These values provide the $\PeakRate$ and $\Bandwidth$ baselines for iron-law calculations. {#tbl-fleet-foundation-recap}
+
+```{python}
+#| echo: false
+#| label: appendix-archetype-a-reference
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ARCHETYPE A REFERENCE WORKLOAD (LEGO)
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Reference Workload table (running instance fixed in the introduction).
+# │
+# │ Goal: Restate the Archetype A running instance for audit and substitution.
+# │ Show: 175B params; 16 and 14 bytes/param; 2.8 TB and 2.45 TB; 1,024 H100s as
+# │       128 nodes of 8.
+# │ How: params × bytes per parameter; nodes × accelerators per node.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_count, fmt_memory, fmt_params
+
+class ArchetypeARecap:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────
+    scenario = Scenarios.DenseLLMPretrainingReference
+    params_q = scenario.workload.parameters
+    gpus_per_node = scenario.system.node.accelerators_per_node
+    num_nodes = scenario.system.count
+    state_bpp_q = ReferenceStats.MixedPrecisionAdam.TrainingStateBytesPerParameter
+    ckpt_bpp_q = ReferenceStats.MixedPrecisionAdam.CheckpointBytesPerParameter
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────
+    train_state_q = (params_q * state_bpp_q).to(TB)
+    ckpt_q = (params_q * ckpt_bpp_q).to(TB)
+    num_gpus = scenario.system.total_accelerators
+    state_bpp = state_bpp_q.to(byte / param).magnitude
+    ckpt_bpp = ckpt_bpp_q.to(byte / param).magnitude
+
+    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────
+    check(
+        state_bpp == (2 * BYTES_FP16 + BYTES_FP32 + BYTES_ADAM_STATE).to(byte).magnitude,
+        "Training state must equal BF16 weights + BF16 gradients + FP32 master + two FP32 moments",
+    )
+    check(ckpt_bpp == (BYTES_FP16 + BYTES_FP32 + BYTES_ADAM_STATE).to(byte).magnitude, "Resumable checkpoint must omit gradients")
+    check(num_gpus == gpus_per_node * num_nodes, "Reference cluster must be nodes x accelerators per node")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    params_b_str = fmt_params(params_q, scale="B", precision=0, commas=False)
+    state_bpp_str = fmt_count(state_bpp)
+    ckpt_bpp_str = fmt_count(ckpt_bpp)
+    train_state_str = fmt_memory(train_state_q, unit=TB, precision=1)
+    ckpt_str = fmt_memory(ckpt_q, unit=TB, precision=2)
+    num_gpus_str = fmt_count(num_gpus)
+    num_nodes_str = fmt_count(num_nodes)
+    gpus_per_node_str = fmt_count(gpus_per_node)
+```
+
+## Reference Workload {#sec-appdx-fleet-reference-workload}
+
+Single-accelerator ceilings turn into concrete multi-node requirements as soon as a model's training state exceeds the capacity of one H100. Where a chapter needs a concrete training job, it uses the Archetype A running instance that @sec-introduction-archetype-gpt4llama3-b02f fixes (@tbl-fleet-archetype-a), so that any calculation built on that baseline can be audited or rerun with a different model or cluster. A chapter that studies a different model or cluster size says so explicitly.
+
+| **Assumption**                       |                                                                     **Value**                                                                      |
+|:-------------------------------------|:--------------------------------------------------------------------------------------------------------------------------------------------------:|
+| Model parameters (dense transformer) |                                                      `{python} ArchetypeARecap.params_b_str`                                                       |
+| Training state per parameter         |                                                   `{python} ArchetypeARecap.state_bpp_str` bytes                                                   |
+| Total training state                 |                                                     `{python} ArchetypeARecap.train_state_str`                                                     |
+| Resumable checkpoint per parameter   |                                                   `{python} ArchetypeARecap.ckpt_bpp_str` bytes                                                    |
+| Resumable checkpoint size            |                                                        `{python} ArchetypeARecap.ckpt_str`                                                         |
+| Reference cluster                    | `{python} ArchetypeARecap.num_gpus_str` H100 GPUs (`{python} ArchetypeARecap.num_nodes_str` nodes of `{python} ArchetypeARecap.gpus_per_node_str`) |
+
+: **Archetype A Running Instance**: Mixed-precision training with the Adam optimizer (BF16 weights and gradients, FP32 master weights, two FP32 Adam moments); the checkpoint omits gradients. @Sec-appdx-dam-taxonomy-training-memory derives the per-parameter bytes. The reference cluster is the book's `{python} ArchetypeARecap.num_gpus_str`-GPU training cluster; the canonical cluster tiers below illustrate how behavior changes as scale departs from it. {#tbl-fleet-archetype-a}
+
+```{python}
+#| echo: false
+#| label: appendix-cluster-constants
+from mlsysim.core import units
+from mlsysim.fmt import MarkdownStr, fmt, fmt_int, fmt_percent, fmt_unit, fmt_val
+
+def _fmt_plain(val, unit_str=""):
+    """Format a plain scalar with an explicit unit string. Returns (MarkdownStr, MarkdownStr)."""
+    return MarkdownStr(f"{val:,.10g}"), MarkdownStr(unit_str)
+
+# ┌── LEGO ───────────────────────────────────────────────
+# │ Scope: chapter-anchor — the scaling-efficiency recap reuses the canonical
+# │ 8,192-GPU tier defined in this reference table.
+class ClusterConstants:
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────
+    research_256_total_gpus_str, research_256_total_gpus_unit_str = _fmt_plain(Systems.Clusters.Research_256.total_accelerators, "GPUs")
+    production_2k_total_gpus_str, production_2k_total_gpus_unit_str = _fmt_plain(Systems.Clusters.Production_2K.total_accelerators, "GPUs")
+    frontier_8k_total_gpus_str, frontier_8k_total_gpus_unit_str = _fmt_plain(Systems.Clusters.Frontier_8K.total_accelerators, "GPUs")
+    mega_100k_total_gpus_str, mega_100k_total_gpus_unit_str = _fmt_plain(Systems.Clusters.Mega_100K.total_accelerators, "GPUs")
+    dgx_h100_gpus_per_node_str, dgx_h100_gpus_per_node_unit_str = _fmt_plain(Systems.Nodes.DGX_H100.accelerators_per_node, "GPUs/node")
+    research_256_nodes_str = fmt(Systems.Clusters.Research_256.total_accelerators // Systems.Nodes.DGX_H100.accelerators_per_node, precision=0)
+    production_2k_nodes_str = fmt(Systems.Clusters.Production_2K.total_accelerators // Systems.Nodes.DGX_H100.accelerators_per_node, precision=0)
+    frontier_8k_nodes_str = fmt(Systems.Clusters.Frontier_8K.total_accelerators // Systems.Nodes.DGX_H100.accelerators_per_node, precision=0)
+    mega_100k_nodes_str = fmt(Systems.Clusters.Mega_100K.total_accelerators // Systems.Nodes.DGX_H100.accelerators_per_node, precision=0)
+```
+
+## Cluster Reference Configurations {#sec-appdx-fleet-cluster-configurations}
+
+A communication or fault-tolerance design that works cleanly on the 1,024-GPU Archetype A reference cluster can be unnecessary on a 256-GPU research allocation yet fail completely on a 100,000-GPU hyperscale fleet. Four **canonical cluster tiers**\index{Assumptions!cluster tiers} (256, 2,048, 8,192, and 100,000 GPUs) therefore anchor how system behavior changes across scale (@tbl-fleet-cluster-sizes). They are editorial reference points aligned with common research-lab, production, large-training, and hyperscale fleets, not measurements from a single deployment, and chapters derive node counts, failure rates, and network requirements from these baselines and the assumptions in subsequent tables.
+
+| **Assumption**                        |                        **Value**                         |                            **Unit**                           |
+|:--------------------------------------|:--------------------------------------------------------:|:-------------------------------------------------------------:|
+| Small cluster GPU count (256 tier)    | `{python} ClusterConstants.research_256_total_gpus_str`  |  `{python} ClusterConstants.research_256_total_gpus_unit_str` |
+| Medium cluster GPU count (2,048 tier) | `{python} ClusterConstants.production_2k_total_gpus_str` | `{python} ClusterConstants.production_2k_total_gpus_unit_str` |
+| Large cluster GPU count (8,192 tier)  |  `{python} ClusterConstants.frontier_8k_total_gpus_str`  |  `{python} ClusterConstants.frontier_8k_total_gpus_unit_str`  |
+| Mega cluster GPU count (100,000 tier) |   `{python} ClusterConstants.mega_100k_total_gpus_str`   |   `{python} ClusterConstants.mega_100k_total_gpus_unit_str`   |
+
+: **Canonical Cluster Sizes**: Book-convention tier sizes for fleet-scale examples. At `{python} ClusterConstants.dgx_h100_gpus_per_node_str` per node: `{python} ClusterConstants.research_256_nodes_str` nodes, `{python} ClusterConstants.production_2k_nodes_str` nodes, `{python} ClusterConstants.frontier_8k_nodes_str` nodes, and `{python} ClusterConstants.mega_100k_nodes_str` nodes. Failure handling shifts from exception to steady state between the 256- and 8,192-GPU tiers [@kokolis2025]. {#tbl-fleet-cluster-sizes}
+
+The relationship between cluster size and system behavior is not linear. A 256-GPU cluster might go days between failures; a 100,000-GPU cluster experiences multiple failures per hour. This nonlinearity is why @sec-fault-tolerance-reliability and @sec-fleet-orchestration treat failure as a continuous background process rather than an exceptional event. The network fabric determines whether gradient synchronization across those nodes takes milliseconds or seconds and whether pipeline parallelism is viable across node boundaries.
+
+```{python}
+#| echo: false
+#| label: appendix-network-constants
+
+from mlsysim.core import units
+from mlsysim.physics import SPEED_OF_LIGHT_FIBER_KM_S
+from mlsysim.fmt import (
+    MarkdownStr,
+    fmt,
+    fmt_int,
+    fmt_length,
+    fmt_multiple,
+    fmt_multiple_range,
+    fmt_time,
+    fmt_unit,
+    fmt_val,
+    fmt_velocity,
+)
+
+def _fmt_plain(val, unit_str=""):
+    """Format a plain scalar with an explicit unit string. Returns (MarkdownStr, MarkdownStr)."""
+    return MarkdownStr(f"{val:,.10g}"), MarkdownStr(unit_str)
+
+class NetworkConstants:
+    nvlink_v100_bw_str = fmt_val(Hardware.Cloud.V100.nvlink.bandwidth)
+    nvlink_v100_bw_unit_str = fmt_unit(Hardware.Cloud.V100.nvlink.bandwidth)
+    nvlink_a100_bw_str = fmt_val(Hardware.Cloud.A100.nvlink.bandwidth)
+    nvlink_a100_bw_unit_str = fmt_unit(Hardware.Cloud.A100.nvlink.bandwidth)
+    nvlink_h100_bw_str = fmt_val(Hardware.Cloud.H100.nvlink.bandwidth)
+    nvlink_h100_bw_unit_str = fmt_unit(Hardware.Cloud.H100.nvlink.bandwidth)
+    pcie_gen3_bw_str = fmt_val(Hardware.Cloud.V100.interconnect.bandwidth)
+    pcie_gen3_bw_unit_str = fmt_unit(Hardware.Cloud.V100.interconnect.bandwidth)
+    pcie_gen4_bw_str = fmt_val(Hardware.Cloud.A100.interconnect.bandwidth)
+    pcie_gen4_bw_unit_str = fmt_unit(Hardware.Cloud.A100.interconnect.bandwidth)
+    pcie_gen5_bw_str = fmt_val(Hardware.Cloud.H100.interconnect.bandwidth)
+    pcie_gen5_bw_unit_str = fmt_unit(Hardware.Cloud.H100.interconnect.bandwidth)
+    ib_ndr_bw_gb_per_s_value_str, ib_ndr_bw_gb_per_s_unit_str = _fmt_plain(Systems.Fabrics.InfiniBand_NDR.bandwidth_gbs, "GB/s")
+    infiniband_hdr_bw_gb_per_s_value_str, infiniband_hdr_bw_gb_per_s_unit_str = _fmt_plain(Systems.Fabrics.InfiniBand_HDR.bandwidth_gbs, "GB/s")
+    infiniband_xdr_bw_gb_per_s_value_str, infiniband_xdr_bw_gb_per_s_unit_str = _fmt_plain(Systems.Fabrics.InfiniBand_XDR.bandwidth_gbs, "GB/s")
+    ethernet_400g_bw_gb_per_s_value_str, ethernet_400g_bw_gb_per_s_unit_str = _fmt_plain(Systems.Fabrics.Ethernet_400G.bandwidth_gbs, "GB/s")
+    ethernet_800g_bw_gb_per_s_value_str, ethernet_800g_bw_gb_per_s_unit_str = _fmt_plain(Systems.Fabrics.Ethernet_800G.bandwidth_gbs, "GB/s")
+    roce_100g_bw_gb_per_s_value_str, roce_100g_bw_gb_per_s_unit_str = _fmt_plain(Systems.Fabrics.RoCE_100G.bandwidth_gbs, "GB/s")
+    ib_hdr_bw_str = fmt_val(Systems.Fabrics.InfiniBand_HDR.bandwidth)
+    ib_hdr_bw_unit_str = fmt_unit(Systems.Fabrics.InfiniBand_HDR.bandwidth)
+    ib_ndr_bw_str = fmt_val(Systems.Fabrics.InfiniBand_NDR.bandwidth)
+    ib_ndr_bw_unit_str = fmt_unit(Systems.Fabrics.InfiniBand_NDR.bandwidth)
+    LATENCY_NVLINK_str = fmt_val(Hardware.Tech.Interconnect.NVLink.latency)
+    LATENCY_NVLINK_unit_str = fmt_unit(Hardware.Tech.Interconnect.NVLink.latency)
+    LATENCY_PCIE_GEN5_str = fmt_val(Hardware.Tech.Interconnect.PCIeGen5.latency)
+    LATENCY_PCIE_GEN5_unit_str = fmt_unit(Hardware.Tech.Interconnect.PCIeGen5.latency)
+    LATENCY_INFINIBAND_str = fmt_val(Systems.Fabrics.InfiniBand_NDR.latency.to('ns'))
+    LATENCY_INFINIBAND_unit_str = fmt_unit(Systems.Fabrics.InfiniBand_NDR.latency.to('ns'))
+    nvlink_pcie_ratio_min = min(
+        Hardware.Cloud.V100.nvlink.bandwidth_per_direction.to(GB / second).magnitude
+        / Hardware.Cloud.V100.interconnect.bandwidth.to(GB / second).magnitude,
+        Hardware.Cloud.A100.nvlink.bandwidth_per_direction.to(GB / second).magnitude
+        / Hardware.Cloud.A100.interconnect.bandwidth.to(GB / second).magnitude,
+        Hardware.Cloud.H100.nvlink.bandwidth_per_direction.to(GB / second).magnitude
+        / Hardware.Cloud.H100.interconnect.bandwidth.to(GB / second).magnitude,
+    )
+    nvlink_pcie_ratio_max = max(
+        Hardware.Cloud.V100.nvlink.bandwidth_per_direction.to(GB / second).magnitude
+        / Hardware.Cloud.V100.interconnect.bandwidth.to(GB / second).magnitude,
+        Hardware.Cloud.A100.nvlink.bandwidth_per_direction.to(GB / second).magnitude
+        / Hardware.Cloud.A100.interconnect.bandwidth.to(GB / second).magnitude,
+        Hardware.Cloud.H100.nvlink.bandwidth_per_direction.to(GB / second).magnitude
+        / Hardware.Cloud.H100.interconnect.bandwidth.to(GB / second).magnitude,
+    )
+    nvlink_pcie_ratio_range_mult_str = fmt_multiple_range(round(nvlink_pcie_ratio_min), round(nvlink_pcie_ratio_max), precision=(0, 0), commas=False)
+    nvlink_h100_ndr_ratio = Hardware.Cloud.H100.nvlink.bandwidth_per_direction.to(GB / second) / Systems.Fabrics.InfiniBand_NDR.bandwidth.to(
+        GB / second
+    )
+    nvlink_h100_ndr_ratio_mult_str = fmt_multiple(nvlink_h100_ndr_ratio.to("").magnitude, precision=0, commas=False)
+    wan_example_distance = 5_000 * km  # scenario assumption
+    wan_latency = (wan_example_distance / SPEED_OF_LIGHT_FIBER_KM_S).to(ms)
+    wan_example_km_str = fmt_length(wan_example_distance, unit=km, precision=0)
+    wan_fiber_speed_km_per_s_str = fmt_velocity(SPEED_OF_LIGHT_FIBER_KM_S, unit=km / second, precision=0, commas=True)
+    wan_latency_ms_str = fmt_time(wan_latency, ms, precision=0, commas=False)
+```
+
+## Network and Interconnect Specifications {#sec-appdx-fleet-network-interconnects}
+
+Distributed training and inference are bottlenecked by data movement between machines as often as by computation within them. The network assumptions\index{Assumptions!network} fix bandwidth and latency for every interconnect tier, from NVLink/PCIe within a node [@nvidia2017gpu; @NVIDIA2020; @choquette2023], through InfiniBand, remote direct memory access (RDMA), and Ethernet fabrics [@infiniband2000spec; @gangidi2024rdma; @nvidia2026quantumX800; @ethernetAlliance2025roadmap], to the speed-of-light WAN floor (physics identity).
+
+### Intra-node interconnects {.unnumbered}
+
+Splitting a single transformer layer across eight GPUs inside a server requires an all-reduce on every forward and backward pass, which is viable at hundreds of gigabytes per second over NVLink but stalls over a host PCIe bus. Those intra-node bandwidths and latencies (@tbl-fleet-intra-node) determine which fine-grained parallelism strategies must remain within the node boundary.
+
+| **Assumption**                  |                     **Value**                     |                        **Unit**                        |
+|:--------------------------------|:-------------------------------------------------:|:------------------------------------------------------:|
+| NVLink bandwidth (V100)         |   `{python} NetworkConstants.nvlink_v100_bw_str`  |  `{python} NetworkConstants.nvlink_v100_bw_unit_str`   |
+| NVLink bandwidth (A100)         |   `{python} NetworkConstants.nvlink_a100_bw_str`  |  `{python} NetworkConstants.nvlink_a100_bw_unit_str`   |
+| NVLink bandwidth (H100)         |   `{python} NetworkConstants.nvlink_h100_bw_str`  |  `{python} NetworkConstants.nvlink_h100_bw_unit_str`   |
+| PCIe Gen3 bandwidth (V100 host) |    `{python} NetworkConstants.pcie_gen3_bw_str`   |   `{python} NetworkConstants.pcie_gen3_bw_unit_str`    |
+| PCIe Gen4 bandwidth (A100 host) |    `{python} NetworkConstants.pcie_gen4_bw_str`   |   `{python} NetworkConstants.pcie_gen4_bw_unit_str`    |
+| PCIe Gen5 bandwidth (H100 host) |    `{python} NetworkConstants.pcie_gen5_bw_str`   |   `{python} NetworkConstants.pcie_gen5_bw_unit_str`    |
+| NVLink one-way latency          |   `{python} NetworkConstants.LATENCY_NVLINK_str`  |  `{python} NetworkConstants.LATENCY_NVLINK_unit_str`   |
+| PCIe Gen5 one-way latency       | `{python} NetworkConstants.LATENCY_PCIE_GEN5_str` | `{python} NetworkConstants.LATENCY_PCIE_GEN5_unit_str` |
+
+: **Intra-Node Interconnect Bandwidth and Latency**: NVLink/PCIe peaks from vendor documentation [@nvidia2017gpu; @NVIDIA2020; @choquette2023]. The displayed NVLink rates are bidirectional aggregates; PCIe rates are per direction. Comparing like-for-like per-direction rates gives an NVLink/PCIe ratio of `{python} NetworkConstants.nvlink_pcie_ratio_range_mult_str`, informing placement of communication-intensive tensor parallelism. {#tbl-fleet-intra-node}
+
+### Inter-node interconnects {.unnumbered}
+
+Once data crosses the node boundary, bandwidth drops by an order of magnitude and latency increases by 5--10$\times$. This cliff shapes every decision about parallelism strategy. Operations that require frequent, fine-grained communication (tensor parallelism) stay within the node, while operations with coarser communication patterns (data parallelism, pipeline parallelism) span nodes. To accommodate the different conventions used across chapters, @tbl-fleet-inter-node catalogs both the bit-rate and byte-rate forms of each fabric.
+
+| **Assumption**                                  |                            **Value**                             |                             **Unit**                            |
+|:------------------------------------------------|:----------------------------------------------------------------:|:---------------------------------------------------------------:|
+| InfiniBand HDR link bandwidth (bit rate)        |            `{python} NetworkConstants.ib_hdr_bw_str`             |          `{python} NetworkConstants.ib_hdr_bw_unit_str`         |
+| InfiniBand HDR bandwidth (byte rate)            | `{python} NetworkConstants.infiniband_hdr_bw_gb_per_s_value_str` | `{python} NetworkConstants.infiniband_hdr_bw_gb_per_s_unit_str` |
+| InfiniBand NDR link bandwidth (bit rate)        |            `{python} NetworkConstants.ib_ndr_bw_str`             |          `{python} NetworkConstants.ib_ndr_bw_unit_str`         |
+| InfiniBand NDR bandwidth (byte rate)            |     `{python} NetworkConstants.ib_ndr_bw_gb_per_s_value_str`     |     `{python} NetworkConstants.ib_ndr_bw_gb_per_s_unit_str`     |
+| InfiniBand XDR bandwidth (byte rate)            | `{python} NetworkConstants.infiniband_xdr_bw_gb_per_s_value_str` | `{python} NetworkConstants.infiniband_xdr_bw_gb_per_s_unit_str` |
+| 400 GbE bandwidth (byte rate)                   | `{python} NetworkConstants.ethernet_400g_bw_gb_per_s_value_str`  |  `{python} NetworkConstants.ethernet_400g_bw_gb_per_s_unit_str` |
+| 800 GbE bandwidth (byte rate)                   | `{python} NetworkConstants.ethernet_800g_bw_gb_per_s_value_str`  |  `{python} NetworkConstants.ethernet_800g_bw_gb_per_s_unit_str` |
+| 100 GbE RoCE bandwidth (byte rate)              |   `{python} NetworkConstants.roce_100g_bw_gb_per_s_value_str`    |    `{python} NetworkConstants.roce_100g_bw_gb_per_s_unit_str`   |
+| InfiniBand NDR multi-hop fabric transit latency |        `{python} NetworkConstants.LATENCY_INFINIBAND_str`        |     `{python} NetworkConstants.LATENCY_INFINIBAND_unit_str`     |
+
+: **Inter-Node Network Bandwidth and Latency**: Fabric link rates from [@infiniband2000spec] and product-line specifications. The `{python} NetworkConstants.nvlink_h100_ndr_ratio_mult_str` NVLink-vs-NDR gap explains topology-aware parallelism (@sec-collective-communication, @sec-distributed-training-systems). The InfiniBand latency row is multi-hop end-to-end cluster fabric transit across leaf-spine switches, distinct from the single-hop adjacent-rank collective launch latency $\MessageStartupLatency$ in @tbl-fleet-alpha-beta. {#tbl-fleet-inter-node}
+
+### Wide-area network {.unnumbered}
+
+Cross-region communication introduces latency floors set by the speed of light in optical fiber. For a `{python} NetworkConstants.wan_example_km_str` link (roughly New York to London), the minimum one-way latency is `{python} NetworkConstants.wan_example_km_str`/`{python} NetworkConstants.wan_fiber_speed_km_per_s_str` = `{python} NetworkConstants.wan_latency_ms_str`, orders of magnitude higher than intra-data-center latency. This physical constraint is why geo-distributed training uses asynchronous methods or careful placement of pipeline stages, and why federated learning (@sec-edge-intelligence) tolerates stale gradients. Network specifications define how fast data moves across links and regions, but a multi-thousand-node training job can sustain those transfer rates only while every participating accelerator, network card, and switch remains healthy.
+
+```{python}
+#| echo: false
+#| label: appendix-reliability-constants
+from mlsysim.core import units
+from mlsysim.fmt import MarkdownStr, fmt, fmt_int, fmt_memory, fmt_params, fmt_rate, fmt_time, fmt_unit, fmt_val
+from mlsysim.physics import calc_checkpoint_size, calc_mtbf_cluster, calc_mtbf_node
+
+def _fmt_plain(val, unit_str=""):
+    """Format a plain scalar with an explicit unit string. Returns (MarkdownStr, MarkdownStr)."""
+    return MarkdownStr(f"{val:,.10g}"), MarkdownStr(unit_str)
+
+class ReliabilityConstants:
+    gpu_mttf_hours_str, gpu_mttf_hours_unit_str = _fmt_plain(Systems.Reliability.Gpu.mttf_hours, "hours")
+    nic_mttf_hours_str, nic_mttf_hours_unit_str = _fmt_plain(Systems.Reliability.Nic.mttf_hours, "hours")
+    psu_mttf_hours_str, psu_mttf_hours_unit_str = _fmt_plain(Systems.Reliability.Psu.mttf_hours, "hours")
+    pcie_switch_mttf_hours_str, pcie_switch_mttf_hours_unit_str = _fmt_plain(Systems.Reliability.PcieSwitch.mttf_hours, "hours")
+    cable_mttf_hours_str, cable_mttf_hours_unit_str = _fmt_plain(Systems.Reliability.Cable.mttf_hours, "hours")
+    tor_switch_mttf_hours_str, tor_switch_mttf_hours_unit_str = _fmt_plain(Systems.Reliability.TorSwitch.mttf_hours, "hours")
+    HBM_MTTF_HOURS_str, HBM_MTTF_HOURS_unit_str = _fmt_plain(Systems.Reliability.Hbm.mttf_hours, "hours")
+    HEARTBEAT_TIMEOUT_S_str, HEARTBEAT_TIMEOUT_S_unit_str = _fmt_plain(Systems.Reliability.Recovery.heartbeat_timeout_s, "seconds")
+    RESCHEDULE_TIME_S_str, RESCHEDULE_TIME_S_unit_str = _fmt_plain(Systems.Reliability.Recovery.reschedule_time_s, "seconds")
+    checkpoint_write_bw_gb_per_s_value_str, checkpoint_write_bw_gb_per_s_unit_str = _fmt_plain(
+        Systems.Reliability.Recovery.checkpoint_write_bw_gbs, "GB/s"
+    )
+    dgx_h100_gpus_per_node_str, dgx_h100_gpus_per_node_unit_str = _fmt_plain(Systems.Nodes.DGX_H100.accelerators_per_node, "GPUs/node")
+    # Same series composition as the MTBF cascade (appendix_reliability.qmd):
+    # GPUs + NICs + series PSUs (0 for the 4+2 redundant supply).
+    node_mttf_hours = (
+        calc_mtbf_node(
+            Systems.Reliability.Gpu.mttf_hours,
+            Systems.Nodes.DGX_H100.accelerators_per_node,
+            Systems.Reliability.Nic.mttf_hours,
+            Systems.Nodes.DGX_H100.nics_per_node,
+            Systems.Reliability.Psu.mttf_hours,
+            Systems.Nodes.DGX_H100.series_psus,
+        )
+        .to(hour)
+        .magnitude
+    )
+    node_mttf_hours_str = fmt_time(node_mttf_hours, 'hour', precision=1, commas=True)
+    rail_10k_mtbf_hours = node_mttf_hours / Systems.Clusters.Training_10K.count
+    ch7_10k_mtbf_hours = Scenarios.FullSystemFailures10K.result.mtbf.to(hour).magnitude
+    rail_10k_mtbf_hours_str = fmt_time(rail_10k_mtbf_hours, 'hour', precision=2, commas=False, style='word')
+    ch7_10k_mtbf_hours_str = fmt_time(ch7_10k_mtbf_hours, 'hour', precision=2, commas=False, style='word')
+    node_nics_str = fmt(Systems.Nodes.DGX_H100.nics_per_node, precision=0, commas=False)
+    node_psus_str = fmt(Systems.Nodes.DGX_H100.psus_per_node, precision=0, commas=False)
+    node_psus_required_str = fmt(Systems.Nodes.DGX_H100.psus_per_node - Systems.Nodes.DGX_H100.psu_redundancy, precision=0, commas=False)
+    node_psus_redundant_str = fmt(Systems.Nodes.DGX_H100.psu_redundancy, precision=0, commas=False)
+    node_mttf_days_str = fmt_time(node_mttf_hours / HOURS_PER_DAY, 'day', precision=1, commas=False)
+    # Resumable mixed-precision Adam checkpoint: BF16 weights + FP32 master + two FP32 moments
+    recovery_model = Models.Language.Llama2_70B
+    recovery_ckpt_bpp = ReferenceStats.MixedPrecisionAdam.CheckpointBytesPerParameter
+    recovery_checkpoint = calc_checkpoint_size(recovery_model.parameters, recovery_ckpt_bpp)
+    recovery_time = (
+        Systems.Reliability.Recovery.heartbeat_timeout_s * second
+        + Systems.Reliability.Recovery.reschedule_time_s * second
+        + recovery_checkpoint / (Systems.Reliability.Recovery.checkpoint_write_bw_gbs * GB / second)
+    )
+    frontier_cluster_mtbf = calc_mtbf_cluster(Systems.Reliability.Gpu.mttf_hours, Systems.Clusters.Frontier_8K.total_accelerators)
+    recovery_failures_per_day = 1 / frontier_cluster_mtbf * HOURS_PER_DAY * hour
+    recovery_lost_time_per_day = recovery_time * recovery_failures_per_day
+    recovery_checkpoint_gb_str = fmt_memory(recovery_checkpoint, unit=GB, precision=0, commas=False)
+    recovery_model_b_str = fmt_params(recovery_model.parameters, scale="B", precision=0, commas=False)
+    recovery_ckpt_bpp_str = fmt(recovery_ckpt_bpp.to(byte / param).magnitude, precision=0, commas=False)
+    recovery_time_s_str = fmt_time(recovery_time, second, precision=1, commas=False)
+    recovery_failures_per_day_str = fmt_rate(recovery_failures_per_day, "failures/day", precision=1, commas=False)
+    recovery_lost_min_per_day_str = fmt_time(recovery_lost_time_per_day, minute, precision=1, commas=False)
+```
+
+## Reliability Assumptions {#sec-appdx-fleet-reliability-assumptions}
+
+At fleet scale, component failures are statistical certainties rather than exceptional events. The reliability assumptions\index{Assumptions!reliability} here fix MTTF for each major component class in a data-center GPU node and the time to detect and recover from failures. These values drive analysis in @sec-fault-tolerance-reliability and scheduling in @sec-fleet-orchestration. Deeper failure modeling appears in @sec-appdx-reliability-foundations.
+
+### Component MTTF {.unnumbered}
+
+A single data-center GPU runs for tens of thousands of hours on average before failing, yet combining eight GPUs and eight NICs per server across a thousand nodes turns multi-year component lifetimes into a cluster interruption every few hours. The steady-state component MTTFs in @tbl-fleet-mttf exclude the early "infant mortality" period after deployment and the late "wear-out" period beyond rated lifetime, drawing on large-GPU research-cluster analysis [@kokolis2025], TPUv4 supercomputer resiliency and operations [@zu2024tpuv4], and warehouse-scale machine design [@barroso2019].
+
+| **Assumption**                     |                         **Value**                          |                             **Unit**                            |
+|:-----------------------------------|:----------------------------------------------------------:|:---------------------------------------------------------------:|
+| GPU MTTF                           |     `{python} ReliabilityConstants.gpu_mttf_hours_str`     |     `{python} ReliabilityConstants.gpu_mttf_hours_unit_str`     |
+| NIC MTTF                           |     `{python} ReliabilityConstants.nic_mttf_hours_str`     |     `{python} ReliabilityConstants.nic_mttf_hours_unit_str`     |
+| PSU MTTF                           |     `{python} ReliabilityConstants.psu_mttf_hours_str`     |     `{python} ReliabilityConstants.psu_mttf_hours_unit_str`     |
+| PCIe switch MTTF                   | `{python} ReliabilityConstants.pcie_switch_mttf_hours_str` | `{python} ReliabilityConstants.pcie_switch_mttf_hours_unit_str` |
+| HBM MTTF                           |     `{python} ReliabilityConstants.HBM_MTTF_HOURS_str`     |     `{python} ReliabilityConstants.HBM_MTTF_HOURS_unit_str`     |
+| Top-of-rack switch MTTF            | `{python} ReliabilityConstants.tor_switch_mttf_hours_str`  |  `{python} ReliabilityConstants.tor_switch_mttf_hours_unit_str` |
+| Optical cable and transceiver MTTF |    `{python} ReliabilityConstants.cable_mttf_hours_str`    |    `{python} ReliabilityConstants.cable_mttf_hours_unit_str`    |
+
+: **Component Mean Time to Failure**: Steady-state MTTF anchors from [@kokolis2025; @zu2024tpuv4; @barroso2019]. Combined DGX H100 node MTBF $\approx$ `{python} ReliabilityConstants.node_mttf_hours_str` (`{python} ReliabilityConstants.node_mttf_days_str`) for `{python} ReliabilityConstants.dgx_h100_gpus_per_node_str` GPUs and `{python} ReliabilityConstants.node_nics_str` dedicated NICs in series—the rail-optimized node composition of the MTBF cascade in @sec-appdx-reliability-foundations-mtbf-cascade, giving `{python} ReliabilityConstants.rail_10k_mtbf_hours_str` across 10,000 GPUs (by contrast, the four-subsystem shared-network-path plus PCIe variant in @sec-fault-tolerance-reliability-reliability-worked-example-cluster-mtbf-calculation-9255 yields `{python} ReliabilityConstants.ch7_10k_mtbf_hours_str`). The node's `{python} ReliabilityConstants.node_psus_str` PSUs run `{python} ReliabilityConstants.node_psus_required_str`+`{python} ReliabilityConstants.node_psus_redundant_str` redundant, so no single PSU failure stops it and they add no term. The PCIe switch and HBM rows are node components that the rail-optimized series model leaves out, and the top-of-rack switch and cable rows are network failures outside the node. Counting any of them would shorten the interval between interruptions a job sees. {#tbl-fleet-mttf}
+
+### Recovery time assumptions {.unnumbered}
+
+When one of those components fails, the cluster loses wall-clock time not only to replaying steps since the last snapshot, but also to expiring the heartbeat timer, allocating a replacement node, and streaming the checkpoint back from storage. @Tbl-fleet-recovery lists the detection, rescheduling, and storage-bandwidth assumptions used in checkpoint interval optimization (the Young-Daly formula in @sec-fault-tolerance-young-daly) and effective throughput calculations throughout this book.
+
+| **Assumption**                         |                               **Value**                                |                                **Unit**                               |
+|:---------------------------------------|:----------------------------------------------------------------------:|:---------------------------------------------------------------------:|
+| Failure detection timeout (heartbeat)  |        `{python} ReliabilityConstants.HEARTBEAT_TIMEOUT_S_str`         |      `{python} ReliabilityConstants.HEARTBEAT_TIMEOUT_S_unit_str`     |
+| Job reschedule delay                   |         `{python} ReliabilityConstants.RESCHEDULE_TIME_S_str`          |       `{python} ReliabilityConstants.RESCHEDULE_TIME_S_unit_str`      |
+| Checkpoint write bandwidth (aggregate) | `{python} ReliabilityConstants.checkpoint_write_bw_gb_per_s_value_str` | `{python} ReliabilityConstants.checkpoint_write_bw_gb_per_s_unit_str` |
+
+: **Recovery Time Parameters**: Design assumptions for heartbeat, reschedule, and checkpoint-write bandwidth (Young-Daly context [@young1974; @daly2006]). Recovery before replay $\approx$ detect + reschedule + checkpoint size divided by storage bandwidth; for a `{python} ReliabilityConstants.recovery_model_b_str`-parameter model with a `{python} ReliabilityConstants.recovery_ckpt_bpp_str`-byte-per-parameter checkpoint, about `{python} ReliabilityConstants.recovery_time_s_str` per failure. {#tbl-fleet-recovery}
+
+Together with @tbl-fleet-mttf, these recovery parameters determine how much wall time is lost when hardware fails. Even on fault-free steps, however, distributed training stalls whenever workers synchronize gradients or activations across the network.
+
+```{python}
+#| echo: false
+#| label: appendix-comm-model-constants
+
+from mlsysim.core import units
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_multiple, fmt_power, fmt_time, fmt_unit, fmt_val
+
+def _fmt_plain(val, unit_str=""):
+    """Format a plain scalar with an explicit unit string. Returns (MarkdownStr, MarkdownStr)."""
+    return MarkdownStr(f"{val:,.10g}"), MarkdownStr(unit_str)
+
+class CommModelConstants:
+    ib_ndr_alpha_us = Systems.SwitchFabric.AlphaNdr.to(microsecond).magnitude  # NDR single-hop collective α anchor
+    IB_NDR_LATENCY_US_str, IB_NDR_LATENCY_US_unit_str = _fmt_plain(ib_ndr_alpha_us, "us")
+    # α convention (release ruling D24 / Wave 1 V2-APP-F4): effective single-hop adjacent-rank
+    # per-message launch latency (RDMA NIC + single leaf/rail switch hop + communication library
+    # software stack), as in @tbl-interconnect-parameters (ch05 owns it). Distinct from
+    # Fabrics.*.latency (multi-hop end-to-end cluster fabric transit).
+    _sf = Systems.SwitchFabric
+    hdr_alpha_lo_us = round(_sf.EffectiveAlphaHdrLow.to(microsecond).magnitude)
+    hdr_alpha_hi_us = round(_sf.EffectiveAlphaHdrHigh.to(microsecond).magnitude)
+    roce_alpha_lo_us = round(_sf.EffectiveAlphaRoceLow.to(microsecond).magnitude)
+    roce_alpha_hi_us = round(_sf.EffectiveAlphaRoceHigh.to(microsecond).magnitude)
+    check(
+        roce_alpha_lo_us <= Systems.SwitchFabric.AlphaRoce.to(microsecond).magnitude <= roce_alpha_hi_us,
+        "Registry RoCE α must sit inside the ch05 RoCE range",
+    )
+    check(
+        Systems.SwitchFabric.AlphaNdr < Systems.Fabrics.InfiniBand_NDR.latency,
+        "Single-hop collective launch α must remain below multi-hop end-to-end cluster transit",
+    )
+    IB_HDR_LATENCY_US_str, IB_HDR_LATENCY_US_unit_str = MarkdownStr(f"{hdr_alpha_lo_us}--{hdr_alpha_hi_us}"), MarkdownStr("us")
+    ROCE_LATENCY_US_str, ROCE_LATENCY_US_unit_str = MarkdownStr(f"{roce_alpha_lo_us}--{roce_alpha_hi_us}"), MarkdownStr("us")
+    TCP_LATENCY_US_str, TCP_LATENCY_US_unit_str = _fmt_plain(Systems.Fabrics.Ethernet_100G.latency_us, "us")
+    ib_ndr_bw_gb_per_s_value_str, ib_ndr_bw_gb_per_s_unit_str = _fmt_plain(Systems.Fabrics.InfiniBand_NDR.bandwidth_gbs, "GB/s")
+    infiniband_hdr_bw_gb_per_s_value_str, infiniband_hdr_bw_gb_per_s_unit_str = _fmt_plain(Systems.Fabrics.InfiniBand_HDR.bandwidth_gbs, "GB/s")
+    roce_100g_bw_gb_per_s_value_str, roce_100g_bw_gb_per_s_unit_str = _fmt_plain(Systems.Fabrics.RoCE_100G.bandwidth_gbs, "GB/s")
+    ring_allreduce_factor_str, ring_allreduce_factor_unit_str = _fmt_plain(Literature.Communication.RingAllreduceFactor, "(dimensionless)")
+    dgx_h100_gpus_per_node_str, dgx_h100_gpus_per_node_unit_str = _fmt_plain(Systems.Nodes.DGX_H100.accelerators_per_node, "GPUs/node")
+    ib_ndr_alpha_str = fmt_time(Systems.SwitchFabric.AlphaNdr, microsecond, precision=1, commas=False)
+    ib_ndr_multihop_str = fmt_time(Systems.Fabrics.InfiniBand_NDR.latency, microsecond, precision=0, commas=False)
+    tcp_ndr_latency_ratio_mult_str = fmt_multiple(
+        round(Systems.Fabrics.Ethernet_100G.latency_us / ib_ndr_alpha_us), precision=0, commas=False  # prose rounds to a whole multiple
+    )
+    tcp_multihop_ndr_ratio_mult_str = fmt_multiple(
+        (Systems.Fabrics.Ethernet_100G.latency / Systems.Fabrics.InfiniBand_NDR.latency).to("").magnitude, precision=0, commas=False
+    )
+    dgx_gpus_per_node_count_str = fmt(Systems.Nodes.DGX_H100.accelerators_per_node, precision=0, commas=False)
+```
+
+## Communication Model Parameters {#sec-appdx-fleet-comm-model-params}
+
+A small control message or fine-grained collective pays a per-message software and fabric launch delay on every hop even on a 400 Gbps link, whereas a multi-gigabyte gradient synchronization is governed by sustained byte rate. The book's communication models capture both regimes with the $\MessageStartupLatency$-$\LinkBandwidth$ framework, $\PointToPointTransferTime(\PointToPointMessageSize) = \MessageStartupLatency+ \PointToPointMessageSize/\LinkBandwidth$, where $\MessageStartupLatency$ is startup latency and $\LinkBandwidth$ is sustained bandwidth [@hockney1994]. @Tbl-fleet-alpha-beta lists values from fabric specifications, vendor product documentation, and large-cluster training studies [@infiniband2000spec; @gangidi2024rdma; @nvidia2026quantumX800; @ethernetAlliance2025roadmap; @jiang2024megascale], feeding the collective-communication models in @sec-collective-communication and parallelism comparisons in @sec-distributed-training-systems.
+
+| **Assumption**                                            |                             **Value**                              |                              **Unit**                             |
+|:----------------------------------------------------------|:------------------------------------------------------------------:|:-----------------------------------------------------------------:|
+| InfiniBand NDR startup latency ($\MessageStartupLatency$) |        `{python} CommModelConstants.IB_NDR_LATENCY_US_str`         |      `{python} CommModelConstants.IB_NDR_LATENCY_US_unit_str`     |
+| InfiniBand NDR sustained bandwidth ($\LinkBandwidth$)     |     `{python} CommModelConstants.ib_ndr_bw_gb_per_s_value_str`     |     `{python} CommModelConstants.ib_ndr_bw_gb_per_s_unit_str`     |
+| InfiniBand HDR startup latency ($\MessageStartupLatency$) |        `{python} CommModelConstants.IB_HDR_LATENCY_US_str`         |      `{python} CommModelConstants.IB_HDR_LATENCY_US_unit_str`     |
+| InfiniBand HDR sustained bandwidth ($\LinkBandwidth$)     | `{python} CommModelConstants.infiniband_hdr_bw_gb_per_s_value_str` | `{python} CommModelConstants.infiniband_hdr_bw_gb_per_s_unit_str` |
+| RoCE startup latency ($\MessageStartupLatency$)           |         `{python} CommModelConstants.ROCE_LATENCY_US_str`          |       `{python} CommModelConstants.ROCE_LATENCY_US_unit_str`      |
+| RoCE sustained bandwidth ($\LinkBandwidth$)               |   `{python} CommModelConstants.roce_100g_bw_gb_per_s_value_str`    |    `{python} CommModelConstants.roce_100g_bw_gb_per_s_unit_str`   |
+| TCP startup latency ($\MessageStartupLatency$)            |          `{python} CommModelConstants.TCP_LATENCY_US_str`          |       `{python} CommModelConstants.TCP_LATENCY_US_unit_str`       |
+
+: **Communication Model Parameters ($\MessageStartupLatency$-$\LinkBandwidth$)**: $\MessageStartupLatency$ (startup) and $\LinkBandwidth$ (bandwidth) from fabric specifications and measured cluster studies [@infiniband2000spec; @jiang2024megascale]. Every $\MessageStartupLatency$ is an effective single-hop adjacent-rank launch latency (RDMA NIC, one switch hop, and communication-library software stack), the convention of @tbl-interconnect-parameters; it is therefore smaller than the `{python} CommModelConstants.ib_ndr_multihop_str` multi-hop end-to-end cluster fabric transit across leaf-spine switches in @tbl-fleet-inter-node. The `{python} CommModelConstants.ib_ndr_alpha_str` InfiniBand NDR value is the single-hop collective anchor used in the book's collective models. Kernel TCP/IP is roughly `{python} CommModelConstants.tcp_ndr_latency_ratio_mult_str` slower than this single-hop NDR launch latency (versus roughly `{python} CommModelConstants.tcp_multihop_ndr_ratio_mult_str` slower end-to-end across a multi-hop fabric in @tbl-fleet-latency-hierarchy), explaining why RDMA fabrics dominate synchronous training. {#tbl-fleet-alpha-beta}
+
+### AllReduce cost model {.unnumbered}
+
+Synchronizing a $\CollectivePayloadSize$-byte gradient buffer across $\DeviceCount$ data-parallel ranks via ring AllReduce transmits $2(\DeviceCount-1)\CollectivePayloadSize/\DeviceCount$ bytes per rank, which approaches $2\CollectivePayloadSize$ bytes per rank as $\DeviceCount$ grows. @Tbl-fleet-allreduce lists the asymptotic bandwidth factor and node-boundary count used in AllReduce cost estimation.
+
+| **Assumption**                  |                        **Value**                         |                            **Unit**                           |
+|:--------------------------------|:--------------------------------------------------------:|:-------------------------------------------------------------:|
+| Ring AllReduce bandwidth factor | `{python} CommModelConstants.ring_allreduce_factor_str`  |  `{python} CommModelConstants.ring_allreduce_factor_unit_str` |
+| GPUs per node                   | `{python} CommModelConstants.dgx_h100_gpus_per_node_str` | `{python} CommModelConstants.dgx_h100_gpus_per_node_unit_str` |
+
+: **AllReduce Cost Parameters**: Ring AllReduce factor of 2 from the standard ring algorithm [@gibiansky2017baidu]. The DGX H100 node (`{python} CommModelConstants.dgx_gpus_per_node_count_str` GPUs per node) sets the intra-node versus inter-node boundary in hierarchical collectives. {#tbl-fleet-allreduce}
+
+Compute, network, and reliability constants determine how long a training or serving job runs on the cluster; operating that cluster in a real data center also requires budgeting the electrical power, cooling water, and grid carbon consumed by the surrounding facility.
+
+```{python}
+#| echo: false
+#| label: appendix-sustainability-constants
+
+from mlsysim.core import units
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_percent, fmt_power, fmt_unit, fmt_val, fmt_water_rate
+from mlsysim.core.units import liter
+
+def _fmt_plain(val, unit_str=""):
+    """Format a plain scalar with an explicit unit string. Returns (MarkdownStr, MarkdownStr)."""
+    return MarkdownStr(f"{val:,.10g}"), MarkdownStr(unit_str)
+
+class SustainabilityConstants:
+    pue_liquid_cooled_str, pue_liquid_cooled_unit_str = _fmt_plain(Infrastructure.FacilityCooling.LiquidCooled.pue, "(ratio)")
+    pue_best_air_str, pue_best_air_unit_str = _fmt_plain(Infrastructure.FacilityCooling.BestAir.pue, "(ratio)")
+    pue_industry_avg_str, pue_industry_avg_unit_str = _fmt_plain(Infrastructure.FacilityCooling.Typical.pue, "(ratio)")
+    pue_legacy_str, pue_legacy_unit_str = _fmt_plain(Infrastructure.FacilityCooling.Legacy.pue, "(ratio)")
+    wue_air_cooled = Infrastructure.FacilityCooling.BestAir.wue
+    wue_evaporative = Infrastructure.FacilityCooling.Typical.wue
+    wue_liquid = Infrastructure.FacilityCooling.LiquidCooled.wue
+    check(wue_air_cooled == Infrastructure.WUE_AIR_COOLED, "Air-cooled WUE must match Infrastructure.WUE_AIR_COOLED (0.5 L/kWh)")
+    check(wue_liquid < wue_air_cooled < wue_evaporative, "WUE tiers must strictly increase: liquid < air-cooled < evaporative")
+    wue_air_cooled_str, wue_air_cooled_unit_str = _fmt_plain(wue_air_cooled, "L/kWh")
+    wue_evaporative_str, wue_evaporative_unit_str = _fmt_plain(wue_evaporative, "L/kWh")
+    wue_liquid_str, wue_liquid_unit_str = _fmt_plain(wue_liquid, "L/kWh")
+    carbon_us_avg_gco2_kwh_str, carbon_us_avg_gco2_kwh_unit_str = _fmt_plain(Infrastructure.Grids.US_Avg.carbon_intensity_g_kwh, "gCO2/kWh")
+    carbon_eu_avg_gco2_kwh_str, carbon_eu_avg_gco2_kwh_unit_str = _fmt_plain(Infrastructure.Grids.EU_Avg.carbon_intensity_g_kwh, "gCO2/kWh")
+    carbon_quebec_gco2_kwh_str, carbon_quebec_gco2_kwh_unit_str = _fmt_plain(Infrastructure.Grids.Quebec.carbon_intensity_g_kwh, "gCO2/kWh")
+    carbon_france_gco2_kwh_str, carbon_france_gco2_kwh_unit_str = _fmt_plain(Infrastructure.Grids.France.carbon_intensity_g_kwh, "gCO2/kWh")
+    carbon_poland_gco2_kwh_str, carbon_poland_gco2_kwh_unit_str = _fmt_plain(Infrastructure.Grids.Poland.carbon_intensity_g_kwh, "gCO2/kWh")
+    carbon_norway_gco2_kwh_str, carbon_norway_gco2_kwh_unit_str = _fmt_plain(Infrastructure.Grids.Norway.carbon_intensity_g_kwh, "gCO2/kWh")
+    rack_power_traditional_kw_str, rack_power_traditional_kw_unit_str = _fmt_plain(Infrastructure.Racks.Traditional.power_kw, "kW")
+    rack_power_ai_typical_kw_str, rack_power_ai_typical_kw_unit_str = _fmt_plain(Infrastructure.Racks.AI_Standard.power_kw, "kW")
+    rack_power_ai_high_kw_str, rack_power_ai_high_kw_unit_str = _fmt_plain(Infrastructure.Racks.AI_High.power_kw, "kW")
+    AIR_COOLING_LIMIT_KW_str, AIR_COOLING_LIMIT_KW_unit_str = _fmt_plain(Infrastructure.AIR_COOLING_LIMIT_KW, "kW")
+    air_cooling_limit_kw_str = fmt_power(Infrastructure.AIR_COOLING_LIMIT_KW * kilowatt, unit=kilowatt, precision=0, commas=False)
+    pue_legacy_extra_pct_str = fmt_percent(
+        Infrastructure.FacilityCooling.Legacy.pue / Infrastructure.FacilityCooling.LiquidCooled.pue - 1, precision=1, commas=False, style='prose'
+    )
+    tenk_h100_it_power = Systems.Clusters.Training_10K.total_accelerators * Hardware.Cloud.H100.tdp
+    pue_extra_overhead_power = tenk_h100_it_power * (Infrastructure.FacilityCooling.Legacy.pue - Infrastructure.FacilityCooling.LiquidCooled.pue)
+    tenk_h100_it_mw_str = fmt_power(tenk_h100_it_power, unit=MW, precision=0, commas=False)
+    pue_extra_overhead_mw_str = fmt_power(pue_extra_overhead_power, unit=MW, precision=1, commas=False)
+    wue_example_power = ReferenceStats.FacilityScaleAnchors.ReferenceItLoad
+    wue_evap_rate = (wue_example_power * hour).to(kWh) * (Infrastructure.FacilityCooling.Typical.wue * liter / kWh) / hour
+    wue_example_mw_str = fmt_power(wue_example_power, unit=MW, precision=0, commas=False)
+    wue_evap_lph_l_per_hour_str = fmt_water_rate(wue_evap_rate, unit=L / hour, precision=0)
+    wue_evap_lpd_l_per_day_str = fmt_water_rate(wue_evap_rate, unit=L / day, precision=0)
+    carbon_low_high_ratio_mult_str = fmt_multiple(
+        Infrastructure.Grids.Poland.carbon_intensity_g_kwh / Infrastructure.Grids.Norway.carbon_intensity_g_kwh, precision=0, commas=False
+    )
+    rack_ai_low_kw_str = fmt_power(Infrastructure.Racks.AI_Standard.power_kw * kilowatt, unit=kilowatt, precision=0, commas=False)
+    rack_ai_high_kw_str = fmt_power(Infrastructure.Racks.AI_High.power_kw * kilowatt, unit=kilowatt, precision=0, commas=False)
+```
+
+## Sustainability Assumptions {#sec-appdx-fleet-sustainability-assumptions}
+
+The environmental impact of fleet-scale ML depends on three factors: how much power the facility draws beyond the IT equipment (PUE), how much water the cooling system consumes (water usage effectiveness (WUE)), and how much carbon the local grid emits per kilowatt-hour. The sustainability assumptions\index{Assumptions!sustainability} here support @sec-sustainable-ai and total-cost-of-ownership estimates in @sec-ops-scale.
+
+### Power usage effectiveness {.unnumbered}
+
+A 10,000-GPU cluster drawing megawatts of IT power requires additional megawatts for the chillers, fans, and power distribution that keep the accelerators within their thermal envelope. That facility overhead is captured by PUE, the ratio of total facility power to IT equipment power (@eq-pue), where a PUE of 1.0 would mean zero energy beyond the IT equipment itself. The reference tiers in @tbl-fleet-pue represent illustrative facility scenarios rather than universal bounds of a cooling technology.
+
+| **Assumption**                     |                        **Value**                         |                            **Unit**                           |
+|:-----------------------------------|:--------------------------------------------------------:|:-------------------------------------------------------------:|
+| PUE (liquid-cooled, best in class) | `{python} SustainabilityConstants.pue_liquid_cooled_str` | `{python} SustainabilityConstants.pue_liquid_cooled_unit_str` |
+| PUE (best air-cooled)              |   `{python} SustainabilityConstants.pue_best_air_str`    |    `{python} SustainabilityConstants.pue_best_air_unit_str`   |
+| PUE (industry average, 2022)       | `{python} SustainabilityConstants.pue_industry_avg_str`  |  `{python} SustainabilityConstants.pue_industry_avg_unit_str` |
+| PUE (industry average, 2023)       |    `{python} SustainabilityConstants.pue_legacy_str`     |     `{python} SustainabilityConstants.pue_legacy_unit_str`    |
+
+: **Power usage effectiveness tiers**: Illustrative PUE tiers from hyperscale surveys and Green Grid definitions [@davis2022uptime; @uptime2024pue; @thegreengrid2007pue]. Industry-average (2023) vs. liquid-cooled gap: `{python} SustainabilityConstants.pue_legacy_extra_pct_str` more facility power for the same IT load. {#tbl-fleet-pue}
+
+### Water usage effectiveness {.unnumbered}
+
+Evaporative cooling towers achieve low PUE by evaporating water to reject heat, whereas a closed liquid loop limits water loss at the rack while still depending on the heat-rejection system outside that loop. To quantify that cooling trade-off, WUE measures liters of water consumed per kilowatt-hour of IT energy [@thegreengrid2011wue], and @tbl-fleet-wue separates air-cooled, evaporative, and closed-loop liquid reference tiers.
+
+| **Assumption**            |                       **Value**                        |                           **Unit**                          |
+|:--------------------------|:------------------------------------------------------:|:-----------------------------------------------------------:|
+| WUE (air-cooled)          | `{python} SustainabilityConstants.wue_air_cooled_str`  |  `{python} SustainabilityConstants.wue_air_cooled_unit_str` |
+| WUE (evaporative cooling) | `{python} SustainabilityConstants.wue_evaporative_str` | `{python} SustainabilityConstants.wue_evaporative_unit_str` |
+| WUE (closed-loop liquid)  |   `{python} SustainabilityConstants.wue_liquid_str`    |    `{python} SustainabilityConstants.wue_liquid_unit_str`   |
+
+: **Water usage effectiveness tiers**: Illustrative WUE tiers for cooling-class comparisons [@thegreengrid2011wue; @davis2022uptime]. Evaporative example at `{python} SustainabilityConstants.wue_example_mw_str` IT load: `{python} SustainabilityConstants.wue_evap_lpd_l_per_day_str`. {#tbl-fleet-wue}
+
+### Regional carbon intensity {.unnumbered}
+
+The same training run emits vastly different amounts of CO$_2$ depending on the grid that supplies its electricity. @Tbl-fleet-carbon lists regional grid carbon intensities from IEA and Canadian government emissions-factor data [@iea2024emissionsFactors; @canada2026emissionFactors], rounded for napkin math. These values are central to location-aware scheduling in @sec-sustainable-ai.
+
+| **Assumption**                     |                           **Value**                           |                              **Unit**                              |
+|:-----------------------------------|:-------------------------------------------------------------:|:------------------------------------------------------------------:|
+| Grid carbon intensity (Norway)     | `{python} SustainabilityConstants.carbon_norway_gco2_kwh_str` | `{python} SustainabilityConstants.carbon_norway_gco2_kwh_unit_str` |
+| Grid carbon intensity (Quebec)     | `{python} SustainabilityConstants.carbon_quebec_gco2_kwh_str` | `{python} SustainabilityConstants.carbon_quebec_gco2_kwh_unit_str` |
+| Grid carbon intensity (France)     | `{python} SustainabilityConstants.carbon_france_gco2_kwh_str` | `{python} SustainabilityConstants.carbon_france_gco2_kwh_unit_str` |
+| Grid carbon intensity (EU average) | `{python} SustainabilityConstants.carbon_eu_avg_gco2_kwh_str` | `{python} SustainabilityConstants.carbon_eu_avg_gco2_kwh_unit_str` |
+| Grid carbon intensity (US average) | `{python} SustainabilityConstants.carbon_us_avg_gco2_kwh_str` | `{python} SustainabilityConstants.carbon_us_avg_gco2_kwh_unit_str` |
+| Grid carbon intensity (Poland)     | `{python} SustainabilityConstants.carbon_poland_gco2_kwh_str` | `{python} SustainabilityConstants.carbon_poland_gco2_kwh_unit_str` |
+
+: **Regional Grid Carbon Intensity**: Grid carbon intensity in gCO$_2$/kWh, anchored to emissions-factor data [@iea2024emissionsFactors; @canada2026emissionFactors] and ordered from low (Norway) to high (Poland). Location alone changes carbon intensity by `{python} SustainabilityConstants.carbon_low_high_ratio_mult_str`, often more than an algorithmic change saves. {#tbl-fleet-carbon}
+
+### Power density {.unnumbered}
+
+Packing eight high-wattage accelerators and their host and network hardware into a server chassis pushes AI racks far past the thermal load of conventional enterprise racks. Whether liquid cooling is required depends on the installed heat-removal capacity, airflow, and server design rather than a universal rack-power threshold, and @tbl-fleet-power-density lists the reference rack power levels used in @sec-compute-infrastructure and @sec-sustainable-ai, anchored to current AI power-and-cooling product disclosures [@dell2026powercool; @schneider2024ai132kw].
+
+| **Assumption**                       |                            **Value**                             |                                **Unit**                               |
+|:-------------------------------------|:----------------------------------------------------------------:|:---------------------------------------------------------------------:|
+| Rack power (traditional enterprise)  | `{python} SustainabilityConstants.rack_power_traditional_kw_str` | `{python} SustainabilityConstants.rack_power_traditional_kw_unit_str` |
+| Rack power (AI, typical)             | `{python} SustainabilityConstants.rack_power_ai_typical_kw_str`  |  `{python} SustainabilityConstants.rack_power_ai_typical_kw_unit_str` |
+| Rack power (AI, high density)        |   `{python} SustainabilityConstants.rack_power_ai_high_kw_str`   |   `{python} SustainabilityConstants.rack_power_ai_high_kw_unit_str`   |
+| Air-cooling practical limit per rack |   `{python} SustainabilityConstants.AIR_COOLING_LIMIT_KW_str`    |    `{python} SustainabilityConstants.AIR_COOLING_LIMIT_KW_unit_str`   |
+
+: **Rack Power Density**: Illustrative rack-power tiers and air-cooling limit [@davis2022uptime; @dell2026powercool; @schneider2024ai132kw]. The listed AI rack scenarios (`{python} SustainabilityConstants.rack_ai_low_kw_str`--`{python} SustainabilityConstants.rack_ai_high_kw_str`) exceed the illustrative `{python} SustainabilityConstants.air_cooling_limit_kw_str` air-cooling reference; the feasible limit depends on the installed system. {#tbl-fleet-power-density}
+
+These sustainability constants quantify the megawatts, water volume, and carbon emissions of operating a fleet; converting those physical resource draws and accelerator allocations into project budgets requires unit prices for compute hours, electricity, and network egress.
+
+```{python}
+#| echo: false
+#| label: appendix-economic-constants
+
+from mlsysim.core import units
+from mlsysim.fmt import MarkdownStr, fmt, fmt_int, fmt_percent, fmt_time, fmt_unit, fmt_usd, fmt_val
+
+def _fmt_plain(val, unit_str=""):
+    """Format a plain scalar with an explicit unit string. Returns (MarkdownStr, MarkdownStr)."""
+    return MarkdownStr(f"{val:,.10g}"), MarkdownStr(unit_str)
+
+class EconomicConstants:
+    # Volume canon for fleet cost examples (release ruling D3): price per in-service accelerator-hour.
+    fleet_gpu_hour_ref_str = fmt_val(Infrastructure.Pricing.Fleet.GpuHourRef.rate)
+    fleet_gpu_hour_ref_unit_str = fmt_unit(Infrastructure.Pricing.Fleet.GpuHourRef.rate)
+    cloud_gpu_training_per_hour_str = fmt_val(Infrastructure.Pricing.Cloud.GpuTrainingPerHour.rate)
+    cloud_gpu_training_per_hour_unit_str = fmt_unit(Infrastructure.Pricing.Cloud.GpuTrainingPerHour.rate)
+    cloud_gpu_inference_per_hour_str = fmt_val(Infrastructure.Pricing.Cloud.GpuInferencePerHour.rate)
+    cloud_gpu_inference_per_hour_unit_str = fmt_unit(Infrastructure.Pricing.Cloud.GpuInferencePerHour.rate)
+    cloud_electricity_per_kwh_str = fmt_val(Infrastructure.Pricing.Cloud.ElectricityPerKwh.rate)
+    cloud_electricity_per_kwh_unit_str = fmt_unit(Infrastructure.Pricing.Cloud.ElectricityPerKwh.rate)
+    onprem_electricity_per_kwh_str = fmt_val(Infrastructure.Pricing.OnPremises.ElectricityPerKwh.rate)
+    onprem_electricity_per_kwh_unit_str = fmt_unit(Infrastructure.Pricing.OnPremises.ElectricityPerKwh.rate)
+    cloud_egress_per_gb_str = fmt_val(Infrastructure.Pricing.Cloud.EgressPerGB.rate)
+    cloud_egress_per_gb_unit_str = fmt_unit(Infrastructure.Pricing.Cloud.EgressPerGB.rate)
+    h100_tdp_str = fmt_val(Hardware.Cloud.H100.tdp)
+    h100_tdp_unit_str = fmt_unit(Hardware.Cloud.H100.tdp)
+    pue_best_air_str, pue_best_air_unit_str = _fmt_plain(Infrastructure.FacilityCooling.BestAir.pue, "(ratio)")
+    train_example_hours = 30 * HOURS_PER_DAY
+    train_example_cost = (
+        Systems.Clusters.Training_1K.total_accelerators * train_example_hours * hour * Infrastructure.Pricing.Cloud.GpuTrainingPerHour.rate
+    )
+    train_example_hours_str = fmt_time(train_example_hours, "hour", precision=0, commas=False, style="word")
+    train_example_cost_m_str = fmt_usd(train_example_cost, scale="M", precision=2, commas=False)
+    electricity_per_gpu_hour = (
+        Hardware.Cloud.H100.tdp.to(kW).magnitude * Infrastructure.FacilityCooling.BestAir.pue * Infrastructure.Pricing.Cloud.ElectricityPerKwh.rate.m
+    )
+    electricity_per_gpu_hour_usd_str = fmt_usd(electricity_per_gpu_hour, precision=2, commas=False, per="GPU-hour")
+    egress_day_cost = Infrastructure.Pricing.Cloud.EgressPerGB.rate.m * (1 / MILLION) * 10_000 * 86_400
+    egress_day_cost_usd_str = fmt_usd(egress_day_cost, precision=1, commas=False)
+```
+
+## Economic Assumptions {#sec-appdx-fleet-economic-assumptions}
+
+A multi-week training run on thousands of GPUs or a global serving tier streaming responses across regions accumulates millions of dollars in compute rental, facility electricity, and network egress charges. The prices in @tbl-fleet-economic provide illustrative hyperscaler-order rates (2024–2025 magnitude) for total cost of ownership (TCO) ratio analysis in @sec-ops-scale and @sec-inference-scale, not quotes for a specific contract.
+
+| **Assumption**                  |                           **Value**                           |                              **Unit**                              |
+|:--------------------------------|:-------------------------------------------------------------:|:------------------------------------------------------------------:|
+| Fleet GPU-hour reference price  |      `{python} EconomicConstants.fleet_gpu_hour_ref_str`      |      `{python} EconomicConstants.fleet_gpu_hour_ref_unit_str`      |
+| Cloud GPU training rental rate  |  `{python} EconomicConstants.cloud_gpu_training_per_hour_str` | `{python} EconomicConstants.cloud_gpu_training_per_hour_unit_str`  |
+| Cloud GPU inference rental rate | `{python} EconomicConstants.cloud_gpu_inference_per_hour_str` | `{python} EconomicConstants.cloud_gpu_inference_per_hour_unit_str` |
+| Cloud electricity price         |   `{python} EconomicConstants.cloud_electricity_per_kwh_str`  |  `{python} EconomicConstants.cloud_electricity_per_kwh_unit_str`   |
+| On-premises electricity price   |  `{python} EconomicConstants.onprem_electricity_per_kwh_str`  |  `{python} EconomicConstants.onprem_electricity_per_kwh_unit_str`  |
+| Cloud egress price per GB       |      `{python} EconomicConstants.cloud_egress_per_gb_str`     |     `{python} EconomicConstants.cloud_egress_per_gb_unit_str`      |
+
+: **Fleet-Scale Economic Parameters**: Illustrative GPU-hour, cloud and on-premises electricity, and egress rates for TCO examples (substitute contract pricing for absolute budgets). The fleet GPU-hour reference is the price per in-service accelerator-hour used by this book's fleet cost examples; the cloud rental rates are public list-price anchors for comparison. {#tbl-fleet-economic}
+
+Pricing an accelerator-hour settles what a cluster allocation costs per unit of wall time, but converting that hourly spend into delivered training progress requires discounting datasheet peak FLOP/s by kernel utilization, multi-node scaling efficiency, and operational downtime.
+
+```{python}
+#| echo: false
+#| label: appendix-capacity-constants
+from mlsysim.core import units
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_count, fmt_int, fmt_percent, fmt_time, fmt_unit, fmt_val
+
+def _fmt_plain(val, unit_str=""):
+    """Format a plain scalar with an explicit unit string. Returns (MarkdownStr, MarkdownStr)."""
+    return MarkdownStr(f"{val:,.10g}"), MarkdownStr(unit_str)
+
+class CapacityConstants:
+    mfu_training_low_str, mfu_training_low_unit_str = _fmt_plain(Literature.Training.MfuLow, "(fraction)")
+    mfu_training_high_str, mfu_training_high_unit_str = _fmt_plain(Literature.Training.MfuHigh, "(fraction)")
+    mfu_inference_batch1_str, mfu_inference_batch1_unit_str = _fmt_plain(Literature.Training.MfuInferenceBatch1, "(fraction)")
+    mfu_inference_batched_str, mfu_inference_batched_unit_str = _fmt_plain(Literature.Training.MfuInferenceBatched, "(fraction)")
+    scaling_eff_32gpu_str, scaling_eff_32gpu_unit_str = _fmt_plain(ReferenceStats.TrainingScaleProfiles.Eff32Gpu, "(fraction)")
+    scaling_eff_256gpu_str, scaling_eff_256gpu_unit_str = _fmt_plain(ReferenceStats.TrainingScaleProfiles.Eff256Gpu, "(fraction)")
+    scaling_eff_1024gpu_str, scaling_eff_1024gpu_unit_str = _fmt_plain(ReferenceStats.TrainingScaleProfiles.Eff1024Gpu, "(fraction)")
+    scaling_eff_8192gpu_str, scaling_eff_8192gpu_unit_str = _fmt_plain(ReferenceStats.TrainingScaleProfiles.Eff8192Gpu, "(fraction)")
+    overhead_pipeline_bubble_str, overhead_pipeline_bubble_unit_str = _fmt_plain(Ops.TrainingRunOverheads.PipelineBubble, "(fraction)")
+    overhead_checkpoint_str, overhead_checkpoint_unit_str = _fmt_plain(Ops.TrainingRunOverheads.Checkpoint, "(fraction)")
+    overhead_failure_recovery_str, overhead_failure_recovery_unit_str = _fmt_plain(Ops.TrainingRunOverheads.FailureRecovery, "(fraction)")
+    overhead_maintenance_str, overhead_maintenance_unit_str = _fmt_plain(Ops.TrainingRunOverheads.Maintenance, "(fraction)")
+    overhead_scheduler_preemption_str, overhead_scheduler_preemption_unit_str = _fmt_plain(Ops.TrainingRunOverheads.SchedulerPreemption, "(fraction)")
+    _dedicated_4_sum = (
+        Ops.TrainingRunOverheads.PipelineBubble
+        + Ops.TrainingRunOverheads.Checkpoint
+        + Ops.TrainingRunOverheads.FailureRecovery
+        + Ops.TrainingRunOverheads.Maintenance
+    )
+    _shared_5_sum = _dedicated_4_sum + Ops.TrainingRunOverheads.SchedulerPreemption
+    _dedicated_goodput = 1.0 - (Ops.TrainingRunOverheads.Checkpoint + Ops.TrainingRunOverheads.FailureRecovery + Ops.TrainingRunOverheads.Maintenance)
+    _shared_goodput = _dedicated_goodput - Ops.TrainingRunOverheads.SchedulerPreemption
+    check(abs(_dedicated_4_sum - 0.23) < 1e-9, "Dedicated-cluster 4-term overhead budget must sum to 23 percent")
+    check(abs(_shared_5_sum - 0.40) < 1e-9, "Shared-fleet 5-term overhead budget must sum to 40 percent")
+    check(abs(_dedicated_goodput - 0.82) < 1e-9, "Dedicated-cluster out-of-step runtime goodput must equal 82 percent")
+    check(abs(_shared_goodput - 0.65) < 1e-9, "Shared-fleet out-of-step runtime goodput must equal 65 percent")
+    mfu_inference_batch1_pct_str = fmt_percent(Literature.Training.MfuInferenceBatch1, precision=0, commas=False, style='prose')
+    scaling_eff_8192_pct_str = fmt_percent(ReferenceStats.TrainingScaleProfiles.Eff8192Gpu, precision=0, commas=False, style='prose')
+    scaling_eff_8192_effective_gpus_str = fmt(
+        Systems.Clusters.Frontier_8K.total_accelerators * ReferenceStats.TrainingScaleProfiles.Eff8192Gpu, precision=1
+    )
+    frontier_8k_nominal_gpus_str = fmt_count(Systems.Clusters.Frontier_8K.total_accelerators)
+    overhead_total_pct_str = fmt_percent(_dedicated_4_sum, precision=0, commas=False, style='prose')
+    overhead_pipeline_pct_str = fmt_percent(Ops.TrainingRunOverheads.PipelineBubble, precision=0, commas=False, style='prose')
+    overhead_checkpoint_pct_str = fmt_percent(Ops.TrainingRunOverheads.Checkpoint, precision=0, commas=False, style='prose')
+    overhead_failure_pct_str = fmt_percent(Ops.TrainingRunOverheads.FailureRecovery, precision=0, commas=False, style='prose')
+    overhead_maintenance_pct_str = fmt_percent(Ops.TrainingRunOverheads.Maintenance, precision=0, commas=False, style='prose')
+    overhead_scheduler_pct_str = fmt_percent(Ops.TrainingRunOverheads.SchedulerPreemption, precision=0, commas=False, style='prose')
+    overhead_useful_pct_str = fmt_percent(1 - _dedicated_4_sum, precision=0, commas=False, style='prose')
+    overhead_shared_total_pct_str = fmt_percent(_shared_5_sum, precision=0, commas=False, style='prose')
+    overhead_shared_useful_pct_str = fmt_percent(1 - _shared_5_sum, precision=0, commas=False, style='prose')
+    dedicated_goodput_pct_str = fmt_percent(_dedicated_goodput, precision=0, commas=False, style='prose')
+    shared_goodput_pct_str = fmt_percent(_shared_goodput, precision=0, commas=False, style='prose')
+    overhead_effective_days_str = fmt_time(
+        30 * (1 - _dedicated_4_sum),
+        'day',
+        precision=1,
+        commas=False,
+        style='word',
+    )
+```
+
+## Capacity Planning Assumptions {#sec-appdx-fleet-capacity-planning}
+
+Multiplying a cluster's GPU count by the H100's datasheet peak FLOP/s overstates delivered training throughput by more than a factor of three, because single-device kernel inefficiency, multi-node communication stalls, and out-of-step operational downtime each take a cut. The capacity-planning assumptions\index{Assumptions!capacity planning} quantify the fraction of peak hardware performance that real workloads sustain on one device (MFU), how efficiently that performance scales as more machines are added (scaling efficiency), and what share of wall time is lost to operational pauses. Because these factors compound across the fleet, the planning equation is multiplicative:
+
+$$ \EffectiveFleetThroughput = \DeviceCount\PeakRate \times \ModelFlopsUtilization \times \ScalingEfficiency \times (1 - \OperationalOverheadFraction) $$
+
+Here $\EffectiveFleetThroughput$ is effective fleet throughput, $\DeviceCount\PeakRate$ is nominal cluster peak throughput. MFU is the single-device baseline measured over productive steps. $\ScalingEfficiency$ captures the additional in-step losses from distribution, including communication and pipeline bubbles. $\OperationalOverheadFraction$ removes only out-of-step checkpoint, recovery, and maintenance time (giving $1 - \OperationalOverheadFraction$ of `{python} CapacityConstants.dedicated_goodput_pct_str` on a dedicated cluster, or `{python} CapacityConstants.shared_goodput_pct_str` on a shared fleet after also deducting scheduler preemption). These windows must be disjoint: measured fleet-step MFU already includes scaling losses, so it must not be multiplied by scaling efficiency again. The three subsections that follow fix those factors in order.
+
+### Model FLOPs utilization {.unnumbered}
+
+Even on a single accelerator, memory-bandwidth stalls, kernel launch gaps, and non-matmul operations prevent a model from sustaining datasheet peak throughput. MFU measures useful model FLOP/s divided by hardware peak FLOP/s over a stated measurement window, so an MFU of 0.50 means the workload achieves half of peak FLOP/s; synchronization and idle time within that window lower MFU even though they contribute no model FLOPs. @Tbl-fleet-mfu lists the reference MFU ranges used in training time and cost estimates throughout this book.
+
+| **Assumption**               |                       **Value**                        |                           **Unit**                          |
+|:-----------------------------|:------------------------------------------------------:|:-----------------------------------------------------------:|
+| Training MFU (low end)       |   `{python} CapacityConstants.mfu_training_low_str`    |    `{python} CapacityConstants.mfu_training_low_unit_str`   |
+| Training MFU (high end)      |   `{python} CapacityConstants.mfu_training_high_str`   |   `{python} CapacityConstants.mfu_training_high_unit_str`   |
+| Inference MFU (batch size 1) | `{python} CapacityConstants.mfu_inference_batch1_str`  |  `{python} CapacityConstants.mfu_inference_batch1_unit_str` |
+| Inference MFU (batched)      | `{python} CapacityConstants.mfu_inference_batched_str` | `{python} CapacityConstants.mfu_inference_batched_unit_str` |
+
+: **Model FLOPs utilization ranges**: Training MFU `{python} CapacityConstants.mfu_training_low_str`--`{python} CapacityConstants.mfu_training_high_str` from large-model training reports [@chowdhery2022palm; @narayanan2021]; inference batch-1 MFU `{python} CapacityConstants.mfu_inference_batch1_pct_str` from [@pope2023efficiently] (memory-bound decode). {#tbl-fleet-mfu}
+
+### Scaling efficiency {.unnumbered}
+
+Expanding a job from one node to hundreds of nodes adds gradient synchronization and pipeline bubble stalls that stretch each step beyond its single-device baseline. Scaling efficiency $\ScalingEfficiency = \SingleDeviceRunTime/(\DeviceCount\times \MultiDeviceRunTime)$ measures how much of the added compute actually reduces training time, and @tbl-fleet-scaling lists the tiers this book plans with. From 256 GPUs up, these values match MLSysIM's modeled efficiency curve for the 175B reference job at a fixed GPT-3 global batch. They extend the multi-GPU scaling sweep of @fig-fleet-orchestration-scaling-efficiency-curve in @sec-fleet-orchestration out to 8,192 accelerators. The 32-GPU tier is a book convention, since one tensor- and pipeline-parallel replica of that job needs 64 GPUs. Production systems retain more at scale by training with a larger global batch and, where they pipeline, by interleaving stages. Published large language model (LLM) training runs built this way report near-linear scaling on thousands of accelerators [@jiang2024megascale; @chowdhery2022palm].
+
+| **Assumption**                  |                      **Value**                       |                          **Unit**                         |
+|:--------------------------------|:----------------------------------------------------:|:---------------------------------------------------------:|
+| Scaling efficiency (32 GPUs)    |  `{python} CapacityConstants.scaling_eff_32gpu_str`  |  `{python} CapacityConstants.scaling_eff_32gpu_unit_str`  |
+| Scaling efficiency (256 GPUs)   | `{python} CapacityConstants.scaling_eff_256gpu_str`  |  `{python} CapacityConstants.scaling_eff_256gpu_unit_str` |
+| Scaling efficiency (1,024 GPUs) | `{python} CapacityConstants.scaling_eff_1024gpu_str` | `{python} CapacityConstants.scaling_eff_1024gpu_unit_str` |
+| Scaling efficiency (8,192 GPUs) | `{python} CapacityConstants.scaling_eff_8192gpu_str` | `{python} CapacityConstants.scaling_eff_8192gpu_unit_str` |
+
+: **Scaling Efficiency by Cluster Size**: Planning $\ScalingEfficiency$ tiers. The 256- to 8,192-GPU values are MLSysIM's model of the 175B reference job at a fixed global batch, and the 32-GPU value is a book convention. At `{python} CapacityConstants.frontier_8k_nominal_gpus_str` GPUs, `{python} CapacityConstants.scaling_eff_8192_effective_gpus_str` effective GPUs of `{python} CapacityConstants.frontier_8k_nominal_gpus_str` nominal. {#tbl-fleet-scaling}
+
+### Overhead budgets {.unnumbered}
+
+Real training jobs spend a fraction of wall time on noncompute activities: pipeline bubble idle time, checkpoint writes, failure recovery, and scheduled maintenance, plus scheduler preemptions on shared multi-tenant fleets. @Tbl-fleet-overhead lists the overhead budgets assumed throughout this book. When measured as nonoverlapping fractions of the same wall-time window, the four dedicated-cluster fractions sum to `{python} CapacityConstants.overhead_pipeline_pct_str` + `{python} CapacityConstants.overhead_checkpoint_pct_str` + `{python} CapacityConstants.overhead_failure_pct_str` + `{python} CapacityConstants.overhead_maintenance_pct_str` = `{python} CapacityConstants.overhead_total_pct_str`, leaving `{python} CapacityConstants.overhead_useful_pct_str` outside these categories (and `{python} CapacityConstants.dedicated_goodput_pct_str` out-of-step runtime goodput once pipeline bubbles are excluded so scaling efficiency $\ScalingEfficiency$ does not double-count them, as in @sec-appdx-fleet-foundations-weak-scaling-fleet). Adding the `{python} CapacityConstants.overhead_scheduler_pct_str` shared-fleet scheduler preemption scenario raises combined overhead to `{python} CapacityConstants.overhead_shared_total_pct_str` (leaving `{python} CapacityConstants.overhead_shared_useful_pct_str` overall and `{python} CapacityConstants.shared_goodput_pct_str` out-of-step runtime goodput, as in @sec-appdx-c3-taxonomy-case-3 and @sec-appdx-c3-taxonomy-effective-flops).
+
+| **Assumption**                                          |                           **Value**                            |                               **Unit**                              |
+|:--------------------------------------------------------|:--------------------------------------------------------------:|:-------------------------------------------------------------------:|
+| Wall-time overhead (pipeline bubbles)                   |   `{python} CapacityConstants.overhead_pipeline_bubble_str`    |    `{python} CapacityConstants.overhead_pipeline_bubble_unit_str`   |
+| Wall-time overhead (checkpointing)                      |      `{python} CapacityConstants.overhead_checkpoint_str`      |      `{python} CapacityConstants.overhead_checkpoint_unit_str`      |
+| Wall-time overhead (failure recovery)                   |   `{python} CapacityConstants.overhead_failure_recovery_str`   |   `{python} CapacityConstants.overhead_failure_recovery_unit_str`   |
+| Wall-time overhead (scheduled maintenance)              |     `{python} CapacityConstants.overhead_maintenance_str`      |      `{python} CapacityConstants.overhead_maintenance_unit_str`     |
+| Wall-time overhead (scheduler preemption, shared fleet) | `{python} CapacityConstants.overhead_scheduler_preemption_str` | `{python} CapacityConstants.overhead_scheduler_preemption_unit_str` |
+
+: **Overhead Budgets (Fraction of Wall Time)**: Book-convention wall-time fractions for pipeline bubbles, checkpointing, failure recovery, maintenance, and shared-fleet scheduler preemption—engineering targets, not physical constants. The four dedicated-cluster rows sum to `{python} CapacityConstants.overhead_total_pct_str` overhead ($\Rightarrow$ `{python} CapacityConstants.overhead_effective_days_str` of effective work in a 30-day run, and `{python} CapacityConstants.dedicated_goodput_pct_str` out-of-step runtime goodput); adding the shared-fleet preemption scenario brings total listed overhead to `{python} CapacityConstants.overhead_shared_total_pct_str` (`{python} CapacityConstants.shared_goodput_pct_str` runtime goodput). {#tbl-fleet-overhead}
+
+Combining hardware peaks, link rates, reliability intervals, facility power, dollar rates, and utilization fractions in a single calculation requires a consistent set of dimensional prefixes and unit aliases.
+
+```{python}
+#| echo: false
+#| label: appendix-fleet-unitconstants
+# ┌── LEGO ───────────────────────────────────────────────
+# │ Context: ## Unit Conventions {.unnumbered}
+# │ Goal: Formatted value/unit pairs for reference tables in this section
+from mlsysim.fmt import MarkdownStr, fmt, fmt_bandwidth, fmt_val
+
+def _fmt_unit_factor(alias, base, base_label=None):
+    """One alias in base units: multiplier and base-unit label for reference tables."""
+    factor = (1 * alias).to(base).magnitude
+    label = base_label if base_label is not None else str(base)
+    return fmt_val(factor), MarkdownStr(label)
+
+def _fmt_unit_identity(base_label):
+    return MarkdownStr("1"), MarkdownStr(base_label)
+
+class UnitConstants:
+    """Scale factors for pint unit aliases (1 alias = factor × base)."""
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────
+    byte_factor_str, byte_base_str = _fmt_unit_identity("byte")
+    KB_factor_str, KB_base_str = _fmt_unit_factor(KB, byte, "byte")
+    MB_factor_str, MB_base_str = _fmt_unit_factor(MB, byte, "byte")
+    GB_factor_str, GB_base_str = _fmt_unit_factor(GB, byte, "byte")
+    TB_factor_str, TB_base_str = _fmt_unit_factor(TB, byte, "byte")
+    PB_factor_str, PB_base_str = _fmt_unit_factor(PB, byte, "byte")
+    flop_factor_str, flop_base_str = _fmt_unit_identity("flop")
+    GFLOPs_factor_str, GFLOPs_base_str = _fmt_unit_factor(GFLOPs, flop, "flop")
+    TFLOPs_factor_str, TFLOPs_base_str = _fmt_unit_factor(TFLOPs, flop, "flop")
+    ZFLOPs_factor_str, ZFLOPs_base_str = _fmt_unit_factor(ZFLOPs, flop, "flop")
+    param_factor_str, param_base_str = _fmt_unit_identity("param")
+    Mparam_factor_str, Mparam_base_str = _fmt_unit_factor(Mparam, param, "param")
+    Gbps_factor_str, Gbps_base_str = _fmt_unit_factor(Gbps, bit / second, "bit/s")
+    NS_factor_str, NS_base_str = _fmt_unit_factor(NS, second, "second")
+    US_factor_str, US_base_str = _fmt_unit_factor(US, second, "second")
+    MS_factor_str, MS_base_str = _fmt_unit_factor(MS, second, "second")
+    second_factor_str, second_base_str = _fmt_unit_identity("second")
+    hour_factor_str, hour_base_str = _fmt_unit_factor(hour, second, "second")
+    day_factor_str, day_base_str = _fmt_unit_factor(day, second, "second")
+    joule_factor_str, joule_base_str = _fmt_unit_identity("joule")
+    watt_factor_str, watt_base_str = _fmt_unit_identity("watt")
+    meter_factor_str, meter_base_str = _fmt_unit_identity("meter")
+    ib_ndr_gbit_per_s_to_gb_per_s_str = fmt_bandwidth(Systems.Fabrics.InfiniBand_NDR.bandwidth, unit=GB / second, precision=0, commas=False)
+    ib_ndr_gbps_str = fmt_bandwidth(Systems.Fabrics.InfiniBand_NDR.bandwidth, unit=Gbps, precision=0, commas=False)
+```
+
+## Unit Conventions {#sec-appdx-fleet-unit-conventions}
+
+Combining an accelerator memory capacity in gigabytes, a checkpoint payload in terabytes, and a link rate in gigabits per second produces silent factor-of-eight or base-2-versus-base-10 errors unless every table shares one dimensional system. Every quantitative example in this book therefore follows the unit conventions in @tbl-fleet-units, where each row gives the multiplier $\UnitAliasMultiplier$ in `1 alias` $=$ $\UnitAliasMultiplier$ `base`. Data prefixes use decimal SI ($\text{KB} = 10^3$ bytes, not 1024). Throughput quantities (FLOP/s, GB/s) combine these aliases with time; adding incompatible dimensions (bytes to FLOP/s) is a category error in napkin math, not a unit conversion.
+
+Hardware memory capacities follow the same decimal SI budgeting convention\index{Assumptions!nameplate capacity}. Although semiconductor vendors often organize high-bandwidth memory (HBM) stacks on a binary grid (for example, $80 \times 2^{30} \approx 85.9 \times 10^9$ bytes on an 80 GB accelerator), reference tables and worked capacity budgets throughout this book evaluate device memory against the published decimal nameplate (80 GB per H100 or A100, 640 GB across an eight-GPU node). Every other data quantity, including model footprints, KV-cache sizes, checkpoint volumes, and collective payloads, also uses decimal SI prefixes. Budgeting both footprints and device capacities on the same decimal scale guarantees that every ratio and subtraction printed on the page reproduces directly from the displayed numbers, while leaving the ~7 percent binary headroom outside the budget alongside ECC, firmware, and runtime reservations.
+
+| **Alias** |               **Multiplier**               |              **Base unit**               |
+|:----------|:------------------------------------------:|:----------------------------------------:|
+| `byte`    |  `{python} UnitConstants.byte_factor_str`  |  `{python} UnitConstants.byte_base_str`  |
+| `KB`      |   `{python} UnitConstants.KB_factor_str`   |   `{python} UnitConstants.KB_base_str`   |
+| `MB`      |   `{python} UnitConstants.MB_factor_str`   |   `{python} UnitConstants.MB_base_str`   |
+| `GB`      |   `{python} UnitConstants.GB_factor_str`   |   `{python} UnitConstants.GB_base_str`   |
+| `TB`      |   `{python} UnitConstants.TB_factor_str`   |   `{python} UnitConstants.TB_base_str`   |
+| `PB`      |   `{python} UnitConstants.PB_factor_str`   |   `{python} UnitConstants.PB_base_str`   |
+| `flop`    |  `{python} UnitConstants.flop_factor_str`  |  `{python} UnitConstants.flop_base_str`  |
+| `GFLOPs`  | `{python} UnitConstants.GFLOPs_factor_str` | `{python} UnitConstants.GFLOPs_base_str` |
+| `TFLOPs`  | `{python} UnitConstants.TFLOPs_factor_str` | `{python} UnitConstants.TFLOPs_base_str` |
+| `ZFLOPs`  | `{python} UnitConstants.ZFLOPs_factor_str` | `{python} UnitConstants.ZFLOPs_base_str` |
+| `param`   | `{python} UnitConstants.param_factor_str`  | `{python} UnitConstants.param_base_str`  |
+| `Mparam`  | `{python} UnitConstants.Mparam_factor_str` | `{python} UnitConstants.Mparam_base_str` |
+| `Gbps`    |  `{python} UnitConstants.Gbps_factor_str`  |  `{python} UnitConstants.Gbps_base_str`  |
+| `NS`      |   `{python} UnitConstants.NS_factor_str`   |   `{python} UnitConstants.NS_base_str`   |
+| `US`      |   `{python} UnitConstants.US_factor_str`   |   `{python} UnitConstants.US_base_str`   |
+| `MS`      |   `{python} UnitConstants.MS_factor_str`   |   `{python} UnitConstants.MS_base_str`   |
+| `second`  | `{python} UnitConstants.second_factor_str` | `{python} UnitConstants.second_base_str` |
+| `hour`    |  `{python} UnitConstants.hour_factor_str`  |  `{python} UnitConstants.hour_base_str`  |
+| `day`     |  `{python} UnitConstants.day_factor_str`   |  `{python} UnitConstants.day_base_str`   |
+| `joule`   | `{python} UnitConstants.joule_factor_str`  | `{python} UnitConstants.joule_base_str`  |
+| `watt`    |  `{python} UnitConstants.watt_factor_str`  |  `{python} UnitConstants.watt_base_str`  |
+| `meter`   | `{python} UnitConstants.meter_factor_str`  | `{python} UnitConstants.meter_base_str`  |
+
+: **Unit Conventions**: Decimal SI aliases and scale factors (book convention). Throughput forms (FLOP/s, GB/s) divide work or data by time using the same conventions. {#tbl-fleet-units tbl-colwidths="[33,34,33]"}
+
+Two fleet-scale conventions deserve emphasis beyond the table because they recur in almost every cross-node or facility calculation:
+
+- Network bandwidth appears in both bit-rate (Gbps) and byte-rate (GB/s). Divide by 8 to convert Gbps to GB/s (for example, `{python} UnitConstants.ib_ndr_gbps_str` = `{python} UnitConstants.ib_ndr_gbit_per_s_to_gb_per_s_str` for InfiniBand NDR). Chapters use whichever form fits the calculation; byte-rate is usually easier for transfer-time estimates.
+- Carbon intensity uses gCO$_2$/kWh (grams of CO$_2$ per kilowatt-hour). Multiply total energy (kWh) by regional carbon intensity to get emissions in grams, then divide by $10^6$ for metric tons.
+
+```{python}
+#| echo: false
+#| label: appendix-assumptions-summary-recap
+
+from mlsysim.core import units
+from mlsysim.fmt import MarkdownStr, fmt, fmt_count, fmt_int, fmt_unit, fmt_val
+
+def _fmt_plain(val, unit_str=""):
+    """Format a plain scalar with an explicit unit string. Returns (MarkdownStr, MarkdownStr)."""
+    return MarkdownStr(f"{val:,.10g}"), MarkdownStr(unit_str)
+
+class AssumptionsSummaryRecap:
+    ib_ndr_alpha_us = Systems.SwitchFabric.AlphaNdr.to(microsecond).magnitude
+    training_10k_gpus_str = fmt_count(Systems.Clusters.Training_10K.total_accelerators)
+    frontier_8k_gpus_str = fmt_count(Systems.Clusters.Frontier_8K.total_accelerators)
+    tcp_ndr_latency_ratio_mult_str = fmt_multiple(
+        round(Systems.Fabrics.Ethernet_100G.latency_us / ib_ndr_alpha_us), precision=0, commas=False  # prose rounds to a whole multiple
+    )
+    carbon_low_high_ratio_mult_str = fmt_multiple(
+        Infrastructure.Grids.Poland.carbon_intensity_g_kwh / Infrastructure.Grids.Norway.carbon_intensity_g_kwh, precision=0, commas=False
+    )
+    scaling_eff_8192_pct_str = fmt_percent(ReferenceStats.TrainingScaleProfiles.Eff8192Gpu, precision=0, commas=False, style='prose')
+    overhead_total_pct_str = fmt_percent(
+        Ops.TrainingRunOverheads.PipelineBubble
+        + Ops.TrainingRunOverheads.Checkpoint
+        + Ops.TrainingRunOverheads.FailureRecovery
+        + Ops.TrainingRunOverheads.Maintenance,
+        precision=0,
+        commas=False,
+        style='prose',
+    )
+```
+
+## Assumption Provenance {#sec-appdx-fleet-assumption-provenance}
+
+The reference tables in this appendix mix H100 datasheet ceilings, empirical failure rates from warehouse-scale fleets, modeled MLSysIM scaling curves, and illustrative cloud rental rates, and treating all four as interchangeable measurements would misstate what an estimate proves. Each section therefore carries an explicit source classification and primary bibliography in @tbl-fleet-assumption-provenance-catalog, separating empirical hardware measurements from modeled scaling profiles and editorial conventions so a reader can see which numbers change with a hardware generation and which reflect a deployment choice.
+
+| **Appendix section**                                      | **Source type**                   | **Primary references**                                                              |
+|:----------------------------------------------------------|:----------------------------------|:------------------------------------------------------------------------------------|
+| H100 recap                                                | Vendor datasheet peak             | [@choquette2023]                                                                    |
+| Reference workload (Archetype A)                          | Book convention                   | GPT-3-class dense model; byte widths from the notation conventions                  |
+| Cluster tiers                                             | Book convention                   | [@kokolis2025] (scale context)                                                      |
+| Network fabrics                                           | Vendor specs; InfiniBand standard | [@nvidia2017gpu; @NVIDIA2020; @choquette2023; @infiniband2000spec]                  |
+| Reliability (MTTF)                                        | Fleet studies                     | [@kokolis2025; @zu2024tpuv4; @barroso2019]                                          |
+| Recovery times                                            | Design assumptions                | [@young1974; @daly2006]                                                             |
+| Communication ($\MessageStartupLatency$-$\LinkBandwidth$) | Fabric specs; training at scale   | [@infiniband2000spec; @jiang2024megascale]                                          |
+| AllReduce model                                           | Algorithm identity                | [@gibiansky2017baidu]                                                               |
+| Sustainability (PUE/WUE/rack power)                       | Industry surveys                  | [@davis2022uptime; @uptime2024pue; @thegreengrid2007pue]                            |
+| Carbon intensity                                          | Grid statistics                   | [@iea2024emissionsFactors; @canada2026emissionFactors]                              |
+| Cloud and facility economics                              | Illustrative rates                | Editorial (2024–2025 order of magnitude)                                            |
+| MFU                                                       | Published LLM training            | [@chowdhery2022palm; @narayanan2021; @pope2023efficiently]                          |
+| Scaling efficiency                                        | MLSysIM model; book convention    | Context: [@jiang2024megascale; @chowdhery2022palm]                                  |
+| Overhead budgets                                          | Book convention                   | Editorial engineering targets (dedicated-cluster baseline; shared-fleet preemption) |
+| Unit conventions                                          | Decimal SI; book notation         | Editorial                                                                           |
+
+: **Fleet Assumption Provenance Catalog**: Quick map from appendix section to source class and bibliography. {#tbl-fleet-assumption-provenance-catalog tbl-colwidths="[28,22,50]"}
+
+## Summary {.unnumbered}
+
+Fleet-scale back-of-envelope estimates stay comparable across chapters only when they draw from a single shared assumption sheet. Every napkin-math calculation in this book traces to a row in the reference tables of this appendix, and @tbl-fleet-assumption-provenance-catalog records whether that row comes from a datasheet, a fleet study, an MLSysIM model, an illustrative rate, or a book convention. Reliability rows set the failure clock, with failure a steady-state condition at `{python} AssumptionsSummaryRecap.training_10k_gpus_str` or more GPUs (@sec-appdx-reliability-foundations models it in depth). Communication rows decide whether synchronous training is viable, and the `{python} AssumptionsSummaryRecap.tcp_ndr_latency_ratio_mult_str` single-hop startup-latency gap between InfiniBand NDR and TCP explains why training clusters favor RDMA fabrics. Sustainability rows expose location as a lever, since grid carbon intensity differs by `{python} AssumptionsSummaryRecap.carbon_low_high_ratio_mult_str` between Norway and Poland. Capacity rows bridge peak hardware to useful throughput. At `{python} AssumptionsSummaryRecap.frontier_8k_gpus_str` GPUs, about `{python} AssumptionsSummaryRecap.scaling_eff_8192_pct_str` of ideal scaling is realized for the reference job at a fixed batch, and the four dedicated-cluster overhead categories consume about `{python} AssumptionsSummaryRecap.overhead_total_pct_str` of wall time (before shared-fleet scheduler preemption). When a deployment differs in fabric, region, MFU, or cluster size, substitute its values and re-evaluate the corresponding formulas.

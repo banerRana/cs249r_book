@@ -21,6 +21,7 @@ WHAT THIS MODULE TIES TOGETHER:
 
 import pytest
 import numpy as np
+rng = np.random.default_rng(7)
 import sys
 from pathlib import Path
 
@@ -48,7 +49,7 @@ class TestBenchmarkSuite:
                 return x
 
         models = [MockModel("test_model")]
-        datasets = [{"name": "test", "data": np.random.randn(10, 4)}]
+        datasets = [{"name": "test", "data": rng.standard_normal((10, 4))}]
         suite = BenchmarkSuite(models=models, datasets=datasets)
         assert suite is not None
 
@@ -89,9 +90,7 @@ class TestCapstoneValidation:
         WHY: This is the core of training. If gradients don't flow,
         the model cannot learn.
         """
-        from tinytorch.core.autograd import enable_autograd
-        enable_autograd()
-
+        import tinytorch.core.autograd
         x = Tensor([2.0], requires_grad=True)
         y = x * x  # y = x^2
         y.backward()
@@ -109,7 +108,7 @@ class TestCapstoneValidation:
         WHY: Layers are the building blocks of neural networks.
         """
         layer = Linear(4, 2)
-        x = Tensor(np.random.randn(1, 4))
+        x = Tensor(rng.standard_normal((1, 4)))
 
         output = layer.forward(x)
 
@@ -126,11 +125,8 @@ class TestEndToEndIntegration:
         WHY: This is the ultimate integration test.
         If this works, the student's TinyTorch is complete.
         """
-        from tinytorch.core.autograd import enable_autograd
+        import tinytorch.core.autograd
         from tinytorch.core.optimizers import SGD
-        enable_autograd()
-
-        # Simple model
         layer = Linear(2, 1)
         # Use small learning rate to avoid gradient explosion
         optimizer = SGD(layer.parameters(), lr=0.01)

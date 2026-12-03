@@ -47,6 +47,12 @@ class ModuleResetCommand(BaseCommand):
             action="store_true",
             help="Skip confirmation prompts"
         )
+        parser.add_argument(
+            "--exercise", "--assignment",
+            action="store_true",
+            dest="exercise",
+            help="Reset to student exercise notebook with implementation stubs",
+        )
 
     def _prompt_for_module(self) -> Optional[str]:
         """Prompt user to select a module to reset."""
@@ -95,7 +101,7 @@ class ModuleResetCommand(BaseCommand):
             console.print()
             return False
 
-    def _reset_single_module(self, module_number: str) -> int:
+    def _reset_single_module(self, module_number: str, exercise: bool = False) -> int:
         """Reset a single module by recreating notebook from src/."""
         console = self.console
         module_mapping = get_module_mapping()
@@ -119,7 +125,11 @@ class ModuleResetCommand(BaseCommand):
         console.print()
 
         # Convert src/ to notebook in modules/
-        success = convert_py_to_notebook(src_path, self.venv_path, console)
+        tier = "student" if exercise else None
+        success = convert_py_to_notebook(
+            src_path, self.venv_path, console,
+            release_tier=tier, project_root=self.config.project_root,
+        )
 
         if success:
             # Update progress tracking (remove from completed)
@@ -142,10 +152,11 @@ class ModuleResetCommand(BaseCommand):
             console.print(f"[red]Failed to reset module {module_name}[/red]")
             return 1
 
-    def _reset_all_modules(self) -> int:
+    def _reset_all_modules(self, exercise: bool = False) -> int:
         """Reset all modules to pristine state."""
         console = self.console
         module_mapping = get_module_mapping()
+        tier = "student" if exercise else None
 
         console.print()
         console.print(
@@ -172,7 +183,10 @@ class ModuleResetCommand(BaseCommand):
                 console.print(f"[yellow]  ⚠ Source not found, skipping[/yellow]")
                 continue
 
-            success = convert_py_to_notebook(src_path, self.venv_path, console)
+            success = convert_py_to_notebook(
+                src_path, self.venv_path, console,
+                release_tier=tier, project_root=self.config.project_root,
+            )
             if success:
                 console.print(f"[green]  ✓ {module_name} reset[/green]")
                 reset_count += 1
@@ -224,7 +238,7 @@ class ModuleResetCommand(BaseCommand):
 
         if progress_file.exists():
             try:
-                with open(progress_file, "r") as f:
+                with open(progress_file, "r", encoding='utf-8') as f:
                     progress = json.load(f)
 
                 # Remove from completed and started modules
@@ -238,7 +252,7 @@ class ModuleResetCommand(BaseCommand):
 
                 progress["last_updated"] = datetime.now().isoformat()
 
-                with open(progress_file, "w") as f:
+                with open(progress_file, "w", encoding='utf-8') as f:
                     json.dump(progress, f, indent=2)
             except Exception as e:
                 console.print(f"[dim]Could not update progress: {e}[/dim]")
@@ -256,7 +270,7 @@ class ModuleResetCommand(BaseCommand):
             "completed_modules": [],
             "last_worked": None,
             "last_updated": datetime.now().isoformat()
-        }, indent=2))
+        }, indent=2), encoding='utf-8')
 
         # Reset milestones
         milestones_file = tito_dir / "milestones.json"
@@ -264,11 +278,12 @@ class ModuleResetCommand(BaseCommand):
             "version": "1.0",
             "completed_milestones": [],
             "completion_dates": {}
-        }, indent=2))
+        }, indent=2), encoding='utf-8')
 
     def run(self, args: Namespace) -> int:
         """Execute the reset command."""
         console = self.console
+        exercise = getattr(args, 'exercise', False)
 
         # Handle --all (reset all modules)
         if getattr(args, 'all', False):
@@ -276,7 +291,7 @@ class ModuleResetCommand(BaseCommand):
                 if not self._confirm_reset("This will reset ALL modules and clear all progress."):
                     console.print("[cyan]Reset cancelled.[/cyan]")
                     return 0
-            return self._reset_all_modules()
+            return self._reset_all_modules(exercise=exercise)
 
         # Get module number (prompt if not provided)
         module_number = args.module_number
@@ -303,4 +318,4 @@ class ModuleResetCommand(BaseCommand):
                 console.print("[cyan]Reset cancelled.[/cyan]")
                 return 0
 
-        return self._reset_single_module(module_number)
+        return self._reset_single_module(module_number, exercise=exercise)

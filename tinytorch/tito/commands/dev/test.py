@@ -28,6 +28,9 @@ from rich import box
 
 from ..base import BaseCommand
 
+# Per-milestone cap for the user journey (see the milestone checkpoint loop).
+MILESTONE_TIMEOUT_S = 900
+
 
 @dataclass
 class TestResult:
@@ -41,6 +44,11 @@ class TestResult:
 
 class DevTestCommand(BaseCommand):
     """Unified developer testing command."""
+
+    # Module numbers ("01".."20") that legitimately ship without a tests/NN_*
+    # directory. Empty: every module has unit tests. Add to this only with a
+    # reason; `--unit --module NN` fails for any module missing its tests.
+    MODULES_WITHOUT_UNIT_TESTS: frozenset = frozenset()
 
     @property
     def name(self) -> str:
@@ -83,6 +91,12 @@ class DevTestCommand(BaseCommand):
             action="store_true",
             dest="user_journey",
             help="Full user journey validation (destructive - resets all modules, runs milestones at checkpoints)"
+        )
+        parser.add_argument(
+            "--release",
+            action="store_true",
+            dest="user_journey",
+            help="Alias for --user-journey; full destructive release validation"
         )
         parser.add_argument(
             "--milestone",
@@ -346,6 +360,8 @@ class DevTestCommand(BaseCommand):
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     bufsize=1
                 )
 
@@ -364,6 +380,8 @@ class DevTestCommand(BaseCommand):
                     cwd=project_root,
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     timeout=600  # 10 minutes for full build
                 )
                 returncode = result.returncode
@@ -415,11 +433,15 @@ class DevTestCommand(BaseCommand):
         full_path = project_root / test_path
 
         if not full_path.exists():
+            # A missing test path is a broken suite, not an empty one: a renamed
+            # or deleted directory must not let its stage report green.
+            if ci_mode:
+                print(f"✗ {name}: expected test path does not exist: {test_path}")
             return TestResult(
                 name=name,
-                passed=True,
+                passed=False,
                 duration=0,
-                message="No tests found"
+                message=f"Test path not found: {test_path}"
             )
 
         # Set up environment with project root in PYTHONPATH
@@ -438,7 +460,7 @@ class DevTestCommand(BaseCommand):
                 str(full_path),
                 "-v",  # Always verbose in CI for visibility
                 "--tb=short",
-                "--no-cov",
+                "-o", "addopts=",
             ]
             if extra_args:
                 cmd.extend(extra_args)
@@ -458,6 +480,8 @@ class DevTestCommand(BaseCommand):
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     bufsize=1
                 )
 
@@ -545,6 +569,8 @@ class DevTestCommand(BaseCommand):
                     env=env,
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     timeout=timeout
                 )
 
@@ -652,6 +678,8 @@ class DevTestCommand(BaseCommand):
                      "dev", "export", module_num],
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     cwd=project_root,
                     timeout=120  # 2 min for export
                 )
@@ -684,6 +712,8 @@ class DevTestCommand(BaseCommand):
                      "module", "complete", module_num],
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     cwd=project_root,
                     timeout=300  # 5 min per module
                 )
@@ -755,11 +785,21 @@ class DevTestCommand(BaseCommand):
             module_num = module.zfill(2)
             test_dirs = list((project_root / "tests").glob(f"{module_num}_*"))
             if not test_dirs:
+                # Every module is expected to ship unit tests. A module that
+                # legitimately has none must be listed in
+                # MODULES_WITHOUT_UNIT_TESTS; anything else is a failure.
+                if module_num in self.MODULES_WITHOUT_UNIT_TESTS:
+                    return TestResult(
+                        name=f"Unit tests (module {module_num})",
+                        passed=True,
+                        duration=0,
+                        message="Module has no unit tests (allowlisted)"
+                    )
                 return TestResult(
                     name=f"Unit tests (module {module_num})",
-                    passed=True,
+                    passed=False,
                     duration=0,
-                    message="No tests found for this module"
+                    message=f"No tests/{module_num}_* directory for this module"
                 )
             test_path = str(test_dirs[0].relative_to(project_root))
             name = f"Unit tests (module {module_num})"
@@ -785,7 +825,12 @@ class DevTestCommand(BaseCommand):
         """Run E2E tests."""
         return self._run_pytest(
             project_root, "tests/e2e", "E2E tests", verbose,
-            timeout=600, extra_args=["-m", "quick"], ci_mode=ci_mode
+            timeout=600,
+            # full_journey is excluded: it is the long end-to-end run covered by
+            # --user-journey. module_flow and milestone_flow run in isolated
+            # temp copies of the project (tests/e2e/conftest.py).
+            extra_args=["-m", "quick or module_flow or milestone_flow"],
+            ci_mode=ci_mode
         )
 
     def _run_milestone_tests(self, project_root: Path, verbose: bool, ci_mode: bool = False) -> TestResult:
@@ -802,18 +847,21 @@ class DevTestCommand(BaseCommand):
     def _run_user_journey(self, project_root: Path, args: Namespace) -> TestResult:
         """Run full user journey validation (destructive).
 
-        This simulates exactly what a user does:
+        This simulates what a user does:
         1. Reset (clear modules/ and tinytorch/core/) - like fresh install
         2. For each module:
-           a. tito module start XX --no-jupyter (creates notebook)
-           b. tito module complete XX (tests + exports)
+           a. tito module start XX --no-jupyter (creates the student notebook)
+           b. check that notebook holds no reference solutions (#1684)
+           c. tito dev export XX (fills in the reference, standing in for a
+              student who solved the module)
+           d. tito module complete XX (tests + exports the notebook)
         3. Run milestones at unlock checkpoints (not all at the end)
 
         Milestone checkpoints (based on required_modules):
         - After Module 03: Milestones 01, 02 (Perceptron, XOR Crisis)
         - After Module 08: Milestone 03 (MLP Revival)
         - After Module 09: Milestone 04 (CNN Revolution)
-        - After Module 13: Milestone 05 (Transformer Era)
+        - After Module 13: Milestone 05 (Transformer Era - TinyGPT)
         - After Module 19: Milestone 06 (MLPerf)
         """
         import shutil
@@ -829,7 +877,7 @@ class DevTestCommand(BaseCommand):
             "03": ["01", "02"],  # After Layers: Perceptron, XOR Crisis
             "08": ["03"],        # After Training: MLP Revival
             "09": ["04"],        # After Convolutions: CNN Revolution
-            "13": ["05"],        # After Transformers: Transformer Era
+            "13": ["05"],        # After Transformers: Transformer Era (TinyGPT)
             "19": ["06"],        # After Benchmarking: MLPerf
         }
 
@@ -856,12 +904,17 @@ class DevTestCommand(BaseCommand):
                     if item.is_dir() and item.name[0].isdigit():
                         shutil.rmtree(item)
 
-            # Clear tinytorch/core/ (remove all .py except __init__.py)
-            core_dir = project_root / "tinytorch" / "core"
-            if core_dir.exists():
-                for py_file in core_dir.glob("*.py"):
-                    if py_file.name != "__init__.py":
-                        py_file.unlink()
+            # Clear exported module files (core/, perf/, olympics.py)
+            for subpkg in ["core", "perf"]:
+                subpkg_dir = project_root / "tinytorch" / subpkg
+                if subpkg_dir.exists():
+                    for py_file in subpkg_dir.glob("*.py"):
+                        if py_file.name != "__init__.py":
+                            py_file.unlink()
+
+            olympics_file = project_root / "tinytorch" / "olympics.py"
+            if olympics_file.exists():
+                olympics_file.unlink()
 
             # Clear progress tracking
             tito_dir = project_root / ".tito"
@@ -902,15 +955,17 @@ class DevTestCommand(BaseCommand):
             else:
                 console.print(f"  [dim]Module {module_num} ({module_name})...[/dim]")
 
-            # Step A: tito module start --no-jupyter (creates notebook from src/)
+            # Step A: tito module start --exercise --no-jupyter (creates exercise notebook from src/)
             if ci_mode:
-                print(f"  │  → Step 1: tito module start {module_num} --no-jupyter", end=" ", flush=True)
+                print(f"  │  → Step 1: tito module start {module_num} --exercise --no-jupyter", end=" ", flush=True)
             try:
                 result = subprocess.run(
                     [sys.executable, str(project_root / "bin" / "tito"),
-                     "module", "start", module_num, "--no-jupyter"],
+                     "module", "start", module_num, "--exercise", "--no-jupyter"],
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     cwd=project_root,
                     timeout=120
                 )
@@ -936,15 +991,71 @@ class DevTestCommand(BaseCommand):
                     print(f"  └─ MODULE {module_num}: FAILED (start error)")
                 continue
 
-            # Step B: tito module complete (tests + exports notebook to tinytorch/core/)
+            # Step B: the notebook `module start` made must hold no reference
+            # solutions and at least one stub to implement (#1684).
             if ci_mode:
-                print(f"  │  → Step 2: tito module complete {module_num}", end=" ", flush=True)
+                print("  │  → Step 2: student notebook has stubs, no solutions", end=" ", flush=True)
+            short_name = module_name.split("_", 1)[1] if "_" in module_name else module_name
+            student_notebook = project_root / "modules" / module_name / f"{short_name}.ipynb"
+            notebook_text = (
+                student_notebook.read_text(encoding="utf-8") if student_notebook.exists() else ""
+            )
+            if (
+                not notebook_text
+                or "BEGIN SOLUTION" in notebook_text
+                or "END SOLUTION" in notebook_text
+                or "raise NotImplementedError()" not in notebook_text
+            ):
+                failed_modules.append(f"{module_num}:student_notebook")
+                if ci_mode:
+                    print("✗ FAILED")
+                    print(f"  │    {student_notebook.name}: missing, leaks solutions, or has no stubs")
+                    print(f"  └─ MODULE {module_num}: FAILED (student notebook)")
+                continue
+            if ci_mode:
+                print("✓")
+
+            # Step C: fill in the reference, standing in for a student who
+            # solved the module, so `complete` certifies working code.
+            if ci_mode:
+                print(f"  │  → Step 3: tito dev export {module_num} (reference solution)", end=" ", flush=True)
+            try:
+                result = subprocess.run(
+                    [sys.executable, str(project_root / "bin" / "tito"),
+                     "dev", "export", module_num],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    cwd=project_root,
+                    timeout=120
+                )
+                if result.returncode != 0:
+                    failed_modules.append(f"{module_num}:fill_reference")
+                    if ci_mode:
+                        print("✗ FAILED")
+                        print(f"  └─ MODULE {module_num}: FAILED (fill reference)")
+                    continue
+                if ci_mode:
+                    print("✓")
+            except subprocess.TimeoutExpired:
+                failed_modules.append(f"{module_num}:fill_reference_timeout")
+                if ci_mode:
+                    print("✗ TIMEOUT (>120s)")
+                    print(f"  └─ MODULE {module_num}: FAILED (fill reference timeout)")
+                continue
+
+            # Step D: tito module complete (tests + exports notebook to tinytorch/core/)
+            if ci_mode:
+                print(f"  │  → Step 4: tito module complete {module_num}", end=" ", flush=True)
             try:
                 result = subprocess.run(
                     [sys.executable, str(project_root / "bin" / "tito"),
                      "module", "complete", module_num],
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     cwd=project_root,
                     timeout=300
                 )
@@ -1001,8 +1112,14 @@ class DevTestCommand(BaseCommand):
                              "milestone", "run", milestone_id, "--skip-checks"],
                             capture_output=True,
                             text=True,
+                            encoding="utf-8",
+                            errors="replace",
                             cwd=project_root,
-                            timeout=300  # 5 min for heavy milestones (CNN, Transformer)
+                            # 2026-09-12: the CNN milestone trains 50 epochs in
+                            # NumPy; it takes ~130 s on a laptop and passed 300 s
+                            # on the hosted CI runner, so the old cap failed a
+                            # correct journey. The job itself is capped at 45 min.
+                            timeout=MILESTONE_TIMEOUT_S,
                         )
                         milestone_duration = time.time() - milestone_start
                         if result.returncode == 0:
@@ -1016,7 +1133,7 @@ class DevTestCommand(BaseCommand):
                     except subprocess.TimeoutExpired:
                         failed_milestones.append(milestone_id)
                         if ci_mode:
-                            print("✗ TIMEOUT (>180s)")
+                            print(f"✗ TIMEOUT (>{MILESTONE_TIMEOUT_S}s)")
                     except Exception as e:
                         failed_milestones.append(milestone_id)
                         if ci_mode:

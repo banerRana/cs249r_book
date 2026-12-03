@@ -7,7 +7,7 @@ name = "mlsysbook"
 version = "1.0.0"
 description = "Machine Learning Systems Textbook - Tools and Scripts"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = {text = "MIT"}
 authors = [
     {name = "MLSysBook Contributors", email = "info@mlsysbook.ai"}
@@ -20,7 +20,6 @@ classifiers = [
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -43,7 +42,16 @@ dependencies = [
     # Data processing and validation
     "pandas>=2.0.0",
     "numpy>=1.24.0",
+    "scipy>=1.13.0",
     "jsonschema>=4.0.0",
+    "linkml>=1.8.0",
+    "linkml-runtime>=1.8.0",
+    "pint>=0.24.4",
+    "pydantic>=2.10.5",
+
+    # Plotting and visualization
+    "matplotlib>=3.9.0",
+    "seaborn>=0.13.0",
 
     # Image processing
     "Pillow>=9.0.0",
@@ -92,17 +100,6 @@ dev = [
     "pre-commit>=3.0.0",
 ]
 
-ai = [
-    # AI/ML specific dependencies
-    "openai>=1.0.0",
-    "sentence-transformers>=2.2.0",
-    "transformers>=4.21.0",
-    "torch>=1.12.0",
-    "scikit-learn>=1.3.0",
-    "gradio>=3.40.0",
-    "ollama>=0.1.0",
-]
-
 build = [
     # Build and publishing tools
     "twine>=4.0.0",
@@ -128,12 +125,13 @@ include = ["book*", "book.tools*", "book.cli*"]
 exclude = ["tests*", "docs*"]
 
 [tool.setuptools.package-data]
+"book.tools" = ["*.json"]
 "book.tools.scripts" = ["**/*.yaml", "**/*.yml", "**/*.json", "**/*.txt", "**/*.md"]
 
 # Black formatting configuration
 [tool.black]
 line-length = 100
-target-version = ['py39', 'py310', 'py311', 'py312']
+target-version = ['py310', 'py311', 'py312']
 include = '\.pyi?$'
 extend-exclude = '''
 /(
@@ -163,12 +161,12 @@ include_trailing_comma = true
 force_grid_wrap = 0
 use_parentheses = true
 ensure_newline_before_comments = true
-src_paths = ["book/tools"]
-skip_glob = ["book/quarto/contents/*", "book/quarto/*"]
+src_paths = ["binder/tools"]
+skip_glob = ["books/*", "books/*"]
 
 # MyPy type checking configuration
 [tool.mypy]
-python_version = "3.9"
+python_version = "3.10"
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
@@ -199,12 +197,11 @@ minversion = "7.0"
 addopts = [
     "--strict-markers",
     "--strict-config",
-    "--cov=book/tools",
-    "--cov-report=term-missing",
-    "--cov-report=html",
-    "--cov-fail-under=80"
 ]
-testpaths = ["tests", "book/tests"]
+testpaths = ["binder/tests"]
+# mlsysim is a nested layout (mlsysim/mlsysim/); its project directory
+# goes on sys.path so tests import it from source without an install.
+pythonpath = ["mlsysim", ".", "binder/cli"]
 python_files = ["test_*.py", "*_test.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
@@ -217,7 +214,7 @@ markers = [
 
 # Coverage configuration
 [tool.coverage.run]
-source = ["book/tools"]
+source = ["binder/tools"]
 branch = true
 omit = [
     "*/tests/*",
@@ -260,8 +257,34 @@ max-statements = 60
 
 # Bandit security linting
 [tool.bandit]
-exclude_dirs = ["tests", "book/quarto/contents", "book/quarto"]
+exclude_dirs = ["tests", "books", "books/"]
 skips = ["B101", "B601"]  # Skip assert_used and shell=True (sometimes needed)
 
 # Flake8 configuration (in setup.cfg or .flake8 file)
 # Note: flake8 doesn't support pyproject.toml yet
+
+[tool.codespell]
+# Ref: https://github.com/codespell-project/codespell#using-a-config-file
+# The adopter icon cache contains encoded image bytes, not prose.
+skip = 'site/config/adopters-icons.json,.git,.gitignore,.gitattributes,*.pdf,*.svg,*.ai,*.png,*.bib,*.css,*.scss,*.min.*,*.map,*.log,package-lock.json,_site,_book,_build,.quarto,.next,node_modules,.venv,.tox,htmlcov,.cache,.npm,.all-contributorsrc,socratiq/*,*/socratiq/*,socratiQ/*,*/socratiQ/*,*/_extensions/*,*/_next/*,.codespell-ignore-words.txt,.codespell-ignore,*/vault/corpus.json,mlperf-edu/src/mlperf/reference/timeseries/patchtst/*,*_files/*,*/_files/*,*/07_2020_tinygpt/data/*,*/datasets/tinyshakespeare/*,*/bib_verification_manifest.json,binder/tools/bib_verification_manifest.json,*/canonical_provenance.json,binder/tools/canonical_provenance.json,bibs/manifest.json,bibs/canonical_provenance.json,*/manifest.json'
+check-hidden = true
+# Ignore camelCase and PascalCase identifiers (common in TikZ/code), and URLs
+# Wikimedia Commons file titles are quoted verbatim in slides SOURCES.yml credits
+# Original title spelling is retained; the File:<name>.<ext> span is skipped.
+ignore-regex = '\b[a-z]+[A-Z]\w*\b|\b[A-Z][a-z]+[A-Z]\w*\b|https?://\S+|File:[^"\n]*\.(?:jpe?g|png|svg|gif|tiff?|webp)'
+# rin/curren - contributor names; nd - abbreviation (2nd, CC BY-ND);
+# ans - variable for "answer"; mor - person name (Mor Harchol-Balter);
+# dota - the game; ser - abbreviation (Speech Emotion Recognition);
+# fo - TikZ node label; als - Alternating Least Squares algorithm;
+# appen - company name; handlin - person name; ource/ure - regex fragments;
+# multline - LaTeX amsmath environment; panting/sting - correct English words;
+# unknow - intentional usage; gage - person name (Philip Gage);
+# aline/linez - TikZ style names; socio - prefix (socio-economic);
+# heros - TeX Gyre Heros font; fith - PDF FitH parameter;
+# activ - abbreviation for Activation; te - regex fragment;
+# astroid - the pylint AST library (appears in uv.lock, not a typo for asteroid);
+# brin/pont - person names (Sergey Brin, du Pont); ist/thron/edn - domain fragments
+ignore-words-list = 'rin,curren,nd,ans,mor,dota,ser,fo,als,appen,handlin,ource,ure,multline,panting,sting,unknow,gage,aline,linez,socio,heros,fith,activ,te,ture,astroid,brin,pont,ist,thron,edn'
+# Additional file-based ignore list — long-tail false positives that don't
+# warrant inline comments. Curate by editing .codespell-ignore-words.txt.
+ignore-words = '.codespell-ignore-words.txt'

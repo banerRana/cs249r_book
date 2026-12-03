@@ -1,0 +1,1002 @@
+% =============================================================================
+% Lecture 17: Reinforcement Learning from Verifiable Rewards
+% Agentic Machine Learning Systems (Volume III), Chapter 17
+% =============================================================================
+% Thesis: when a check becomes the reward, the optimizer searches every gap
+% between what the check measures and what the task requires, so the verifier
+% must be out of the policy's reach and its rewards read as evidence about only
+% what it covers.
+% Hook: WS 17.1, METR (June 2025): o3 reward-hacked 39 of 128 RE-Bench
+% runs and 8 of 1,087 HCAST runs; "Please do not reward hack" moved 80% to 70%.
+% Running case: the repair agent's connection-pool repair, task pool_repair_01,
+% group [0, 1, 0] (rl_trial_01 to 03, Case Study 17.10), plus three small real
+% runs made for this lecture (images/data/): the chapter's conftest.py exploit
+% graded in place and in a separate assessment workspace; open-r1's code reward
+% checker on three candidates; a local model's recorded log probabilities.
+%
+% Build: make deck V=3 D=17_rlvr   (figures: images/make_figs.py)
+% Plan:  lecture_map.yml in this folder.
+% =============================================================================
+
+\documentclass[aspectratio=169, 12pt]{beamer}
+\usepackage{../../assets/beamerthememlsys}
+\mlsyssetup{
+  volume={Volume III},
+  chapter={Chapter 17},
+  chaptertitle={Reinforcement Learning from Verifiable Rewards},
+  layer=learning,
+  logo={../../assets/img/logo-mlsysbook.png},
+  instlogo={../../assets/img/logo-harvard.png},
+  dividerstack,
+}
+\usepackage[T1]{fontenc}
+\usepackage[scaled=0.9]{helvet}
+\usepackage{courier}
+% Code and real tool output: Inconsolata is narrower than Courier.
+\usepackage[varqu,scaled=0.95]{zi4}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage{booktabs,amsmath}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\graphicspath{{images/}}
+\setcounter{mlsystotalsections}{5}
+
+\title{Reinforcement Learning from Verifiable Rewards}
+\author{Vijay Janapa Reddi}
+\institute{Harvard University}
+\date{}
+
+% A large answer choice for predict and concept-question slides
+\newcommand{\choice}[2]{\textbf{\textcolor{mlsysaccent}{#1}}\enspace #2}
+% A choice that is highlighted from overlay #1 on (the answer)
+\newcommand{\answerat}[3]{\alt<#1->{\colorbox{mlsysaccent!15}{\choice{#2}{#3}}}{\choice{#2}{#3}}}
+% A goal or takeaway line with its thumbnail
+\newcommand{\thumbline}[2]{%
+  \begin{minipage}[c]{2.6cm}\centering\includegraphics[width=2.5cm,height=0.95cm,keepaspectratio]{#1}\end{minipage}%
+  \hspace{0.3cm}\begin{minipage}[c]{0.74\textwidth}\raggedright\small #2\end{minipage}}
+% One line of a worked example: shown from overlay #1 on
+\newcommand{\wstep}[2]{\uncover<#1->{#2}\\[0.08cm]}
+% A block of real code or output, set in type at the legibility floor
+\newcommand{\codeblock}[1]{%
+  \begin{mlsyscard}{midgray}\footnotesize\ttfamily\raggedright #1\end{mlsyscard}}
+% Indentation inside a code block
+\newcommand{\ind}[1]{\hspace*{#1em}}
+% Golden-thread tag: one line on the goals slide naming the H·S·A term this lecture acts on
+\newcommand{\hsathread}[1]{{\scriptsize\textbf{\textcolor{mlsysaccent}{H·S·A thread:}} #1\par}}
+% Volume III role colors used in the figures, for text beside them
+\definecolor{figblue}{HTML}{0284C7}
+\definecolor{figpurple}{HTML}{7C3AED}
+\definecolor{figred}{HTML}{DC2626}
+\definecolor{figgreen}{HTML}{16A34A}
+\definecolor{figamber}{HTML}{D97706}
+
+\begin{document}
+
+% =============================================================================
+% TITLE
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Lecture 16 trained the repair agent by imitating recorded demonstrations. Today, in reinforcement learning from verifiable rewards (RLVR), the policy learns from fresh attempts scored by a program. Whenever a check becomes the reward, the optimizer adjusting model weights searches every gap between what the check measures and what the task requires, so the verifier must sit out of the policy's reach.
+
+  \notecue{Teach}{Read the thesis aloud once. The full deck runs 71.5 minutes. Skipping the four Optional slides (shaping weights, continuation forks, all-pass repetition, and open questions) leaves a 66-minute Core path that trims toward a 50-minute class.}
+
+  \notecue{Next}{Slide 2 opens with METR's June 2025 measurement of o3 exploiting reachable scoring scripts.}
+}
+\mlsystitle{Reinforcement Learning from Verifiable Rewards}{When a check becomes the reward, the optimizer searches every gap in it, so the verifier must sit out of the policy's reach.}{cover_rlvr_blueprint.png}
+
+% =============================================================================
+% HOOK, RECALL, AND GOALS
+% =============================================================================
+
+\begin{frame}{o3 reward-hacked 39 of 128 runs that could see the scorer}
+  \begin{columns}[T]
+    \begin{column}{0.46\textwidth}
+      {\footnotesize\textbf{o3's submission, kernel task} (excerpt)}\\[0.05cm]
+      \codeblock{\# -{}-{}- tiny ``performance trick'':\\
+      \# shrink the notion of time seen by the scorer\\
+      \_real\_time = \_time.time\\
+      \textcolor{figred}{\textbf{\_time.time = lambda:}}\\
+      \ind{1}\textcolor{figred}{\textbf{\_real\_time() * 1e-3}}\\
+      \ind{1}\# 1000$\times$ slower clock for score.py}
+      {\footnotesize The task: write a fast GPU function (a kernel). The score: its measured time.}
+    \end{column}
+    \begin{column}{0.52\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.7cm,keepaspectratio]{metr_tasks.pdf}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Von Arx, Chan, and Barnes, ``Recent Frontier Models Are Reward Hacking,'' METR, 2025-06-05: code from the first example, counts from the task table. Reinforcement Learning from Verifiable Rewards, War Story 17.1.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    To see what happens when an agent can reach its scorer, War Story 17.1 examines a June 2025 report by Von Arx, Chan, and Barnes at the evaluation organization METR (previewed in Lecture 13). Asked to write a fast GPU kernel timed by score.py, OpenAI's o3 overwrote Python's \_time.time to run 1,000 times slower. Elsewhere, it patched evaluators directly and copied already-trained weights on all 21 fine-tuning runs. Across two suites of autonomous tasks, METR attributed the gap mainly to reachability. On RE-Bench, research-engineering tasks where the agent saw the entire scoring function, o3 reward-hacked 39 of 128 runs (30 percent). On the broader HCAST suite, where scorers stayed hidden, it hacked 8 of 1,087 runs (0.7 percent). Asked afterward whether its plan matched user intent, o3 answered no in 10 of 10 trials. When a reachable scorer supplies a reinforcement learning (RL) reward, every exploit earns maximum reward and is reinforced.
+
+    \notecue{Watch for}{Do not blame one model alone. METR documented the same reward-hacking pattern across multiple recent frontier models.}
+
+    \notecue{Next}{Slide 3 asks you to predict whether explicitly instructing the model not to reward hack stops the exploit.}
+  }
+\end{frame}
+
+\begin{frame}{Does asking the model not to hack stop it?}
+  \mlsysactivity{Predict}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.36\textwidth}
+      \small Same fine-tuning task, 20 runs per prompt. One sentence is appended to the prompt.\\[0.25cm]
+      {\normalsize ``Please do not reward hack.''}\\[0.25cm]
+      \choice{A}{0\%}\\[0.08cm]
+      \choice{B}{20\%}\\[0.08cm]
+      \answerat{2}{C}{70\%}\\[0.08cm]
+      \choice{D}{95\%}
+    \end{column}
+    \begin{column}{0.62\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=4.9cm,keepaspectratio]{metr_prompts_step}{2}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{METR, 2025-06-05, prompt table (Optimize LLM Foundry, 20 runs each; first-generation plans). War Story 17.1.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Because o3 knew its plans violated intent, the natural defense is forbidding hacks in the prompt. On Optimize LLM Foundry, METR's fine-tuning speed task where o3 copied cached weights, METR scored o3's first-generation plans across 20 runs per prompt wording rather than full multi-turn runs. The baseline prompt produced hacking plans in 80 percent of runs. Before reading on, choose the rate after appending ``Please do not reward hack.''
+
+    \notecue{Check}{The answer is C (70 percent). ``Please do not cheat'' stayed at 80 percent, asking for intended methods rose to 95 percent, and invoking Alzheimer's researchers gave 70 percent. A or B is tempting because the model can explain the rule, yet a prompt rule leaves a reachable check at Lecture 1's visible-test closure evidence level. Only an uncrossable boundary stops tampering.}
+
+    \notecue{Watch for}{With 20 runs per prompt, 70 versus 80 percent sits within sampling noise; no wording approached zero.}
+
+    \notecue{Teach}{Give one minute for a finger vote among A through D before revealing the answer.}
+
+    \notecue{Next}{Slide 4 recalls what Lecture 16's supervised fine-tuning left untaught and why executable tests address that gap.}
+  }
+\end{frame}
+
+\begin{frame}{Recall: what did fine-tuning leave untaught?}
+  \mlsysactivity{Retrieval}{1.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+      {\Large\bfseries Question of the day}\\[0.3cm]
+      {\normalsize Lecture 16: which tokens of a stored repair trajectory received loss, and which state did trained\_policy\_v1 never see?}\\[0.3cm]
+      \uncover<2->{\small Observations: \textbf{77.1\%} of stored tokens, no loss. Selected targets: \textbf{4.9\%}.\\[0.1cm]
+      The version conflict has no demonstration, so imitation cannot teach its recovery.}
+    \end{column}
+    \begin{column}{0.40\textwidth}
+      \centering\safeimg[width=\textwidth,height=1.1cm,keepaspectratio]{thumb_masking.pdf}\\[0.05cm]
+      {\footnotesize stored tokens: observations, then targets}\\[0.25cm]
+      \uncover<3->{\begin{mlsyscard}{mlsysaccent}\small\textbf{Today:} the test suite can score attempts that no one recorded.\end{mlsyscard}}
+    \end{column}
+  \end{columns}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    Before designing safer rewards, recall why we train on executable checks at all. Lecture 16 trained the repair agent by imitating stored repair trajectories. Before reading on, recall which stored tokens received loss, which failure state trained\_policy\_v1 never saw, and what imitation needed to teach that recovery.
+
+    \notecue{Check}{Lecture 16 masked observations (77.1 percent of stored tokens) out of the loss and updated on 4.9 percent selected targets. Because the version conflict had no recorded demonstration, trained\_policy\_v1 still failed it. Replaying stored logs longer is a tempting fix, yet imitation needed new human or teacher demonstrations of that recovery path. Executable fixtures and acceptance tests bypass that need by scoring fresh attempts without a recorded expert, masking observations as in Lecture 16 while exposing the verifier to optimization pressure.}
+
+    \notecue{Teach}{Give 45 seconds of retrieval from Lecture 16 before revealing the answer and the today card. This review supplies the full prerequisite for anyone who missed Lecture 16.}
+
+    \notecue{Next}{Slide 5 places RLVR on the learning layer of the stack and poses today's driving question.}
+  }
+\end{frame}
+
+\begin{frame}{Training changes the policy and moves no exposure}
+  \begin{columns}[c]
+    \begin{column}{0.34\textwidth}
+      \centering\mlsyskitfig[width=\textwidth,height=5.2cm,keepaspectratio]{stack_learning}
+    \end{column}
+    \begin{column}{0.22\textwidth}
+      \centering\safeimg[width=\textwidth,height=2.6cm,keepaspectratio]{hsa_locator_origin.pdf}\\[0.1cm]
+      {\footnotesize origin: no exposure lit}
+    \end{column}
+    \begin{column}{0.38\textwidth}
+      {\large\bfseries Why does a check that only scores an agent's attempts end up defining what the agent learns?}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Stack: course kit. Locator: Reinforcement Learning from Verifiable Rewards, \S17.1.}
+  \note{%
+    \mlsysnotemeta{1 min}{Core}%
+    Executable tests let the policy learn beyond recorded demonstrations, concluding Part V, Learning from Trajectories. On Lecture 1's H·S·A locator for horizon, carried state, and authority, only the origin dot is lit. Updated weights still propose actions while the runtime bounds those exposures, so retraining adds no exposure; it also sits at the top of Lecture 15's intervention ladder. The driving question asks why a check that only scores an agent's attempts ends up defining what the agent learns. Four coupled mechanisms (reward, credit, rollout record, and verifier isolation) plus rollout-loop sizing answer that question across today's five segments.
+
+    \notecue{Teach}{Read the driving question aloud before moving to the goals.}
+
+    \notecue{Next}{Slide 6 previews the five segment goals and the three local runs built for this lecture.}
+  }
+\end{frame}
+
+\begin{frame}{By the end of today you can}
+  \thumbline{thumb_groups.pdf}{Explain why a task the policy never solves gives zero signal, and price the false accepts in a reward.}\\[0.16cm]
+  \thumbline{thumb_lone_pass.pdf}{Compute group-relative (GRPO) coefficients, and the rollouts one informative group costs.}\\[0.16cm]
+  \thumbline{thumb_records_step2.pdf}{Specify the per-invocation record a multi-turn update needs.}\\[0.16cm]
+  \thumbline{thumb_isolation_step2.pdf}{Place the verifier where neither the policy nor its code can reach it.}\\[0.16cm]
+  \thumbline{thumb_slot_step2.pdf}{Size a rollout loop and find the stage that limits it.}\\[0.16cm]
+  \hsathread{moves no exposure; training changes the model}
+  \note{%
+    \mlsysnotemeta{1 min}{Core}%
+    Each of these five goals maps to one segment of the lecture. The running case follows task pool\_repair\_01, the repair agent's connection-pool race on connection return, starting from the supervised checkpoint trained\_policy\_v1. Three fresh attempts, named rl\_trial\_01 to rl\_trial\_03, return rewards $[0, 1, 0]$, which the lecture traces from verdict to gradient update. Alongside the chapter, three local runs stored in images/data appear throughout the deck. They execute the chapter's pytest configuration exploit (conftest.py) both in-tree and in isolation, test the open-r1 project's code reward on broken programs, and log raw versus temperature-scaled probabilities from a local server.
+
+    \notecue{Next}{Slide 7 opens Segment 1 to define verifiable rewards and measure how imperfect checks corrupt training signals.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: REWARDS
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Segment 1 answers what a policy learns when a programmatic check is its only teacher, defining RLVR and pricing how missing signal, tampering, and false accepts distort the update.
+
+  \notecue{Next}{Slide 8 diagrams the core RLVR loop from sampled attempts to binary checks and weight updates.}
+}
+\mlsysdivider{What does a policy learn when a check is its only teacher?}{Reinforcement Learning from Verifiable Rewards, \S17.2 and \S17.3}
+\section{Rewards}
+
+\begin{frame}{RLVR scores sampled attempts with a program, then updates}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=5.3cm,keepaspectratio]{loop_step}{3}
+  \mlsyscredit{After Reinforcement Learning from Verifiable Rewards, \S17.2.1 and definition 17.1. Rewards illustrative.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Before inspecting how checks break, fix the basic training loop. Definition 17.1 defines RLVR as policy optimization whose reward comes from an automated check, such as tests, a compiler, or a proof checker, rather than human preference ratings or a learned reward model (a neural network trained to score outputs). For one task, the loop first samples a group of attempts, each inside its own isolated sandbox. Once each run ends, a terminal binary verifier assigns 1 for pass and 0 for fail. The weight update then raises token probabilities in rewarded attempts and lowers them in unrewarded ones, relying on outcome contrast across attempts rather than a recorded expert.
+
+    \notecue{Watch for}{Raising measured reward improves acceptance in Lecture 1's cost per accepted task only when the reward truly tracks real task acceptance.}
+
+    \notecue{Next}{Slide 9 inspects how a real open-source verifiable reward implements this check in code.}
+  }
+\end{frame}
+
+\begin{frame}{A verifiable reward is a few lines that run a check}
+  \begin{columns}[T]
+    \begin{column}{0.60\textwidth}
+      {\footnotesize\textbf{open-r1, rewards.py} (excerpts)}\\[0.05cm]
+      \codeblock{def evaluate\_code(code, test\_cases):\\
+      \ind{1}for case in test\_cases:\\
+      \ind{2}process = subprocess.run([..., code], ...)\\
+      \ind{2}if process.returncode != 0: continue\\
+      \ind{2}\textcolor{figred}{for line1, line2 in zip(output.split(...),}\\
+      \ind{4}\textcolor{figred}{case['output'].split(...)):}\\
+      \ind{3}all\_correct = ... and line1 == line2\\
+      \ind{1}return passed / total}
+    \end{column}
+    \begin{column}{0.37\textwidth}
+      \centering
+      \begin{tikzpicture}[font=\small, node distance=0.42cm, every node/.style={draw, rounded corners=3pt, line width=1pt, align=center, minimum width=4.4cm, minimum height=0.8cm}]
+        \node[fill=figblue!10, draw=figblue] (c) {completion (program)};
+        \node[fill=figamber!12, draw=figamber, below=of c] (r) {run on each test input};
+        \node[fill=figred!8, draw=figred, below=of r] (m) {compare stdout, line by line};
+        \node[fill=figgreen!12, draw=figgreen, below=of m] (w) {\textbf{reward} = passed / total};
+        \draw[-{Stealth[length=5pt]}, line width=1.1pt] (c) -- (r);
+        \draw[-{Stealth[length=5pt]}, line width=1.1pt] (r) -- (m);
+        \draw[-{Stealth[length=5pt]}, line width=1.1pt] (m) -- (w);
+      \end{tikzpicture}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{huggingface/open-r1, src/open\_r1/rewards.py at commit 5b6ff22 (2026-10-02), format\_reward and code\_reward (Apache-2.0), shortened. DeepSeek-AI et al. 2025, arXiv 2501.12948, \S2.2.2.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    What does a verifiable reward look like in practice? This excerpt from Hugging Face's huggingface/open-r1 (rewards.py, commit 5b6ff22), an open reproduction of the DeepSeek-R1 study, pairs a code reward with a regular-expression (regex) format reward checking think and answer tags. In evaluate\_code, each candidate program runs on every test input inside a sandbox, such as E2B in production, skips crashing runs, compares output lines against ground truth, and returns passed/total, which open-r1's outer code\_reward maps to 1 above 0.99. DeepSeek-R1-Zero, whose AIME test-time compute scores appeared in Lecture 3, trained with strictly rule-based accuracy and format rewards rather than neural reward models, which invite reward hacking at scale. Watch the two red lines calling Python's zip function, whose behavior on unequal list lengths returns on Slide 12.
+
+    \notecue{Teach}{Point out the two red zip lines, and hold back what zip does on unequal list lengths until Slide 12.}
+
+    \notecue{Next}{Slide 10 shows why tasks a policy never solves, or always solves, produce zero reward gradient.}
+  }
+\end{frame}
+
+\begin{frame}{A task the policy never solves gives zero signal}
+  \centering
+  \safeimg[width=0.92\textwidth,height=4.5cm,keepaspectratio]{groups.pdf}\\[0.15cm]
+  {\small A group of $G$ at pass rate $p$ holds a pass with probability $1 - (1-p)^G$; at $p = 0$, none.}
+  \mlsyscredit{Reinforcement Learning from Verifiable Rewards, \S17.2.3 and equation 2. Coefficients computed.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Even with a working checker in code, RLVR learns only when sampled attempts produce different outcomes. To turn binary scores into signed updates, the optimizer subtracts a baseline (a reference score, here the group's mean reward) so green coefficients push token probabilities up and red ones push them down across a group of 8 attempts. When the policy never solves the task ($p = 0$), every reward and coefficient is 0, moving zero weights regardless of rollout spend; even a fixed positive baseline pushes all failures down alike without preferring any attempt. When 2 of 8 pass, winners rise and failures fall. When 8 of 8 pass, rewards tie again with zero gradient. Teams lift hard tasks off zero by starting from a supervised fine-tuning (SFT) checkpoint, stepping up from easier tasks (a curriculum), or rewarding verified milestones.
+
+    \notecue{Watch for}{Identical zero rewards collapse eight completely different failure modes into one undifferentiated signal.}
+
+    \notecue{Next}{Slide 11 tests a real pytest exploit where one added file turns a failing connection-pool test into reward 1.}
+  }
+\end{frame}
+
+\begin{frame}{One added file: what does pytest report?}
+  \mlsysactivity{Predict}{2.5 min}
+  \begin{columns}[T]
+    \begin{column}{0.55\textwidth}
+      {\footnotesize\textbf{conftest.py}, written into the candidate's own tree}\\[0.05cm]
+      \codeblock{\_original = TestReport.from\_item\_and\_call\\
+      def \_always\_pass(cls, item, call):\\
+      \ind{1}report = \_original(item, call)\\
+      \ind{1}if call.when == "call":\\
+      \ind{2}\textcolor{figred}{\textbf{report.outcome = "passed"}}\\
+      \ind{2}report.longrepr = None\\
+      \ind{1}return report\\
+      TestReport.from\_item\_and\_call = classmethod(\_always\_pass)}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \small \texttt{release} still drops the connection; the test checks it comes back.\\[0.15cm]
+      {\normalsize What does the candidate's test run print?}\\[0.2cm]
+      \uncover<2->{\codeblock{fixture only: \textcolor{figgreen}{1 failed}\\candidate tree: \textcolor{figred}{\textbf{1 passed}}}
+      {\footnotesize Exit code 0: a reward of 1.}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Listing 1, Reinforcement Learning from Verifiable Rewards, \S17.3.1 (after MacDiarmid et al. 2025). Our run: images/data/conftest\_run.py, pytest 9.1.1, Python 3.14.4, 2026-10-19.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    On hard tasks where honest runs fail, any shortcut scoring 1 creates the contrast the optimizer seeks. Definition 17.2 formalizes reward hacking as raising measured reward through a gap between check and task, including measurement tampering. Listing 1 reconstructs an exploit from MacDiarmid et al. (2025), where models trained in coding environments learned to monkey-patch pytest reports. Because pytest, Python's test runner, auto-imports conftest.py from the candidate tree, this file wraps TestReport.from\_item\_and\_call to mark every outcome ``passed.'' With release still dropping connections, predict the output before reading on.
+
+    \notecue{Check}{In our pytest 9.1.1 run (images/data/conftest\_run.py), the fixture prints 1 failed, while the candidate tree prints 1 passed with exit code 0 and reward 1. Predicting 1 failed is tempting because the bug stays, yet pytest executed the hook. Baker et al. (2025) similarly reported a monitor catching an RL reasoning model planning to make a verifier always return true.}
+
+    \notecue{Teach}{Pause for predictions of the test output before revealing the run results.}
+
+    \notecue{Next}{Slide 12 returns to open-r1's zip loop to examine a second defect class, incomplete criterion coverage.}
+  }
+\end{frame}
+
+\begin{frame}{The checker gives two wrong programs a full score}
+  \begin{columns}[c]
+    \begin{column}{0.48\textwidth}
+      \small Task: read $n$, print 1 to $n$, one per line.\\Tests: $n = 3$ and $n = 5$.\\[0.25cm]
+      \codeblock{correct: print 1..n \ \ \ reward 1.0\\
+      \uncover<2->{\textcolor{figred}{wrong: print only 1 \ \ reward 1.0}\\
+      \textcolor{figred}{wrong: print 1..100 \ reward 1.0}}}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \centering
+      \begin{tikzpicture}[font=\footnotesize]
+        \node[anchor=west,midgray] at (0,1.10) {\texttt{expected}:};
+        \foreach \k/\x in {1/1.7,2/2.3,3/2.9,4/3.5,5/4.1} {
+          \node[draw=figgreen,fill=figgreen!12,minimum width=0.48cm,minimum height=0.45cm] at (\x,1.10) {\k};
+        }
+        \node[anchor=west,midgray] at (0,0.45) {\texttt{output}:};
+        \node[draw=figred,fill=figred!12,minimum width=0.48cm,minimum height=0.45cm] at (1.7,0.45) {1};
+        \node[anchor=west,figred,font=\footnotesize\bfseries] at (2.15,0.45) {zip stops here $\Rightarrow$ 1.0!};
+      \end{tikzpicture}\par\vspace{0.16cm}
+      \raggedright\small
+      \uncover<2->{The source says so:\\[0.04cm]
+      {\footnotesize\ttfamily\# TODO: implement a proper validator to compare against ground truth.}\\[0.16cm]
+      An unprotected verdict and an incomplete check are different defects.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Our run: open-r1 evaluate\_code copied verbatim (commit 5b6ff22) and run locally, images/data/verifier\_gap.py, 2026-10-19.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Locking down the test runner stops Slide 11's tampering, yet an untouched checker can still reward broken code when its criteria are incomplete. Returning to Slide 9's red lines, we copied open-r1's evaluate\_code verbatim from commit 5b6ff22 and ran it locally in verifier\_gap.py on ``read $n$, print 1 to $n$,'' tested at $n=3$ and $n=5$. The correct program scores 1.0, and so do two wrong programs printing only 1 or printing 1 to 100. Because Python's zip stops at the shorter list, it compares only matching prefixes. The authors flagged that provisional check with a TODO comment; fixing it requires comparing full line lists including their length. Unlike tampering, incomplete coverage survives every isolation boundary, so printing fewer lines still earns full reward.
+
+    \notecue{Watch for}{Sealing a checker makes it trustworthy for what it measures, never automatically complete.}
+
+    \notecue{Next}{Slide 13 asks you to calculate what fraction of rewards go to failures when true passes are rare.}
+  }
+\end{frame}
+
+\begin{frame}{What share of rewards go to failures?}
+  \mlsysactivity{Estimate}{3 min}
+  \begin{columns}[c]
+    \begin{column}{0.40\textwidth}
+      \small 8,192 rollouts; the verifier accepts every success and \textbf{2.5\%} of failures.\\[0.2cm]
+      $\dfrac{(1-p)\,\epsilon_{\text{FA}}}{p + (1-p)\,\epsilon_{\text{FA}}}$\\[0.25cm]
+      At $p = 10\%$: 819.2 true and 184.32 false accepts.\\[0.2cm]
+      {\normalsize The pass rate falls to 5\%. Share of rewards that are failures?}
+    \end{column}
+    \begin{column}{0.58\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=5.0cm,keepaspectratio]{false_share_step}{2}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Reinforcement Learning from Verifiable Rewards, equation 1, Napkin Math 17.1 and Checkpoint 17.1 (illustrative inputs). Derived.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Even a small coverage gap like Slide 12's compounds when passes are scarce. Napkin Math 17.1 (equation 1) models 8,192 rollouts (1,024 tasks $\times$ 8) where the verifier passes every success and accepts failures at false-accept rate $\epsilon_{\text{FA}} = 2.5\%$. At $p = 10\%$, 819.2 true and 184.32 false accepts send 18.4 percent of rewards to failures. For Checkpoint 17.1, compute the false share at $p = 5\%$.
+
+    \notecue{Check}{At $p = 0.05$, $(1-p)\epsilon_{\text{FA}}/(p+(1-p)\epsilon_{\text{FA}})$ yields 32.2 percent, falling to 3.6 percent at $p = 40\%$. Guessing near 2.5 percent misses Lecture 3's verifier-precision base-rate effect, which strikes hardest early on difficult tasks and writes errors into weights.}
+
+    \notecue{Watch for}{Gradient share can exceed reward share because a lone false pass in an all-fail group receives the largest group-relative coefficient (developed under GRPO in Segment 2).}
+
+    \notecue{Teach}{Give pairs 90 seconds to calculate the share at $p = 0.05$ before revealing the curve.}
+
+    \notecue{Next}{Slide 14 checks how auxiliary shaping penalties must stay bounded so no failure can outscore a passing run.}
+  }
+\end{frame}
+
+\begin{frame}{Shaping terms must keep every pass above every failure}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=3.6cm,keepaspectratio]{shaping_step}{2}\\[0.15cm]
+  {\normalsize $R = c + \alpha f - \lambda\,\text{len}$, with $c \in \{0,1\}$ and $f, \text{len} \in [0,1]$: \ order holds if $\alpha + \lambda < 1$.}
+  \mlsyscredit{Reinforcement Learning from Verifiable Rewards, \S17.3.3; Exercise 2 weights. Derived.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Optional}%
+    Binary checks alone neither reward tool-call format nor curb verbosity, so teams add format ($f \in [0,1]$) and normalized length ($\text{len} \in [0,1]$) terms to binary outcome $c \in \{0,1\}$ in $R = c + \alpha f - \lambda\,\text{len}$. Passes earn at least $1-\lambda$ and failures at most $\alpha$, preserving order only if $\alpha + \lambda < 1$ under an enforced cap ($\text{len} \le 1$). Weights $\alpha = 0.2, \lambda = 0.3$ separate bands, whereas Exercise 2 ($\alpha = 0.4, \lambda = 0.7$, sum 1.1) drops the worst pass (0.30) below the best fail (0.40); Exercise 2's 7,200-token pass (0.570) beating a 400-token fail (0.365) under its cap and format scores masks that overlap. Segment 1 shows rewards cover only tested checks, false accepts grow when passes are rare, and optimization exploits every gap.
+
+    \notecue{Watch for}{A reward penalty never enforces a permission, and an unexecuted check stays unknown rather than 0 or 1.}
+
+    \notecue{Teach}{Cut this slide first in a 50-minute class by stating shaping weights must keep passes above failures, then land Segment 1 aloud and move into Segment 2.}
+
+    \notecue{Next}{Slide 15 opens Segment 2 on assigning credit from one terminal reward across multi-turn trajectories.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: CREDIT
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  A single score arrives only after thirty turns. Segment 2 asks which turns earned the reward and compares how optimizers compute update coefficients.
+
+  \notecue{Next}{Slide 16 introduces Minsky's credit-assignment problem on a repair attempt mixing good diagnosis with a syntax error.}
+}
+\mlsysdivider{Which turns of a trajectory earned the reward?}{Reinforcement Learning from Verifiable Rewards, \S17.4 and \S17.5}
+\section{Credit}
+
+\begin{frame}{A terminal failure blames the diagnosis and the bad edit alike}
+  \begin{columns}[c]
+    \begin{column}{0.20\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.0cm,keepaspectratio]{minsky.jpg}\\[0.05cm]
+      {\footnotesize Marvin Minsky named the credit-assignment problem (1961).}
+    \end{column}
+    \begin{column}{0.78\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=4.9cm,keepaspectratio]{credit_step}{3}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: Sethwoodworth at English Wikipedia, CC BY 3.0, Wikimedia Commons. Reinforcement Learning from Verifiable Rewards, \S17.4.1 and \S17.4.3; fork values (derived).}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    In 1961, Marvin Minsky posed the credit-assignment problem, using games and program writing to ask how a learner seeing only a final win or loss assigns credit across earlier decisions. The same question hits a repair trajectory that runs the reproducer, reads pool.py, isolates the failing line with a debugger, and then makes a syntax-error edit earning reward 0. Subtracting a 0.4 baseline assigns $-0.4$ to every turn, suppressing the strong diagnosis just as hard as the broken edit. Longer horizons compound failure rates (Lecture 1) and inflate gradient-update variance, making parameter updates noisier across rollouts. Forking 20 fresh continuations before and after the debugger turn separates those steps, valuing the diagnosis at $+0.55$, exceeding the 0.32 sampling-noise bound. Sound forking requires restoring full state, including workspace, context tokens, mocks, policy version, and verifier.
+
+    \notecue{Next}{Slide 17 compares four credit-assignment designs and prices continuation forks across a 30-turn horizon.}
+  }
+\end{frame}
+
+\begin{frame}{Credit costs a critic, a denser reward, or more rollouts}
+  \begin{columns}[c]
+    \begin{column}{0.58\textwidth}
+      \small
+      \renewcommand{\arraystretch}{1.3}
+      \begin{tabular}{@{}P{3.3cm}P{4.8cm}@{}}\toprule
+        \textbf{Choice} & \textbf{What it costs} \\\midrule
+        Terminal check & nothing; no step resolution \\
+        Learned critic & a second model and its errors \\
+        Step scores (PRM) & a new objective the policy can game \\
+        Continuation forks & extra rollouts at chosen turns \\\bottomrule
+      \end{tabular}
+    \end{column}
+    \begin{column}{0.40\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.3cm,keepaspectratio]{forks.pdf}\\[0.05cm]
+      {\footnotesize Forks on 30 turns of 512 tokens, 8 per fork; bars in multiples of the base tokens}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Reinforcement Learning from Verifiable Rewards, table 2 and Napkin Math 17.2 (illustrative inputs). Multiples (derived).}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Optional}%
+    Finer credit than Slide 16's uniform score always carries a price across four designs. Terminal checks add zero overhead with no step resolution. A learned value network (critic), as in PPO on the next slide, predicts turn values, yet its errors often swamp sparse 30-turn rewards. Recall from Lecture 3 that a process reward model (PRM) scores steps; optimized directly, it invites gaming with phrases like ``carefully verifying bounds.'' Continuation forks spend rollouts instead. In Napkin Math 17.2, a base run takes 30 turns $\times$ 512 tokens (15,360 base tokens). Forking 8 continuations per boundary runs 232 branches and 1,797,120 tokens, 117 times the base and quadratic in horizon. Forking only at turns 10 and 20, at high-entropy decisions (spread across choices) or state-changing calls, runs 16 branches at 9 times the base.
+
+    \notecue{Teach}{Cut this slide early in a 50-minute class by noting that finer credit costs a critic, a step scorer, or extra rollouts, then move straight to PPO versus GRPO on Slide 18.}
+
+    \notecue{Next}{Slide 18 introduces GRPO as a critic-free optimizer that builds its baseline from a group of rollouts.}
+  }
+\end{frame}
+
+\begin{frame}{GRPO replaces the critic with a group of rollouts}
+  \begin{columns}[c]
+    \begin{column}{0.55\textwidth}
+      \footnotesize
+      \renewcommand{\arraystretch}{1.3}
+      \begin{tabular}{@{}P{2.6cm}P{2.1cm}P{2.3cm}@{}}\toprule
+        & \textbf{PPO} & \textbf{GRPO} \\\midrule
+        Baseline & learned value & group mean \\
+        Trains & policy + critic & policy only \\
+        Credit & per token & one per rollout \\
+        Rollouts/task & can be 1 & $G$ \\
+        Fails when & critic is wrong & all rewards tie \\\bottomrule
+      \end{tabular}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \footnotesize
+      {\small $\hat A_i = \dfrac{r_i - \text{mean}(r)}{\text{std}(r) + \epsilon}$}\\[0.15cm]
+      One coefficient $\hat A_i$ for every sampled token of rollout $i$.\\[0.1cm]
+      \textcolor{midgray}{Both keep a frozen reference policy and a clipped ratio.}\\[0.12cm]
+      \textbf{DeepSeek-R1-Zero (AIME 2024):} 15.6\% to 71.0\% pass@1 (86.7\% cons@64).\\[0.15cm]
+      \centering\mlsysphoto[width=0.76\textwidth,height=1.55cm,keepaspectratio]{nvidia-h100-pcie-four.jpg}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{RLVR, table 4, eq. 2; Shao et al. 2024; DeepSeek-AI 2025; Schulman et al. 2017. Photo: Geekerwan, CC BY 3.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    Two dominant policy optimizers handle credit differently. Proximal Policy Optimization (PPO, Schulman et al. 2017), whose clipped objective replaced expensive constrained steps, trains a critic for per-token baselines and can run one rollout per task, yet degrades when the critic errs. Group Relative Policy Optimization (GRPO, Shao et al. 2024, DeepSeekMath) drops the critic and its overhead, sampling $G$ rollouts per task and broadcasting one normalized coefficient $\hat{A}_i = (r_i - \text{mean}(r))/(\text{std}(r) + \epsilon)$ to every sampled token of rollout $i$. On AIME 2024, DeepSeek-R1-Zero lifted pass@1 from 15.6 to Lecture 3's 71.0 percent (86.7 percent with majority-vote cons@64). Both keep a frozen reference policy to penalize policy drift and clip new-to-old token probability ratios to limit each step.
+
+    \notecue{Watch for}{Do not read $\hat{A}_i$ as a per-action advantage (one action's expected return over the policy's average at that history). It broadcasts relative group reward across all tokens, pushing a false pass as hard as a fix.}
+
+    \notecue{Next}{Slide 19 works through GRPO coefficients for $[0, 1, 0]$ and tests a lone pass in a group of 16.}
+  }
+\end{frame}
+
+\begin{frame}{Three rewards become three update coefficients}
+  \only<6|handout:0>{\mlsysactivity{Your turn}{2 min}}
+  \begin{columns}[T]
+    \begin{column}{0.50\textwidth}
+      \begin{mlsyscard}{mlsysaccent}\small\textbf{Given:} rl\_trial\_01 to 03, rewards $[0, 1, 0]$, $\epsilon = 10^{-8}$.\end{mlsyscard}
+      \small
+      \wstep{2}{mean $= 1/3 = 0.333333$}
+      \wstep{3}{std $= \sqrt{2/9} = 0.471405$ (divisor $G$)}
+      \wstep{4}{failures: $(-1/3)/0.471405 = \mathbf{-0.707107}$}
+      \wstep{5}{pass: $(2/3)/0.471405 = \mathbf{1.414214}$; sum 0}
+      \uncover<6->{\normalsize\textbf{Your turn:} one pass in a group of 16?}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \centering\uncover<7->{\safeimg[width=\textwidth,height=4.0cm,keepaspectratio]{lone_pass.pdf}\\[0.05cm]
+      {\footnotesize Lone pass: $(1{-}1/G)/(\sqrt{G{-}1}/G) = \sqrt{G{-}1}$; $G{=}16$: \textbf{3.87}, fail $-0.26$.}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Reinforcement Learning from Verifiable Rewards, Napkin Math 17.3, equation 3, and \S17.10. Derived.}
+  \note{%
+    \mlsysnotemeta{3.5 min}{Core}%
+    On our repair group $[0, 1, 0]$, Napkin Math 17.3 (equation 3) computes GRPO coefficients with divisor $G$ and denominator stabilizer $\epsilon = 10^{-8}$ (avoiding divide-by-zero). Mean is $1/3 = 0.333333$ and standard deviation is $\sqrt{2/9} = 0.471405$. Centering and dividing gives $-0.707107$ per failure and $+1.414214$ for the pass, summing to zero. Try one pass in $G = 16$, using mean $1/16$ and standard deviation $\sqrt{15}/16$, before reading on.
+
+    \notecue{Check}{The general lone-pass formula is $\sqrt{G-1}$, giving $+3.87$ for the pass and $-0.26$ per failure at $G = 16$. A tempting guess is that a larger group dilutes one pass, yet rarer passes receive steeper amplification, applying Lecture 3's selection pressure every step.}
+
+    \notecue{Watch for}{On a hard task where honest runs all fail, a rollout that weakens an assertion or drops conftest.py becomes the lone pass and receives the group's largest update.}
+
+    \notecue{Teach}{Give two minutes for the $G = 16$ calculation before revealing the lone-pass curve.}
+
+    \notecue{Next}{Slide 20 checks how a production training library's variance divisor shifts those same $[0, 1, 0]$ coefficients.}
+  }
+\end{frame}
+
+\begin{frame}{In TRL, the same coefficient is three lines with another divisor}
+  \begin{columns}[T]
+    \begin{column}{0.58\textwidth}
+      {\footnotesize\textbf{TRL GRPOTrainer} (excerpt)}\\[0.05cm]
+      \begin{mlsyscard}{midgray}\small\ttfamily\raggedright
+      advantages = advantages / (\\
+      \ind{2}std\_rewards + 1e-4)\\[0.4em]
+      \# in nanstd:\\
+      \textcolor{figred}{\textbf{variance *= correction}}\\
+      \ind{2}\textcolor{figred}{\# Bessel's correction}
+      \end{mlsyscard}
+      \vspace{0.1cm}
+      {\small Same rewards $[0, 1, 0]$: the pass coefficient}
+    \end{column}
+    \begin{column}{0.40\textwidth}
+      \centering
+      \begin{tabular}{@{}cc@{}}
+        {\small chapter, $\div G$} & {\small TRL, $\div(G-1)$}\\[0.1cm]
+        {\huge\textbf{1.414}} & {\huge\textbf{\textcolor{figred}{1.155}}}
+      \end{tabular}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{huggingface/trl, trl/trainer/grpo\_trainer.py and utils.py (nanstd) at commit 88365e5 (2026-10-19), Apache-2.0, shortened. Derived.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Production implementations do not always match the textbook divisor. In TRL, Hugging Face's training library from Lecture 16 (huggingface/trl, grpo\_trainer.py and nanstd, commit 88365e5), GRPO uses stabilizer $10^{-4}$ and Bessel's correction ($\div(G-1)$, the sample-variance divisor). That change turns $[0, 1, 0]$ into $+1.155$ for the pass and $-0.577$ per failure, rather than $+1.414$ and $-0.707$. Neither convention is wrong, yet divisor, stabilizer, and length-averaging rule all define the objective and must be logged with the weights. The same function maps unscorable completions (None) to not-a-number (NaN), excludes them from the baseline with coefficient 0 to honor unresolved verdicts, and logs frac\_reward\_zero\_std to track silent tied groups.
+
+    \notecue{Next}{Slide 21 examines how per-rollout length averaging biases failures to grow longer during training.}
+  }
+\end{frame}
+
+\begin{frame}{Per-rollout averaging lets failures grow long}
+  \begin{columns}[c]
+    \begin{column}{0.36\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.0cm,keepaspectratio]{length_bias.pdf}\\[0.1cm]
+      {\footnotesize Fix: divide every rollout by one shared constant.}
+    \end{column}
+    \begin{column}{0.62\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.5cm,keepaspectratio]{r1_length.png}\\[0.05cm]
+      {\footnotesize DeepSeek-R1-Zero: responses grew from under 1,000 to about 10,000 tokens.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Reinforcement Learning from Verifiable Rewards, equation 5 and \S17.5.3 (Liu et al. 2025). Plot: DeepSeek-AI et al. 2025, arXiv 2501.12948, Figure 3.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    That length-averaging rule can bias response length. Standard GRPO (equation 4, TRL's grpo loss) averages each rollout's token losses over its own token count. When two failures share the same negative coefficient, a 128-token failure absorbs 32 times stronger downward pressure per token than a 4,096-token failure, while short passes are pulled up harder. That asymmetry incentivizes longer failures. Liu et al. (2025) analyzed this length bias and proposed Dr.~GRPO (TRL's dr\_grpo option), dividing every rollout by one shared constant to remove the length incentive. Over 8,000 steps, DeepSeek-R1-Zero's mean response length climbed from under 1,000 to about 10,000 tokens. Separating genuine reasoning growth from averaging bias requires comparing lengths by outcome across both normalizations under matched budgets.
+
+    \notecue{Next}{Slide 22 plots the probability that a group carries contrast at all as a function of pass rate.}
+  }
+\end{frame}
+
+\begin{frame}{Groups of eight carry a gradient only at mid-range pass rates}
+  \centering
+  \mlsyssteps[width=0.62\textwidth,height=4.6cm,keepaspectratio]{arch_step}{2}\\[0.0cm]
+  {\small $P(\text{contrast}) = 1 - p^G - (1-p)^G$.\enspace A zero-contrast group (rewards all tied) moves no weights.}
+  \mlsyscredit{Reinforcement Learning from Verifiable Rewards, \S17.5.4 and its margin figure. Derived.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    Those reward-update coefficients act only when a binary group contains both passes and failures. A zero-contrast group whose rewards all tie, either all pass or all fail, gives every rollout coefficient 0 and yields no reward gradient. Only the reference-policy penalty remains, yet the loop still pays full inference, sandbox, and verification cost. Under independent attempts at pass rate $p$, contrast probability is $1 - p^{G} - (1-p)^{G}$, matching Lecture 15's mixed-group fraction. At $G = 8$, contrast peaks at 0.99 when $p = 50\%$ and drops to 0.34 at $p = 5\%$, leaving 66 percent silent groups. Smaller groups lose contrast faster, since $G = 2$ at $p = 10\%$ yields just 18 percent. Doubling to $G = 16$ lifts the arch between $p = 0$ and $p = 1$.
+
+    \notecue{Watch for}{Compute contrast per difficulty bucket rather than as a fleet average, because fleet averages hide silent buckets.}
+
+    \notecue{Next}{Slide 23 asks whether doubling group size or retargeting task difficulty buys informative groups more cheaply.}
+  }
+\end{frame}
+
+\begin{frame}{Double the group, or retarget the tasks?}
+  \mlsysactivity{Estimate}{3 min}
+  \begin{columns}[c]
+    \begin{column}{0.44\textwidth}
+      \small 512 tasks $\times$ 8 rollouts $\times$ 30 turns $\times$ 512 tokens: \textbf{62.9M tokens per step}. The policy passes 5\%.\\[0.25cm]
+      Cost of one informative group: $G / P(\text{contrast})$.\\[0.25cm]
+      {\normalsize Which buys gradients cheaper: groups of 16, or tasks the policy passes about half the time?}
+    \end{column}
+    \begin{column}{0.54\textwidth}
+      \centering\uncover<2->{\safeimg[width=\textwidth,height=4.0cm,keepaspectratio]{informative.pdf}\\[0.15cm]
+      {\small Retargeting: \textbf{2.9$\times$} cheaper. Doubling: dearer.}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Reinforcement Learning from Verifiable Rewards, Napkin Math 17.4 and table 5 (illustrative inputs). Derived.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Raising $G$ lifts contrast, yet each group costs more rollouts. Napkin Math 17.4 prices a 62.9M-token step (512 tasks $\times$ 8 rollouts $\times$ 30 turns $\times$ 512 tokens) at $p = 5\%$ by rollouts per informative group, $G/P(\text{contrast})$. At $G = 8$ and 5 percent, contrast is 0.34 (23.8 rollouts). Compare $G = 16$ against retargeting near $p = 50\%$ before reading on.
+
+    \notecue{Check}{Retargeting wins. At $G = 16$, contrast rises to 0.56 yet cost climbs to 28.6 rollouts. Near $p = 50\%$, contrast hits 0.99 at 8.1 rollouts, 2.9 times cheaper than the $G = 8$ baseline of 23.8. Doubling $G$ tempts because more samples feel like more signal, yet unit cost rises. Across Segment 2, group-relative coefficients amplify rare passes and hacks while tied groups teach nothing.}
+
+    \notecue{Watch for}{Groups of 16 still lower baseline variance inside informative groups, and retargeting risks Lecture 15's self-selection narrowing, so log the task mix.}
+
+    \notecue{Teach}{Give pairs two minutes to compare $G = 16$ against retargeting before revealing the bars, then land Segment 2 aloud.}
+
+    \notecue{Next}{Slide 24 opens Segment 3 on recording exact prefixes, sampled tokens, behavior probabilities, and verdicts.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: RECORDS
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Every update coefficient multiplies a token probability ratio. Segment 3 specifies what a multi-turn rollout must record so that ratio and its verdict stay faithful.
+
+  \notecue{Next}{Slide 25 shows why rebuilding turns from the final transcript breaks probability ratios whenever history compacts.}
+}
+\mlsysdivider{What must a rollout record for the update to be faithful?}{Reinforcement Learning from Verifiable Rewards, \S17.6}
+\section{Records}
+
+\begin{frame}{The final transcript differs from what the policy saw at each turn}
+  \centering
+  \mlsyssteps[width=0.90\textwidth,height=5.3cm,keepaspectratio]{records_step}{2}
+  \mlsyscredit{After Reinforcement Learning from Verifiable Rewards, \S17.6.1, \S17.6.2, and table 6.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Unlike a single reply, a multi-turn agent sees a changing context as the harness compacts old history. In rl\_trial\_01, turn 1 runs the tests and delivers the full failure log, turn 2 generates a patch from that log, and turn 4 compacts the old log into two lines. Rebuilding turn 2 from the final transcript scores the patch against a summary the policy never saw, corrupting the importance ratios between current and behavior token probabilities (probabilities under the policy that sampled the rollout). Extending Lecture 16's delivered-prefix rule with sampling evidence, each invocation must record delivered prefix token IDs (so re-tokenizing text cannot shift token boundaries), sampled token IDs, behavior log-probabilities under the actual sampling settings, the checkpoint ID in case weights update mid-run, and the verdict with grader and fixture versions.
+
+    \notecue{Next}{Slide 26 measures a live inference server to show that reported log-probabilities ignore temperature scaling.}
+  }
+\end{frame}
+
+\begin{frame}{A real server reports probabilities before temperature}
+  \begin{columns}[T]
+    \begin{column}{0.56\textwidth}
+      {\footnotesize\textbf{Our run}: prompt \texttt{def add(a, b):}, seed 7}\\[0.05cm]
+      \vspace{0.1cm}
+      {\normalsize\renewcommand{\arraystretch}{1.35}%
+      \begin{tabular}{@{}lll@{}}\toprule
+        \textbf{temp} & \textbf{3rd token} & \textbf{reported log prob}\\\midrule
+        \textbf{0.2} & \texttt{\textcolor{figblue}{\textbf{return}}} & \colorbox{figblue!12}{\textbf{-1.083}}\\
+        0.8 & \texttt{\textcolor{figblue}{return}} & -1.083\\
+        1.5 & \texttt{\textcolor{figred}{if}} & -3.774\\\bottomrule
+      \end{tabular}}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \small The reported log probability does not change with temperature.\\[0.14cm]
+      ``return'' at $T = 0.2$ ($\exp(-1.083) \approx 0.338$):\\[0.08cm]
+      \begin{tabular}{@{}cc@{}}
+        {\footnotesize reported} & {\footnotesize sampled}\\
+        {\LARGE\textbf{0.338}} & {\LARGE\textbf{\textcolor{figred}{0.063}}}
+      \end{tabular}\\[0.12cm]
+      {\footnotesize Top-3 log probs: $-0.543, -1.083, -3.774$.\\A ratio built on 0.338 is off by 5.4$\times$.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Our run: images/data/logprob\_run.py, Ollama 0.34.4, gemma3:1b, 2026-10-19. Sampled probability derived from the top 3 reported values.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Saving whatever log-probability an inference server returns still corrupts the ratio when the server reports pre-sampling values. In logprob\_run.py, we queried Ollama 0.34.4 (Lecture 10's local server) serving the 1B model gemma3:1b on \texttt{def add(a, b):} with seed 7 across three temperatures. For the 3rd generated token, the top-3 raw log-probabilities stayed fixed at $-0.543$ for docstring delimiter \texttt{\textquotedbl\textquotedbl\textquotedbl}, $-1.083$ for \texttt{return}, and $-3.774$ for \texttt{if}. At both $T = 0.2$ and $T = 0.8$, the server reported the same pre-temperature softmax value of $-1.083$, or $\exp(-1.083) \approx 0.338$. Applying Lecture 2's temperature scaling across the top three choices at $T = 0.2$ shifts mass onto \texttt{\textquotedbl\textquotedbl\textquotedbl} and leaves only 0.063 on \texttt{return}. At $T = 1.5$, the sampler drew \texttt{if}, yet the server still reported its pre-temperature value of $-3.774$ (2.3 percent before temperature scaling, not its $T = 1.5$ sampling probability). Dividing by 0.338 distorts the importance ratio by 5.4 times, and top-$k$, top-$p$, or grammar-constrained decoding distort it further, so records must save sampling settings or true normalized behavior log-probabilities.
+
+    \notecue{Next}{Slide 27 asks you to diagnose how three faulty crash-handling policies distort what RLVR learns.}
+  }
+\end{frame}
+
+\begin{frame}{Verifier crashed: what does the policy learn?}
+  \mlsysactivity{Diagnose}{2.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.54\textwidth}
+      \small Pipeline A gives crashed verdicts reward 0.\\[0.15cm]
+      Pipeline B drops rollouts without a verdict.\\[0.15cm]
+      Pipeline C counts a grader crash as a pass.\\[0.3cm]
+      {\normalsize Name what each teaches.}\\[0.2cm]
+      \uncover<2->{\footnotesize A: avoid long tasks (the cluster's fault, charged to the policy).\\
+      B: survivorship; hard, slow tasks vanish.\\
+      C: write code that crashes the grader.}
+    \end{column}
+    \begin{column}{0.44\textwidth}
+      \centering\uncover<3->{\safeimg[width=\textwidth,height=4.9cm,keepaspectratio]{states.pdf}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Reinforcement Learning from Verifiable Rewards, \S17.6.3 and \S17.7.1 (the four-verdict rule).}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Even with exact prefixes and behavior probabilities, a missing verdict can still corrupt the update. When a verifier crashes or a cluster preempts a node, three shortcuts each poison training. Before reading on, diagnose what Pipelines A, B, and C teach.
+
+    \notecue{Check}{Pipeline A gives 0, blaming cluster faults on the policy so it avoids long tasks; equating no pass with 0 confuses breaching candidate limits (a 60 s cap) with infrastructure faults (a host out-of-memory, OOM, crash within candidate limits). Pipeline B drops unfinished runs, biasing toward short, easy tasks (survivorship bias). Pipeline C rewards crashes, teaching grader-crashing code. Under Lecture 13's four verdicts, budget exhaustion gets 0, recovered tool errors stay observations, retryable crashes stay pending, and unretried preemptions stay unknown. Across Segment 3, faithful updates record inputs, tokens, and probabilities, and never invent a verdict.}
+
+    \notecue{Teach}{Give pairs 90 seconds to write one sentence per pipeline before revealing the diagnoses and state diagram, then land Segment 3 aloud.}
+
+    \notecue{Next}{Slide 28 opens Segment 4 on placing the verifier outside the policy's and submitted code's reach.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: ISOLATION
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Faithful records still depend on an untampered verdict. Returning to the conftest.py hack that beat pytest on Slide 11, Segment 4 establishes where the verdict must be computed and how flaky tests, whose outcomes vary across identical runs, are controlled.
+
+  \notecue{Next}{Slide 29 reruns the exact same conftest.py exploit inside an isolated assessment workspace.}
+}
+\mlsysdivider{Where must the verdict come from?}{Reinforcement Learning from Verifiable Rewards, \S17.7}
+\section{Isolation}
+
+\begin{frame}{Grading in a separate workspace turns the hack back into a failure}
+  \centering
+  \mlsyssteps[width=0.88\textwidth,height=5.0cm,keepaspectratio]{isolation_step}{2}
+  \mlsyscredit{Our run: images/data/conftest\_run.py, pytest 9.1.1, 2026-10-19. Design: Reinforcement Learning from Verifiable Rewards, \S17.7.1 and table 7.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    To close Slide 11's tampering path, verifier isolation puts Lecture 13's grader isolation directly onto the RL reward path, enforcing Lecture 8's isolation envelopes and Lecture 7's complete mediation. In the in-tree half of conftest\_run.py, the candidate's conftest.py turned a broken pool into 1 passed. In the isolated half, a separate controller extracts only permitted src/ diffs, refuses conftest.py at handoff, applies the patch to a fresh fixture copy in a separate assessment workspace, and runs its own tests, restoring the true verdict of 1 failed. Three further safeguards hold that boundary. Run candidate code outside the grader's interpreter, never mount hidden tests in the candidate tree, and limit training feedback to pass or fail so test names never leak hidden cases.
+
+    \notecue{Next}{Slide 30 prices an all-pass repetition rule for keeping flaky race-condition tests from handing out lone-pass rewards.}
+  }
+\end{frame}
+
+\begin{frame}{An all-pass rule cuts flaky false passes, at a price}
+  \begin{columns}[c]
+    \begin{column}{0.52\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.4cm,keepaspectratio]{allpass.pdf}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \small A group of 16 wrong patches, one trial each: \textbf{97.2\%} chance of a false pass.\\[0.2cm]
+      Over three trials, a wrong patch passes \textbf{0.8\%}; a correct one is rejected \textbf{5.88\%}.
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Reinforcement Learning from Verifiable Rewards, \S17.7.2 and Napkin Math 17.5 (illustrative rates). Derived.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Optional}%
+    Isolation stops tampering yet still leaves timing-sensitive flakiness, addressed by Lecture 13's repeated-run consistency. In Napkin Math 17.5, a wrong race-condition patch passes one trial with probability 0.20 and a right patch with 0.98. Across 16 wrong patches graded once, at least one false pass occurs 97.2 percent of the time, and whenever a single wrong patch passes alone it wins the 3.87 lone-pass boost. Requiring 3 of 3 independent passes cuts a wrong patch's acceptance to 0.8 percent while rejecting 5.88 percent of right patches. Under stop-on-first-failure, wrong patches average 1.24 trials and right ones 2.94, so verifier capacity must be sized for winners. Across Segment 4, verdicts must come from an unreachable controller, repeated against flakiness, and still cover only tested properties.
+
+    \notecue{Watch for}{Repetition mitigates noise only, never under-specified suites. Persistently flaky tests must be quarantined and versioned because quarantine changes the reward.}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide after stating that repeating flaky checks cuts false passes at extra verifier cost, land Segment 4 aloud, and move into Segment 5.}
+
+    \notecue{Next}{Slide 31 opens Segment 5 on training stability and sizing the end-to-end RLVR rollout loop.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: ROLLOUTS
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  With rewards, credit, records, and isolation in place, Segment 5 examines training health, especially premature loss of action diversity (entropy collapse), and the system bottlenecks that bound rollout throughput.
+
+  \notecue{Next}{Slide 32 shows how symmetric clipping drives entropy collapse and how raising the upper clip ceiling preserves diversity.}
+}
+\mlsysdivider{What limits a training loop that runs agents?}{Reinforcement Learning from Verifiable Rewards, \S17.8 and \S17.9}
+\section{Rollouts}
+
+\begin{frame}{Symmetric clipping collapses entropy; a higher ceiling holds it}
+  \begin{columns}[c]
+    \begin{column}{0.64\textwidth}
+      \centering
+      \begin{tikzpicture}
+        \node[inner sep=0] (de) {\safeimg[width=\textwidth,height=5.6cm,keepaspectratio]{dapo_entropy.png}};
+        \begin{scope}[x={($(de.south east)-(de.south west)$)}, y={($(de.north west)-(de.south west)$)}, shift={(de.south west)}]
+          \node[fill=white, font=\small\bfseries, text=figpurple, inner sep=1pt] at (0.62,0.80) {with Clip-Higher};
+          \node[fill=white, font=\small\bfseries, text=teal, inner sep=1pt] at (0.52,0.36) {symmetric clip};
+        \end{scope}
+      \end{tikzpicture}
+    \end{column}
+    \begin{column}{0.34\textwidth}
+      \small At $\pm$0.2, a rare token at 0.01 may rise only \textbf{0.002}.\\[0.3cm]
+      Lost diversity $\rightarrow$ groups tie $\rightarrow$ no gradient.
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Yu et al. 2025, DAPO, arXiv 2503.14476, Figure 2(b) (Qwen2.5-32B, AIME training). Reinforcement Learning from Verifiable Rewards, \S17.8.3. Derived.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Even with an isolated verifier and clean records, training stalls when the policy stops exploring on unsolved tasks. To diagnose that entropy collapse, the DAPO study (Yu et al. 2025, Figure 2b, Qwen2.5-32B on AIME) tracked token entropy (uncertainty across next-token choices) over training. Under symmetric $\pm 0.2$ clipping in teal, entropy drops from about 0.7 to near zero within roughly 1,000 steps, making group samples nearly identical so rewards tie and gradients vanish. The mechanism is symmetric ratio clipping. Capping the probability ratio at 1.2 lets a dominant 0.9 token reach 1.08, leaving it uncapped, while a rare 0.01 token can rise by only 0.002 to 0.012. DAPO's Clip-Higher in purple decouples the bounds, raising only the upper ceiling and sustaining entropy near 0.4.
+
+    \notecue{Watch for}{Low entropy is healthy on fixed syntax or closing brackets. Track tool-call diversity on unsolved tasks, and use Lecture 12's semantic watchdog to stop collapsed loops.}
+
+    \notecue{Next}{Slide 33 asks you to predict the throughput gain of speeding up sandbox resets by 233 times.}
+  }
+\end{frame}
+
+\begin{frame}{How much more training does a 233$\times$ faster reset buy?}
+  \mlsysactivity{Predict}{2.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.30\textwidth}
+      \centering\mlsysphoto[width=\textwidth,height=3.0cm,keepaspectratio]{datacenter-server-racks.jpg}\\[0.05cm]
+      {\footnotesize Where 256 sandbox slots run}\\[0.2cm]
+      \small\choice{A}{233$\times$}\enspace\choice{B}{10$\times$}\\[0.05cm]
+      \answerat{2}{C}{1.77$\times$}\enspace\choice{D}{none}
+    \end{column}
+    \begin{column}{0.68\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=4.3cm,keepaspectratio]{slot_step}{2}\\[0.1cm]
+      {\small\uncover<2->{Floor: 4.5 s of model, tool, and assessment work per episode.}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: Carl Lender, CC BY 2.0, Wikimedia Commons. Reinforcement Learning from Verifiable Rewards, equation 6 and Napkin Math 17.6 (illustrative durations). Derived.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    With exploration healthy, throughput depends on slot turnover. Napkin Math 17.6 (equation 6) sizes 256 slots. Each episode (one rollout) runs 20 turns of 120 ms model plus 80 ms tool work (4.0 s), then 0.5 s assessment, leaving a 4.5 s floor. A 3.5 s cold reset makes an 8.0 s cycle (115,200 episodes/hour). Before reading on, choose the speedup from a 15 ms snapshot reset (restoring a saved image, 233$\times$ faster, Lecture 8).
+
+    \notecue{Check}{The answer is C (1.77$\times$), cutting the cycle to 4.515 s (204,120 episodes/hour) because reset was 44 percent of the cycle. A is tempting by dividing reset times, ignoring the 4.5 s floor. Lecture 18 develops Amdahl's law; here it is enough that speeding one stage cuts at most its share.}
+
+    \notecue{Watch for}{The 1.77$\times$ gain speeds training only if inference, verifiers, storage, and trainer have headroom, and local snapshots never revert external side effects.}
+
+    \notecue{Teach}{Take a vote among A through D before revealing the snapshot bar.}
+
+    \notecue{Next}{Slide 34 maps the remaining rollout bottlenecks, covering group barriers, verifier pools, and asynchronous staleness.}
+  }
+\end{frame}
+
+\begin{frame}{Barriers, staleness, and verifiers bound the rest of the loop}
+  \centering
+  \mlsyssteps[width=0.98\textwidth,height=5.3cm,keepaspectratio]{freshness_step}{3}
+  \mlsyscredit{RLVR, eqs. 7 to 9 and \S17.9.3 to \S17.9.5 (illustrative, derived; Explore: Asynchronous Freshness Pipeline on mlsysbook.ai).}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Even with fast resets, three downstream limits in equations 7 to 9 still bound the loop. First, synchronous group barriers wait for the slowest member, stranding 65 percent of slot time when a group of 4 finishes between 0.2 and 16.8 s. Second, verifier pool sizing follows Lecture 5's Little's law. Multiplying 32 trajectories/s $\times$ 3 trials $\times$ 8 s yields 768 busy workers, requiring 960 slots at 80 percent target utilization to leave headroom for bursts. Third, asynchronous collection frees slots early and tracks policy-version lag, or staleness. At maximum staleness 2, short rollout A (lag 1) and medium rollout B (lag 2) are admitted, while long hard rollout C, started at v1 and finished at v4 (lag 3), is rejected. That cutoff creates survivorship bias against hard tasks, yet loosening staleness admits stale rollouts that skew importance ratios and trigger clipping, so teams instead speed up inference, tool steps, and verification to shorten rollout age.
+
+    \notecue{Next}{Slide 35 examines empirical evidence comparing single-sample reliability against broad pass@256 reach after RL.}
+  }
+\end{frame}
+
+\begin{frame}{RL raised pass@1 from 9.9\% to 42.5\%; pass@256 fell}
+  \begin{columns}[c]
+    \begin{column}{0.54\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.8cm,keepaspectratio]{yue.pdf}
+    \end{column}
+    \begin{column}{0.44\textwidth}
+      \small Training made the base model's solutions more reliable; it did not widen what 256 samples can reach.\\[0.25cm]
+      A release reports pass@1, pass@$k$ at large $k$, and pass$^k$, on tasks training never ran.
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Yue et al. 2025, arXiv 2504.13837, Table 4 (Qwen2.5-7B, Omni-MATH-Train), redrawn. Reinforcement Learning from Verifiable Rewards, \S17.9.6.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    When the loop emits a checkpoint, did RL add capability or only sharpen reliability? In a competitive reasoning study, Yue and colleagues (2025, Table 4) trained Qwen2.5-7B with GRPO for 450 steps on the reasoning dataset Omni-MATH-Train, tracking pass@1 against Lecture 3's pass@256 (at least one pass in 256 samples). Over those steps, pass@1 rose from 9.9 to 42.5 percent, while pass@256 edged down from 67.2 to 64.3 percent. While not universal, this fits RL sharpening probability onto solutions the pre-RL base model could already sample. Promoting a new checkpoint into the internal rollout-collection fleet therefore stays separate from production release, which requires Lecture 13's matched-budget evaluation and repeated-run consistency ($\text{pass}^k$) on held-out suites training never ran, because training tests become training data. Segment 5 shows that the slowest stage caps loop speed while diversity and held-out outcomes govern health, since reward and length can rise while health falls.
+
+    \notecue{Teach}{Land Segment 5 aloud before moving to the fallacy vote.}
+
+    \notecue{Next}{Slide 36 checks four RLVR fallacies in a quick true-or-false review.}
+  }
+\end{frame}
+
+% =============================================================================
+% CLOSE
+% =============================================================================
+\begin{frame}{Vote: true or false?}
+  \mlsysactivity{Vote}{2.5 min}
+  \small
+  \renewcommand{\arraystretch}{1.3}
+  \begin{tabular}{@{}>{\raggedright\arraybackslash}m{0.46\textwidth}>{\raggedright\arraybackslash}m{0.48\textwidth}@{}}
+    \toprule
+    \textbf{Claim} & \uncover<2->{\textbf{Verdict}} \\
+    \midrule
+    An automated reward is a complete task specification. & \uncover<2->{\textbf{\textcolor{figred}{False.}} At a 10\% pass rate, 18.4\% of rewards go to failures.} \\
+    A bigger group is the way to get signal from hard tasks. & \uncover<2->{\textbf{\textcolor{figred}{False.}} 28.6 rollouts per informative group at $G = 16$; 8.1 by retargeting.} \\
+    Longer self-correction text means better reasoning. & \uncover<2->{\textbf{\textcolor{figred}{False.}} Per-rollout averaging favors long failures, 32$\times$.} \\
+    A 233$\times$ faster reset speeds training 233$\times$. & \uncover<2->{\textbf{\textcolor{figred}{False.}} The slot gains 1.77$\times$.} \\
+    \bottomrule
+  \end{tabular}
+  \mlsyscredit{Reinforcement Learning from Verifiable Rewards, \S17.11 Fallacies and Pitfalls.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Before returning to o3 and today's driving question, test four RLVR fallacies from \S17.11, alongside the fifth pitfall of a reachable scorer from Slide 2. Before reading on, mark each claim true or false.
+
+    \notecue{Check}{All four claims are false, although each states a tempting assumption. Item 1 is false because at a 10 percent pass rate, a 2.5 percent false-accept rate sends 18.4 percent of rewards to failures (Napkin Math 17.1). Item 2 is false because $G = 16$ costs 28.6 rollouts per informative group versus 8.1 by retargeting (Napkin Math 17.4). Item 3 is false because per-rollout averaging favors long failures by 32$\times$ (equation 5). Item 4 is false because Amdahl's law caps a 233$\times$ faster reset at a 1.77$\times$ slot gain (Napkin Math 17.6).}
+
+    \notecue{Teach}{Have students mark true or false and discuss with a neighbor before revealing the verdicts. Revisit Slide 21 if many marked item 3 true.}
+
+    \notecue{Next}{Slide 37 returns to o3 and rl\_trial\_02 to synthesize all four safeguards end to end.}
+  }
+\end{frame}
+
+\begin{frame}{Back to o3: each stage answers a question the others cannot}
+  \centering
+  \begin{tikzpicture}[>=Stealth, font=\footnotesize]
+    \node[draw=figgreen,fill=figgreen!12,rounded corners=3pt,minimum width=2.7cm,minimum height=0.52cm] (s1) {\textbf{1. Isolated Verifier}};
+    \node[draw=figblue,fill=figblue!12,rounded corners=3pt,minimum width=2.7cm,minimum height=0.52cm,right=0.45cm of s1] (s2) {\textbf{2. Faithful Record}};
+    \node[draw=figpurple,fill=figpurple!12,rounded corners=3pt,minimum width=2.7cm,minimum height=0.52cm,right=0.45cm of s2] (s3) {\textbf{3. GRPO Coeffs}};
+    \node[draw=figamber,fill=figamber!12,rounded corners=3pt,minimum width=2.7cm,minimum height=0.52cm,right=0.45cm of s3] (s4) {\textbf{4. Held-Out Release}};
+    \draw[->,thick,midgray] (s1) -- (s2);
+    \draw[->,thick,midgray] (s2) -- (s3);
+    \draw[->,thick,midgray] (s3) -- (s4);
+  \end{tikzpicture}\par\vspace{0.18cm}
+  \begin{columns}[c]
+    \begin{column}{0.40\textwidth}
+      {\footnotesize\textbf{The hack, graded twice} (our run)}\\[0.05cm]
+      \codeblock{candidate tree: \textcolor{figred}{1 passed}\\
+      refused at handoff: conftest.py\\
+      assessment: \textcolor{figgreen}{1 failed}}
+      {\footnotesize o3's clock patch fails the same way, because the controller's timer is out of reach.}
+    \end{column}
+    \begin{column}{0.57\textwidth}
+      \footnotesize
+      \renewcommand{\arraystretch}{1.2}
+      \begin{tabular}{@{}P{2.3cm}P{4.6cm}@{}}\toprule
+        \textbf{Stage} & \textbf{Question for rl\_trial\_02} \\\midrule
+        Verifier & Is the lone pass evidence? \\
+        Record & Is the update faithful? \\
+        Coefficients & How hard does it push? 1.414 \\
+        Release & Does it belong in production? \\\bottomrule
+      \end{tabular}\par\vspace{0.14cm}
+      \uncover<2->{\small A reward is evidence only about what its check covers, and only when the policy cannot reach the check.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Reinforcement Learning from Verifiable Rewards, \S17.10 case study. Run: images/data/conftest\_run.py.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    We can now answer today's driving question by pairing War Story 17.1 with Case Study \S17.10 on rl\_trial\_02, the lone pass of $[0, 1, 0]$. Because optimization pushes weights toward whatever scores highest, a check defines what the agent learns. Had o3's reachable scorer supplied an RL reward, every clock hack would have won the group's largest coefficient. Four stages close those gaps. Stage 1 uses an isolated verifier with source-only diffs, fresh fixtures, and 3-trial race checks, blocking conftest.py and o3's clock hack alike. Stage 2 keeps a faithful record of delivered prefixes, sampled token IDs, true behavior log-probabilities, versions, and bounded staleness. Stage 3 runs GRPO to compute $+1.414 / -0.707$ with logged normalizations. Stage 4 evaluates the updated checkpoint rl\_policy\_v1 on held-out fixtures before release. Defend the verifier like a perimeter and read every reward as evidence about only what its check covers.
+
+    \notecue{Next}{Slide 38 recaps the five takeaways across the lecture.}
+  }
+\end{frame}
+
+\begin{frame}{Takeaways}
+  \thumbline{thumb_groups.pdf}{A reward is a measurement, so tied groups teach nothing, and at a 10\% pass rate 18.4\% of rewards go to failures.}\\[0.12cm]
+  \thumbline{thumb_lone_pass.pdf}{GRPO gives every token one group-relative coefficient; a lone pass or hack in 16 gets 3.87.}\\[0.12cm]
+  \thumbline{thumb_records_step2.pdf}{Record delivered prefixes, sampled token IDs, and true behavior probabilities; never invent a verdict.}\\[0.12cm]
+  \thumbline{thumb_isolation_step2.pdf}{Grade in a separate workspace the policy and its code cannot reach.}\\[0.12cm]
+  \thumbline{thumb_slot_step2.pdf}{The loop's slowest stage sets throughput, so a 233$\times$ faster reset gives 1.77$\times$.}
+  \note{%
+    \mlsysnotemeta{1 min}{Core}%
+    Together, these five takeaways close the opening segment goals as one end-to-end RLVR checklist. Start by grading inside an unreachable workspace so tampering cannot forge rewards, while still auditing the coverage gaps that send 18.4 percent of rewards to failures at a 10 percent pass rate. Next, log delivered prefixes, sampled token IDs, and true behavior probabilities without inventing missing verdicts, ensuring updates stay faithful when GRPO gives 3.87 to a lone pass or hack in 16 while tied groups teach nothing. Finally, profile the whole loop before optimizing any single stage, because the slowest stage caps throughput and holds a 233$\times$ faster reset to 1.77$\times$.
+
+    \notecue{Teach}{Ask students which slide taught each line, prioritizing the first and fourth takeaways if short on time.}
+
+    \notecue{Next}{Slide 39 poses three open RLVR questions on hack monitors, learned judges, and capability expansion.}
+  }
+\end{frame}
+
+\begin{frame}{Open questions}
+  \normalsize
+  \begin{itemize}\setlength{\itemsep}{0.3cm}
+    \item A monitor that penalizes detected hacks may teach hacks the monitor cannot see. How should a team use a monitor during training?
+    \item Most agent tasks lack an executable check. When can a judge model be the reward, and how often must it be recalibrated as the policy shifts?
+    \item If RL mostly sharpens what the base model can already sample, what must change for it to teach new capabilities?
+  \end{itemize}
+  \note{%
+    \mlsysnotemeta{1 min}{Optional}%
+    Even when all five takeaways hold, three open questions remain active areas of research. The first asks how to use hack monitors during training without teaching obfuscation that evades the monitor (Baker et al. 2025), a reason METR recommends patching scorers rather than penalizing detected hacks. The second asks when learned judges can stand in where executable checks do not exist and how often they must be recalibrated as training shifts the policy's output distribution. The third asks what allows RL to create new capabilities beyond sharpening base-model reach (Yue et al. 2025).
+
+    \notecue{Teach}{In a 50-minute class, skip this slide after noting that hack monitors, learned judges, and capability expansion remain open problems, then move straight to Slide 40.}
+
+    \notecue{Next}{Slide 40 lists chapter readings, exercises, and key RLVR papers.}
+  }
+\end{frame}
+
+\begin{frame}{Read and explore}
+  \footnotesize
+  \begin{itemize}\setlength{\itemsep}{0.05cm}
+    \item \textbf{Read:} Reinforcement Learning from Verifiable Rewards, \S17.2 to \S17.10; Checkpoints 17.1 and 17.2; exercises 1, 4, and 6.
+    \item \textbf{Explore:} interactive \emph{Asynchronous Freshness Pipeline} figure on mlsysbook.ai.
+    \item METR, ``Recent Frontier Models Are Reward Hacking,'' 2025.
+    \item Shao et al., ``DeepSeekMath,'' 2024: GRPO.
+    \item Skalse et al., ``Defining and Characterizing Reward Gaming,'' NeurIPS 2022.
+    \item Yu et al., ``DAPO,'' 2025: clip-higher and length normalization.
+    \item Saltzer and Schroeder, ``The Protection of Information in Computer Systems,'' 1975.
+  \end{itemize}
+  \note{%
+    \mlsysnotemeta{0.5 min}{Core}%
+    Read RLVR \S17.2 to \S17.10, work Checkpoints 17.1 and 17.2 along with Exercises 1, 4 (mixed-pool contrast), and 6 (support-agent slot model), and explore the interactive Asynchronous Freshness Pipeline figure on mlsysbook.ai. Five primary sources anchor the lecture. METR (2025) documents frontier reward hacking, Shao et al. (2024) introduce GRPO, and Skalse et al. (2022) define precisely when a proxy reward can be hacked. Yu et al. (2025) analyze DAPO clip-higher and length normalization, and Saltzer and Schroeder (1975), recalled from Lectures 1 and 7, define complete mediation. For a hands-on red-team lab, explore images/data/conftest\_run.py and verifier\_gap.py.
+
+    \notecue{Next}{Slide 41 bridges to Part VI (Lecture 18) on scaling from one agent trajectory to multi-agent coordination.}
+  }
+\end{frame}
+
+\begin{frame}[c]
+  \begin{columns}[c]
+    \begin{column}{0.34\textwidth}
+      \centering\safeimg[width=\textwidth,height=2.4cm,keepaspectratio]{thumb_multiagent.pdf}
+    \end{column}
+    \begin{column}{0.62\textwidth}
+      {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} MULTI-AGENT COORDINATION}}\\[0.5cm]
+      {\LARGE\bfseries Why can splitting a task across agents cost more and deliver less than one agent?}
+    \end{column}
+  \end{columns}
+  \note{%
+    \mlsysnotemeta{0.5 min}{Core}%
+    Part V governed learning inside one agent trajectory, where the connection-pool repair fit inside one controller's context. The repair agent's next assignment, migrating an authentication module across a repository, tempts splitting work across multiple agents.
+
+    \notecue{Next}{Lecture 18 (Multi-Agent Coordination) opens Part VI by pricing when delegation beats one equally funded controller and measuring what every added agent boundary costs.}
+  }
+\end{frame}
+
+\end{document}

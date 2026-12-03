@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+rng = np.random.default_rng(7)
 
 # Add parent directory to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
@@ -18,7 +19,7 @@ from tinytorch.core.losses import CrossEntropyLoss
 from tinytorch.core.optimizers import Adam
 from tinytorch.core.tensor import Tensor
 from tinytorch.core.tokenization import CharTokenizer
-from tinytorch.core.transformers import GPT
+from tinytorch.models.transformer import GPT
 
 
 def test_transformer_memorization():
@@ -61,10 +62,6 @@ def test_transformer_memorization():
     num_params = sum(np.prod(p.shape) for p in model.parameters())
     print(f"   Model parameters: {num_params:,}")
 
-    # Enable gradient tracking on all model parameters
-    for param in model.parameters():
-        param.requires_grad = True
-
     # Optimizer and loss
     optimizer = Adam(model.parameters(), lr=0.001)
     loss_fn = CrossEntropyLoss()
@@ -87,7 +84,7 @@ def test_transformer_memorization():
 
     for step in range(500):
         # Sample random pattern
-        tokens = encoded[np.random.randint(len(encoded))]
+        tokens = encoded[rng.integers(len(encoded))]
         x = Tensor(np.array([tokens[:-1]], dtype=np.int32))
         y = Tensor(np.array([tokens[1:]], dtype=np.int32))
 
@@ -149,7 +146,6 @@ def test_transformer_memorization():
 
     print("\n✅ Transformer successfully memorized dataset!")
     print(f"   Loss decreased {loss_decrease_pct:.1f}% in {elapsed:.1f}s")
-    return True
 
 
 def test_transformer_convergence_rate():
@@ -200,7 +196,7 @@ def test_transformer_convergence_rate():
     print("   Training until loss < 0.1...")
 
     while loss_val > 0.1 and step < 1000:
-        tokens = encoded[np.random.randint(len(encoded))]
+        tokens = encoded[rng.integers(len(encoded))]
         x = Tensor(np.array([tokens[:-1]], dtype=np.int32))
         y = Tensor(np.array([tokens[1:]], dtype=np.int32))
 
@@ -229,7 +225,6 @@ def test_transformer_convergence_rate():
         f"Convergence too slow: {step} steps (expected <700). Training may be unstable."
 
     print(f"✅ Convergence rate is acceptable ({step} steps)")
-    return True
 
 
 if __name__ == "__main__":

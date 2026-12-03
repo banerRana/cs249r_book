@@ -12,20 +12,18 @@ Tests that optimizers correctly integrate with:
 import sys
 import os
 import numpy as np
+rng = np.random.default_rng(7)
 import pytest
 
 # Import from tinytorch package
 from tinytorch.core.tensor import Tensor
 from tinytorch.core.activations import ReLU, Sigmoid, Softmax, Tanh
 from tinytorch.core.layers import Linear, Layer, Dropout
-from tinytorch.core.autograd import enable_autograd
+import tinytorch.core.autograd  # completes every operation with its backward half
 from tinytorch.core.losses import MSELoss, CrossEntropyLoss, BinaryCrossEntropyLoss
 from tinytorch.core.optimizers import SGD, Adam, AdamW
 
 # Enable autograd
-enable_autograd()
-
-
 def test_sgd_with_linear_layer():
     """Test SGD optimizer with Linear layer and autograd."""
     print("🔬 Integration Test: SGD + Linear Layer + Autograd")
@@ -38,7 +36,7 @@ def test_sgd_with_linear_layer():
     sgd = SGD(parameters, lr=0.1)
 
     # Forward pass
-    x = Tensor(np.random.randn(1, 3), requires_grad=False)
+    x = Tensor(rng.standard_normal((1, 3)), requires_grad=False)
     y = layer(x)
 
     # Create a simple loss (sum of outputs)
@@ -81,25 +79,40 @@ def test_adam_with_multi_layer_network():
     # Create Adam optimizer
     adam = Adam(params, lr=0.01)
 
-    # Training loop simulation
+    # Snapshot every parameter so we can prove the step actually moved them.
+    before = [p.data.copy() for p in params]
+
+    # Fixed input: with the input held constant the loss must fall monotonically
+    # on this problem, which a no-op or wrongly-signed update would not do.
+    x = Tensor(rng.standard_normal((2, 4)), requires_grad=True)
+    target = Tensor(np.ones((2, 2)))
+
+    losses = []
     for step in range(3):
-        # Forward pass
-        x = Tensor(np.random.randn(2, 4), requires_grad=True)
         h1 = relu1(layer1(x))
         h2 = relu2(layer2(h1))
         output = layer3(h2)
 
-        # Simple loss - MSE
-        target = Tensor(np.ones((2, 2)))
         diff = output - target
         loss = (diff * diff).sum()
+        losses.append(float(loss.data))
 
-        # Backward pass
         adam.zero_grad()
         loss.backward()
-
-        # Update
         adam.step()
+
+    # Every parameter that received a gradient must have moved.
+    moved = [not np.allclose(b, p.data) for b, p in zip(before, params)]
+    assert any(moved), "Adam.step() left every parameter unchanged"
+    assert all(moved), (
+        "Adam.step() skipped some parameters: "
+        f"{[i for i, m in enumerate(moved) if not m]} of {len(params)} did not move"
+    )
+
+    # And the updates must be in a descent direction on a fixed input.
+    assert losses[-1] < losses[0], (
+        f"Loss did not decrease over 3 Adam steps: {losses}"
+    )
 
     print("✅ Adam works with multi-layer networks!")
 
@@ -113,15 +126,33 @@ def test_optimizer_with_mse_loss():
     loss_fn = MSELoss()
 
     # Forward pass
-    x = Tensor(np.random.randn(4, 3), requires_grad=True)
-    target = Tensor(np.random.randn(4, 1))
+    x = Tensor(rng.standard_normal((4, 3)), requires_grad=True)
+    target = Tensor(rng.standard_normal((4, 1)))
     output = layer(x)
     loss = loss_fn(output, target)
+
+    loss_before = float(loss.data)
+    weight_before = layer.weight.data.copy()
 
     # Backward and update
     optimizer.zero_grad()
     loss.backward()
+
+    # The loss must actually reach the layer's parameters.
+    assert layer.weight.grad is not None, "MSELoss did not propagate a gradient to layer.weight"
+    assert not np.allclose(layer.weight.grad, 0.0), "Gradient through MSELoss is all zeros"
+
     optimizer.step()
+
+    assert not np.allclose(weight_before, layer.weight.data), (
+        "SGD.step() did not change the weight after a nonzero gradient"
+    )
+
+    # Re-evaluating on the same input must give a lower loss after one step.
+    loss_after = float(loss_fn(layer(x), target).data)
+    assert loss_after < loss_before, (
+        f"Loss rose after an SGD step: {loss_before} -> {loss_after}"
+    )
 
     print("✅ Optimizer integrates with MSE loss!")
 
@@ -139,7 +170,7 @@ def test_optimizer_with_activations():
     params = layer1.parameters() + layer2.parameters()
     optimizer = Adam(params, lr=0.001)
 
-    x = Tensor(np.random.randn(3, 5), requires_grad=True)
+    x = Tensor(rng.standard_normal((3, 5)), requires_grad=True)
     h = relu(layer1(x))
     output = sigmoid(layer2(h))
 
@@ -190,7 +221,7 @@ def test_optimizer_memory_consistency():
 
     # Do optimization steps
     for _ in range(3):
-        x = Tensor(np.random.randn(1, 3))
+        x = Tensor(rng.standard_normal((1, 3)))
         output = layer(x)
         loss = output.sum()
 
@@ -262,7 +293,7 @@ def test_unit_linear_layer():
     """Test Linear layer forward pass."""
     print("🧪 Unit Test: Linear Layer...")
     layer = Linear(3, 2)
-    x = Tensor(np.random.randn(1, 3))
+    x = Tensor(rng.standard_normal((1, 3)))
     output = layer(x)
     assert output.shape == (1, 2)
     print("✅ Linear layer works!")
@@ -279,7 +310,7 @@ def test_edge_cases_linear():
     assert output.shape == (1, 3)
 
     # Batch
-    x_batch = Tensor(np.random.randn(5, 2))
+    x_batch = Tensor(rng.standard_normal((5, 2)))
     output_batch = layer(x_batch)
     assert output_batch.shape == (5, 3)
 
@@ -290,11 +321,6 @@ def test_gradient_preparation_linear():
     """Test that Linear layer gradients are prepared correctly."""
     print("🧪 Unit Test: Linear Gradient Preparation...")
     layer = Linear(2, 2)
-
-    # Enable gradient tracking on layer parameters
-    layer.weight.requires_grad = True
-    if layer.bias is not None:
-        layer.bias.requires_grad = True
 
     x = Tensor(np.array([[1.0, 2.0]]), requires_grad=True)
     output = layer(x)

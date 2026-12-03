@@ -1,0 +1,107 @@
+---
+title: "Introduction to Machine Learning Systems"
+subtitle: "Syllabus · Semester plan"
+---
+
+| | |
+|:---|:---|
+| **Textbook** | [Volume I: Introduction to Machine Learning Systems](https://mlsysbook.ai/vol1/) |
+| **Prerequisites** | Python, linear algebra, basic calculus, and introductory probability |
+| **Format** | A 16-week semester or a 10-week quarter, with two 75-minute lectures per week |
+| **Materials** | [Slides](https://mlsysbook.ai/slides/vol1.html) · [Study sheets](https://mlsysbook.ai/studysheets/#vol1) · [TinyTorch](https://mlsysbook.ai/tinytorch/) ([instructor guide](https://github.com/harvard-edge/cs249r_book/blob/dev/tinytorch/INSTRUCTOR.md) for autograding) · no GPUs needed |
+
+## Description {#description}
+
+Students study how data pipelines, training, optimization, and deployment work on a single machine with up to eight accelerators. Along the way they build a small deep learning framework, TinyTorch, one module at a time.
+
+## Learning outcomes {#outcomes}
+
+By the end of the course, students can:
+
+- Build a small deep learning framework that trains a model.
+- Measure where time and memory go in a training or inference workload.
+- Choose optimizations, such as compression, against deployment constraints.
+- Deploy and evaluate a model against latency, memory, and quality targets.
+
+## Reading schedule {#schedule}
+
+In the semester plan, students read one Volume I chapter each week; the quarter plan combines some weeks. Each chapter has a two-page [study sheet](https://mlsysbook.ai/studysheets/#vol1) with practice on the back, and the first eleven weeks also have a [TinyTorch](https://mlsysbook.ai/tinytorch/) module. The instructor decides which modules to assign.
+
+::: {.panel-tabset}
+
+### Semester (16 weeks)
+
+| Week | Topic | Reading | Slides |
+|:---|:---|:---|:---|
+|  | **Part I: The Physics of AI** |  |  |
+| 1 | Why ML Systems? | [Introduction](https://mlsysbook.ai/vol1/introduction/introduction.html) | [Ch 1](https://mlsysbook.ai/slides/vol1.html#ch-01) |
+| 2 | The ML Systems Landscape | [System Paradigms](https://mlsysbook.ai/vol1/02_system_paradigms/02_system_paradigms.html) | [Ch 2](https://mlsysbook.ai/slides/vol1.html#ch-02) |
+| 3 | The ML Lifecycle | [ML Lifecycle](https://mlsysbook.ai/vol1/03_ml_lifecycle/03_ml_lifecycle.html) | [Ch 3](https://mlsysbook.ai/slides/vol1.html#ch-03) |
+| 4 | Data Engineering | [Data Engineering](https://mlsysbook.ai/vol1/data_engineering/data_engineering.html) | [Ch 4](https://mlsysbook.ai/slides/vol1.html#ch-04) |
+|  | **Part II: Building the Stack** |  |  |
+| 5 | Neural Network Computation | [Neural Computation](https://mlsysbook.ai/vol1/nn_computation/nn_computation.html) | [Ch 5](https://mlsysbook.ai/slides/vol1.html#ch-05) |
+| 6 | Neural Network Architectures | [NN Architectures](https://mlsysbook.ai/vol1/nn_architectures/nn_architectures.html) | [Ch 6](https://mlsysbook.ai/slides/vol1.html#ch-06) |
+| 7 | ML Frameworks | [ML Frameworks](https://mlsysbook.ai/vol1/frameworks/frameworks.html) | [Ch 7](https://mlsysbook.ai/slides/vol1.html#ch-07) |
+| 8 | Training | [Training](https://mlsysbook.ai/vol1/training/training.html) | [Ch 8](https://mlsysbook.ai/slides/vol1.html#ch-08) |
+|  | **Part III: Optimization** |  |  |
+| 9 | Data Selection and Curation | [Data Selection](https://mlsysbook.ai/vol1/data_selection/data_selection.html) | [Ch 9](https://mlsysbook.ai/slides/vol1.html#ch-09) |
+| 10 | Model Compression | [Model Compression](https://mlsysbook.ai/vol1/model_compression/model_compression.html) | [Ch 10](https://mlsysbook.ai/slides/vol1.html#ch-10) |
+| 11 | Hardware Acceleration | [Hardware Acceleration](https://mlsysbook.ai/vol1/hw_acceleration/hw_acceleration.html) | [Ch 11](https://mlsysbook.ai/slides/vol1.html#ch-11) |
+| 12 | Benchmarking | [Benchmarking](https://mlsysbook.ai/vol1/benchmarking/benchmarking.html) | [Ch 12](https://mlsysbook.ai/slides/vol1.html#ch-12) |
+|  | **Part IV: Deployment & Production** |  |  |
+| 13 | Model Serving | [Model Serving](https://mlsysbook.ai/vol1/model_serving/model_serving.html) | [Ch 13](https://mlsysbook.ai/slides/vol1.html#ch-13) |
+| 14 | ML Operations | [ML Operations](https://mlsysbook.ai/vol1/ml_ops/ml_ops.html) | [Ch 14](https://mlsysbook.ai/slides/vol1.html#ch-14) |
+| 15 | Responsible Engineering | [Responsible Engineering](https://mlsysbook.ai/vol1/responsible_engr/responsible_engr.html) | [Ch 15](https://mlsysbook.ai/slides/vol1.html#ch-15) |
+| 16 | Capstone: The AI Olympics | [Conclusion](https://mlsysbook.ai/vol1/conclusion/conclusion.html) | [Ch 16](https://mlsysbook.ai/slides/vol1.html#ch-16) |
+
+: {tbl-colwidths="[8,32,35,25]"}
+
+### Quarter (10 weeks)
+
+Four pairs of weeks are combined. Benchmarking (week 12) and Responsible Engineering (week 15) become optional reading.
+
+| Week | Topic | Reading | Slides |
+|:---|:---|:---|:---|
+| 1 | Why ML Systems? + The ML Systems Landscape | [Introduction](https://mlsysbook.ai/vol1/introduction/introduction.html) · [System Paradigms](https://mlsysbook.ai/vol1/02_system_paradigms/02_system_paradigms.html) | [Ch 1](https://mlsysbook.ai/slides/vol1.html#ch-01) · [Ch 2](https://mlsysbook.ai/slides/vol1.html#ch-02) |
+| 2 | The ML Lifecycle | [ML Lifecycle](https://mlsysbook.ai/vol1/03_ml_lifecycle/03_ml_lifecycle.html) | [Ch 3](https://mlsysbook.ai/slides/vol1.html#ch-03) |
+| 3 | Data Engineering + Neural Network Computation | [Data Engineering](https://mlsysbook.ai/vol1/data_engineering/data_engineering.html) · [Neural Computation](https://mlsysbook.ai/vol1/nn_computation/nn_computation.html) | [Ch 4](https://mlsysbook.ai/slides/vol1.html#ch-04) · [Ch 5](https://mlsysbook.ai/slides/vol1.html#ch-05) |
+| 4 | Neural Network Architectures | [NN Architectures](https://mlsysbook.ai/vol1/nn_architectures/nn_architectures.html) | [Ch 6](https://mlsysbook.ai/slides/vol1.html#ch-06) |
+| 5 | ML Frameworks + Training | [ML Frameworks](https://mlsysbook.ai/vol1/frameworks/frameworks.html) · [Training](https://mlsysbook.ai/vol1/training/training.html) | [Ch 7](https://mlsysbook.ai/slides/vol1.html#ch-07) · [Ch 8](https://mlsysbook.ai/slides/vol1.html#ch-08) |
+| 6 | Data Selection and Curation | [Data Selection](https://mlsysbook.ai/vol1/data_selection/data_selection.html) | [Ch 9](https://mlsysbook.ai/slides/vol1.html#ch-09) |
+| 7 | Model Compression | [Model Compression](https://mlsysbook.ai/vol1/model_compression/model_compression.html) | [Ch 10](https://mlsysbook.ai/slides/vol1.html#ch-10) |
+| 8 | Hardware Acceleration | [Hardware Acceleration](https://mlsysbook.ai/vol1/hw_acceleration/hw_acceleration.html) | [Ch 11](https://mlsysbook.ai/slides/vol1.html#ch-11) |
+| 9 | Model Serving + ML Operations | [Model Serving](https://mlsysbook.ai/vol1/model_serving/model_serving.html) · [ML Operations](https://mlsysbook.ai/vol1/ml_ops/ml_ops.html) | [Ch 13](https://mlsysbook.ai/slides/vol1.html#ch-13) · [Ch 14](https://mlsysbook.ai/slides/vol1.html#ch-14) |
+| 10 | Capstone: The AI Olympics | [Conclusion](https://mlsysbook.ai/vol1/conclusion/conclusion.html) | [Ch 16](https://mlsysbook.ai/slides/vol1.html#ch-16) |
+
+: {tbl-colwidths="[8,32,35,25]"}
+
+:::
+
+## Assessment {#assessment}
+
+A suggested split; each offering sets its own.
+
+| Component | Weight |
+|:---|:---|
+| TinyTorch modules (8, auto-graded) | 35% |
+| Study-sheet practice (the back of each chapter's sheet, short written answers) | 25% |
+| Design challenges, modeled with [MLSys·im](https://mlsysbook.ai/mlsysim/) | 20% |
+| Capstone: deploy one application on several hardware targets, with a design report | 20% |
+
+## Suggested papers {#papers}
+
+Optional readings that pair with the chapters.
+
+| Week | Topic | Paper |
+|:---|:---|:---|
+| 4 | Data Engineering | Sambasivan et al., "Everyone Wants to Do the Model Work, Not the Data Work" (CHI 2021) |
+| 7 | ML Frameworks | Chen et al., "TVM: An Automated End-to-End Optimizing Compiler" (OSDI 2018) |
+| 10 | Model Compression | Dettmers et al., "LLM.int8(): 8-bit Matrix Multiplication for Transformers at Scale" (NeurIPS 2022) |
+| 11 | HW Acceleration | Jouppi et al., "In-Datacenter Performance Analysis of a Tensor Processing Unit" (ISCA 2017) |
+| 13 | Model Serving | Yu et al., "Orca: A Distributed Serving System for Transformer-Based Models" (OSDI 2022) |
+| 14 | ML Operations | Sculley et al., "Hidden Technical Debt in Machine Learning Systems" (NeurIPS 2015) |
+
+## Adapting this syllabus {#adapting}
+
+- Each offering sets its own dates, deadlines, and policies on late work, collaboration, and AI tools.
+- **Two semesters:** this course leads into [Scaling Machine Learning Systems](scale-syllabus.qmd).

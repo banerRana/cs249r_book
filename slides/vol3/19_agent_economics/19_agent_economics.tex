@@ -1,0 +1,884 @@
+% =============================================================================
+% Lecture 19: Agent Economics
+% Agentic Machine Learning Systems (Volume III), Chapter 19
+% =============================================================================
+% Thesis: the account that matters charges every attempt, failed and canceled
+% ones included, to the tasks a contract accepted, and each lever pays only if
+% it lowers that ratio or meets a deadline the objective values.
+% Hook and synthesis: the token-price fallacy (NM 19.1). Running case: the
+% repair agent, shown once as real public repair-agent runs (SWE-bench).
+%
+% Build: make deck V=3 D=19_agent_economics   (figures: images/make_figs.py)
+% Plan:  lecture_map.yml in this folder.
+% =============================================================================
+
+\documentclass[aspectratio=169, 12pt]{beamer}
+\usepackage{../../assets/beamerthememlsys}
+\mlsyssetup{
+  volume={Volume III},
+  chapter={Chapter 19},
+  chaptertitle={Agent Economics},
+  layer=scale,
+  logo={../../assets/img/logo-mlsysbook.png},
+  instlogo={../../assets/img/logo-harvard.png},
+  dividerstack,
+}
+\usepackage[T1]{fontenc}
+\usepackage[scaled=0.9]{helvet}
+\usepackage{courier}
+% Code and real tool output: Inconsolata is narrower than Courier.
+\usepackage[varqu,scaled=0.95]{zi4}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage{booktabs,amsmath}
+\usetikzlibrary{arrows.meta,positioning}
+\graphicspath{{images/}}
+\setcounter{mlsystotalsections}{5}
+
+\title{Agent Economics}
+\author{Vijay Janapa Reddi}
+\institute{Harvard University}
+\date{}
+
+% A large answer choice for predict and concept-question slides
+\newcommand{\choice}[2]{\textbf{\textcolor{mlsysaccent}{#1}}\enspace #2}
+% A choice that is highlighted from overlay #1 on (the answer)
+\newcommand{\answerat}[3]{\alt<#1->{\colorbox{mlsysaccent!15}{\choice{#2}{#3}}}{\choice{#2}{#3}}}
+% A goal or takeaway line with its thumbnail
+\newcommand{\thumbline}[2]{%
+  \begin{minipage}[c]{2.6cm}\centering\includegraphics[width=2.5cm,height=0.95cm,keepaspectratio]{#1}\end{minipage}%
+  \hspace{0.3cm}\begin{minipage}[c]{0.74\textwidth}\small\raggedright #2\end{minipage}}
+% One line of a worked example: shown from overlay #1 on
+\newcommand{\wstep}[2]{\uncover<#1->{#2}\\[0.2cm]}
+% An exact excerpt of real tool output, a config, a document, or source code
+\newenvironment{logblock}[1][7.2]{\par\ttfamily\fontsize{#1}{\dimexpr #1pt*6/5\relax}\selectfont\raggedright\setlength{\parskip}{0pt}}{\par}
+% Code indentation of n spaces in the current monospace font
+\newcommand{\ind}[1]{\hspace*{#1\fontcharwd\font`0}}
+% Cost per accepted task and acceptance rate, as the chapter writes them
+\newcommand{\Ceff}{C_{\text{eff}}}
+% Golden-thread tag: one line on the goals slide naming the H·S·A term this lecture acts on
+\newcommand{\hsathread}[1]{{\scriptsize\textbf{\textcolor{mlsysaccent}{H·S·A thread:}} #1\par}}
+% Colors used in the figures, for text beside them
+\definecolor{figviolet}{HTML}{7C3AED}
+\definecolor{figred}{HTML}{DC2626}
+\definecolor{figgreen}{HTML}{16A34A}
+\definecolor{figsky}{HTML}{0284C7}
+\definecolor{figamber}{HTML}{D97706}
+
+\begin{document}
+
+% =============================================================================
+% TITLE AND HOOK
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Lecture 18 priced whether splitting a task across multiple agents pays. This lecture evaluates every runtime lever under one unified economic account, charging every attempt, including failed and canceled work, to the tasks a contract accepted. A lever pays only when it lowers that cost per accepted task or meets a deadline the objective values.
+
+  \notecue{Teach}{Read the thesis aloud once. The full deck runs 70 minutes. Skipping the four Optional slides (speculative decoding, cache-aware rate limits, rent-versus-own break-even, and open questions) yields a 65-minute Core path; tighten pair discussions for a 50-minute class.}
+
+  \notecue{Next}{Slide 2 opens with a prediction comparing a frontier model against a model priced at one tenth per token.}
+}
+\mlsystitle{Agent Economics}{The account that matters charges every attempt, failed and canceled ones included, to the tasks a contract accepted, and a lever pays only if it lowers that ratio or meets a deadline the objective values.}{cover_tokenomics_blueprint.png}
+
+\begin{frame}{Predict: which agent costs less per repair?}
+  \mlsysactivity{Predict}{3 min}
+  \begin{columns}[c]
+    \begin{column}{0.52\textwidth}
+      \scriptsize
+      \begin{tabular}{@{}lrr@{}}
+        \toprule
+        100 tickets, 1 attempt each & \textbf{Frontier} & \textbf{Low price}\\
+        \midrule
+        \$ per M tokens, in / out & 3 / 15 & 0.30 / 1.20\\
+        Turns per attempt & 4 & 7\\
+        Tokens per turn, in / out & 16,000 / 800 & 28,000 / 1,200\\
+        Environment per turn & \$0.03 & \$0.03\\
+        Assessment per attempt & \$0.05 & \$0.05\\
+        \textbf{Accepted tickets} & \textbf{75} & \textbf{25}\\
+        \bottomrule
+      \end{tabular}\\[0.15cm]
+      {\small The low-price tokens cost \textbf{a tenth} as much.}\\[0.1cm]
+      {\normalsize\choice{A}{Low price is cheaper}\\[0.06cm]\choice{B}{About equal}\\[0.06cm]\answerat{2}{C}{Frontier is cheaper}}
+    \end{column}
+    \begin{column}{0.45\textwidth}
+      \centering
+      \mlsyssteps[width=\textwidth,height=4.7cm,keepaspectratio]{hook_step}{2}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Agent Economics, Napkin Math 19.1 (hypothetical configurations). Per-accepted values derived.}
+  \note{%
+    \mlsysnotemeta{3.5 min}{Core}%
+    A team offered tokens at a tenth of the price expects a large saving, turning Lecture 1's cost per accepted task into an operational account. Napkin Math 19.1 tests two repair agents on the same 100 tickets under one contract, one bounded attempt each, \$0.03 per turn for environment, and \$0.05 for assessment. Low price takes 7 turns instead of 4, reads more context per turn, and passes 25 tickets versus 75. Predict A, B, or C before reading on.
+
+    \notecue{Check}{The answer is C. Frontier costs \$0.55 per accepted repair against \$1.32 for Low price (2.4 times as much). Adding \$10 of engineer triage per rejection widens the gap to \$3.88 versus \$31.32 (8.1 times). C holds because lower acceptance divides every cost term. A tempting answer is A, comparing token bills (71.3 percent lower) while missing the 66.7 percent acceptance drop.}
+
+    \notecue{Watch for}{Extra turns pay isolated sandbox charges every turn, so per-attempt spend fell only 19.8 percent.}
+
+    \notecue{Teach}{Take a finger vote among A, B, and C before revealing the bars.}
+
+    \notecue{Next}{Slide 3 shows historical token-price declines explaining why these trade-offs keep returning.}
+  }
+\end{frame}
+
+\begin{frame}{The price of a fixed capability falls 9$\times$ to 860$\times$ a year}
+  \centering
+  \safeimg[width=0.92\textwidth,height=4.6cm,keepaspectratio]{price_trend.pdf}\\[0.1cm]
+  {\small Each line holds a benchmark score fixed, so its fall is price alone.}
+  \mlsyscredit{Epoch AI (2025), ``LLM inference prices have fallen rapidly but unequally across tasks'' (lowest price per M tokens, 3:1 input/output blend), via MLSysIM. Fitted rates derived.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    The low-price offer on Slide 2 is not a one-time anomaly. Epoch AI (2025) tracked the lowest application programming interface (API) price per million tokens, using a 3:1 input/output blend, that achieves a fixed benchmark score. On MMLU, the Massive Multitask Language Understanding knowledge benchmark, GPT-3-level pricing fell 12 times per year, and GPT-4-level pricing fell 16 times per year. On GPQA Diamond, a science benchmark, GPT-4-level pricing fell 42 times per year. Across all 21 tracked thresholds, fitted annual declines span 9 times to about 860 times, with a median of 46 times. Because cheaper models appear every few months, sandbox holding, verification, human review, and denominator acceptance increasingly dominate total repair cost.
+
+    \notecue{Watch for}{Blended price indices hide agent input-to-output ratios, and even separate list prices say nothing about turn counts or acceptance rates.}
+
+    \notecue{Next}{Slide 4 recalls Lecture 18's multi-agent token break-even before generalizing the full account.}
+  }
+\end{frame}
+
+\begin{frame}{Recall: when does delegation pay on cost?}
+  \mlsysactivity{Retrieval}{1.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.55\textwidth}
+      {\Large\bfseries Question of the day}\\[0.2cm]
+      {\normalsize A delegated tree uses 15$\times$ the tokens of a chat; one agent uses 4$\times$. When can delegation lower cost per accepted task?}\\[0.3cm]
+      \uncover<2->{\small Token multiple $15/4 = \mathbf{3.75}$. Delegation must raise acceptance 3.75-fold, so it can break even only where one agent succeeds at most \textbf{\textcolor{mlsysaccent}{26.7\%}} of the time.}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \centering\safeimg[width=0.6\textwidth,height=1.1cm,keepaspectratio]{thumb_recall.pdf}\\[0.15cm]
+      \begin{logblock}[7.6]
+        In our data, agents typically use about 4$\times$ more tokens than chat interactions, and multi-agent systems use about 15$\times$ more tokens than chats.
+      \end{logblock}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Lecture 18 (Napkin Math 18.6). Quote: Hadfield et al., ``How we built our multi-agent research system,'' Anthropic Engineering, 2025 (anthropic.com/engineering/multi-agent-research-system).}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    Lecture 18 already applied cost per accepted task to token bills alone in Napkin Math 18.6, recalling Hadfield et al.'s (2025) Anthropic multi-agent research report, which measured multi-agent runs at 15$\times$ chat tokens against 4$\times$ for one agent. Before reading on, compute the single-agent acceptance ceiling below which delegation can lower cost per accepted task, and identify what that ratio assumes about non-token expenses.
+
+    \notecue{Check}{The token multiple $15/4 = 3.75$ requires a 3.75-fold increase in acceptance to break even. Because acceptance cannot exceed complete success, that gain is possible only when single-agent acceptance is at most 26.7 percent. A tempting shortcut is to treat tokens as the whole bill, yet that ratio assumed total cost scales strictly with tokens, leaving out environment holding, verification, and human review. This lecture adds back those omitted sandboxes, checks, and reviewers.}
+
+    \notecue{Teach}{Allow 45 seconds of silent retrieval before revealing the calculation, then ask what the ratio assumed about non-token expenses.}
+
+    \notecue{Next}{Slide 5 frames the driving question, previews the five segment goals, and maps this account onto H·S·A.}
+  }
+\end{frame}
+
+\begin{frame}{Why can a cheaper model cost more per finished task?}
+  \begin{columns}[c]
+    \begin{column}{0.80\textwidth}
+      \thumbline{thumb_swe_step2.pdf}{Measure cohort cost per accepted task, failed and canceled work included.}\\[0.12cm]
+      \thumbline{thumb_payback.pdf}{Price prefix caching, compaction, and retries under one tariff.}\\[0.12cm]
+      \thumbline{thumb_waterfall_step4.pdf}{Bound a speedup by the critical path, and price a model cascade.}\\[0.12cm]
+      \thumbline{thumb_kingman_step2.pdf}{Size capacity for trajectory goodput, and price queueing.}\\[0.12cm]
+      \thumbline{thumb_budget_step5.pdf}{Conserve a budget across children, and price whole architectures.}\\[0.12cm]
+      \hsathread{multiplies all three exposures}
+    \end{column}
+    \begin{column}{0.17\textwidth}
+      \centering\safeimg[width=\textwidth,height=1.9cm,keepaspectratio]{hsa_locator_hsa.pdf}\\[0.05cm]
+      {\scriptsize horizon, state, authority all lit}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Locator: Agent Economics, \S19.1 (book figure).}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    Adding those omitted sandboxes, checks, and reviewers organizes the five segments around why a cheaper model can cost more per finished task. On the H·S·A locator, all three exposures light up because each sets costs the task must pay. Longer horizons multiply turns and sandbox holding time. Carried state governs prefix-caching and compaction economics. Authority determines where human approval enters, which is often the largest single cost term. The repair agent from Lecture 1 serves as the running case across all five segments, grounded in Segment 1 by real public SWE-bench cost logs.
+
+    \notecue{Next}{Slide 6 opens Segment 1 to build the whole-trajectory and cohort cost account.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: THE ACCOUNT
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  To answer what one accepted task costs in total, Segment 1 enumerates every cost inside one attempt and defines the cohort ratio that charges all failed and canceled work across initiated tasks to the accepted ones.
+
+  \notecue{Next}{Slide 7 decomposes Slide 2's two repair attempts into tokens, environment holding, and verification.}
+}
+\mlsysdivider{What does one accepted task cost in total?}{Agent Economics, \S19.2}
+\section{Account}
+
+\begin{frame}{An attempt's bill has terms that a token price never touches}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=4.0cm,keepaspectratio]{bill_step}{2}\\[0.1cm]
+  {\small $C_{\text{attempt}} = \sum_{t}\big(\text{input} + \text{output} + \text{tools} + \text{sandbox}\big) + \text{verify} + \text{cleanup} + \text{human} + \text{runtime}$}
+  \mlsyscredit{Agent Economics, \S19.2.1 (whole-trajectory cost) and Napkin Math 19.1 (hypothetical). Bar values derived.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Why did a 71.3 percent token discount trim per-attempt spend by only 19.8 percent in the opening hook? The whole-trajectory cost equation (\S19.2.1) places every charge in exactly one bucket without double-counting. Model tokens alone come to \$0.240 for Frontier versus \$0.069 for Low price, which is all a model invoice shows. Adding environment and tool charges at \$0.03 per turn adds \$0.120 over 4 turns for Frontier versus \$0.210 over 7 turns for Low price. Adding \$0.05 for assessment brings total attempt costs to \$0.410 and \$0.329. Cleanup, verification, and human triage keep billing well after the model emits its final token.
+
+    \notecue{Watch for}{Closing the account at the model's last token hides trailing open sandbox leases and triage costs.}
+
+    \notecue{Next}{Slide 8 shows real SWE-bench Verified trajectories where cohort cost runs up to 4.4 times survivor averages.}
+  }
+\end{frame}
+
+\begin{frame}{A real repair run spent \$5.10 per resolved task}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=4.9cm,keepaspectratio]{swe_step}{2}\\[0.02cm]
+  {\small Run A: 500 tasks cost \$856.86, and 168 resolved. Unresolved runs averaged \$2.00.}
+  \mlsyscredit{SWE-bench Verified submissions (github.com/SWE-bench/experiments): A SWE-agent 0.x; B SWE-agent 1.1, 100-task sample; C, D mini-SWE-agent 2.x. Recorded model-token cost, via MLSysIM.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Even before sandboxes or human triage enter, failed runs inflate real model-token bills far above survivor averages. These public SWE-bench Verified records from MLSysIM, the book's simulator and data registry, capture model-token spend alone without sandbox or human time. Gray bars plot mean spend over resolved runs only, starting at \$1.16 on 2024 Run A (SWE-agent 0.x). Violet bars then add cohort cost per resolved task. Run A spent \$856.86 across 500 tasks to resolve 168, yielding \$5.10 per resolved task (4.4 times the survivor mean) because unresolved runs ran longer (some hitting the \$4 cap examined on Slide 29) and averaged \$2.00 each against \$1.16 for resolved runs. By 2026, Runs C and D resolve about three quarters of tasks, shrinking the gap to 1.6 times as each success carries fewer failures.
+
+    \notecue{Watch for}{Because these submissions used different models and scaffolds, read them as cohort accounting demonstrations rather than a matched-budget evaluation (Lecture 13), which holds tasks, acceptance criteria, and budgets fixed.}
+
+    \notecue{Next}{Slide 9 writes the exact cohort accounting identity showing how $(1-\alpha)/\alpha$ amplifies failed attempts.}
+  }
+\end{frame}
+
+\begin{frame}{Each accepted task carries $(1-\alpha)/\alpha$ rejected ones}
+  \begin{columns}[c]
+    \begin{column}{0.50\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.3cm,keepaspectratio]{multiplier.pdf}
+    \end{column}
+    \begin{column}{0.47\textwidth}
+      \small
+      $\Ceff = \dfrac{\sum_i C_{\text{task},i}}{N_{\text{acc}}} = \bar C_{\text{acc}} + \dfrac{1-\alpha}{\alpha}\,\bar C_{\text{rej}}$\\[0.3cm]
+      {\footnotesize $\alpha$: share of initiated tasks accepted under one contract by a cutoff. A retry on one ticket adds no accepted task.}\\[0.3cm]
+      \begin{mlsyscard}{mlsysaccent}\small A token cut shrinks one term. Acceptance divides \textbf{every} term.\end{mlsyscard}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Agent Economics, \S19.2.2 (cohort cost per accepted task) and its rejected-per-accepted figure, redrawn at slide size.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Why does higher resolution shrink that gap so sharply? Cohort cost per accepted task (\S19.2.2) turns Lecture 1's planning ratio into an exact accounting identity with no distributional assumptions. Dividing total initiated spend, including failed, timed-out, and canceled work, by distinct tasks accepted under one contract by the cutoff gives $C_{\text{eff}} = \bar{C}_{\text{acc}} + \frac{1-\alpha}{\alpha}\bar{C}_{\text{rej}}$. The curve plots that failure multiplier across acceptance rates. At 25 percent acceptance, each accepted task carries 3 rejected attempts, while at 75 percent it carries only 0.33. On Slide 8, Run A's 168 resolved runs carried $332/168 \approx 2$ unresolved runs each. Below 30 percent acceptance, the multiplier climbs steeply. Discounting tokens shrinks one numerator term, whereas raising acceptance divides every term.
+
+    \notecue{Watch for}{Three successful retries on the same ticket still count as one accepted task in the denominator.}
+
+    \notecue{Next}{Slide 10 tests three accounting edge cases on canceled children, pending verdicts, and zero acceptances.}
+  }
+\end{frame}
+
+\begin{frame}{True or false: what belongs in the account?}
+  \mlsysactivity{Concept question}{2.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.62\textwidth}
+      \small
+      \textbf{1.} A child agent is canceled before its bill settles. Its charges leave the numerator.\\[0.08cm]
+      \uncover<2->{\footnotesize\textcolor{figred}{\textbf{False.}} Incurred charges stay; money reserved for an unsettled bill is a liability.}\\[0.16cm]
+      \textbf{2.} Ten tickets still await test results at the cutoff. The ratio is provisional.\\[0.08cm]
+      \uncover<2->{\footnotesize\textcolor{figgreen}{\textbf{True.}} Report the cutoff, the pending count, and the open liability.}\\[0.16cm]
+      \textbf{3.} Zero tasks were accepted, so report a cost per accepted task of zero.\\[0.08cm]
+      \uncover<2->{\footnotesize\textcolor{figred}{\textbf{False.}} The ratio is undefined; report total spend and the zero.}
+    \end{column}
+    \begin{column}{0.35\textwidth}
+      \begin{mlsyscard}{mlsysaccent}\small\textbf{Report with every $\Ceff$}\\[0.04cm]
+      \footnotesize total spend, accepted count with its interval, cutoff, pending tasks, open liabilities\end{mlsyscard}\par\vspace{0.10cm}
+      \centering\mlsysphoto[width=0.78\textwidth,height=1.35cm,keepaspectratio]{nvidia-h100-pcie-four.jpg}\\[0.02cm]
+      {\footnotesize\textcolor{midgray}{Every attempt bills the cohort}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Agent Economics, \S19.2.2 and Systems Perspective 19.1. Photo: Geekerwan, CC BY 3.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    In live fleets, tasks rarely settle neatly before reporting, so three boundary cases test the cohort account (\S19.2.2, Systems Perspective 19.1). Decide whether each statement is true or false before reading on.
+
+    \notecue{Check}{Statement 1 is False. Dropping canceled work is tempting, yet incurred charges stay in the numerator and unsettled reservations remain open liabilities, leaving settled spend as a lower bound. Statement 2 is True, because 10 pending tickets make $C_{\text{eff}}$ provisional until verdicts and late bills settle. Statement 3 is False. Zero accepted tasks makes the ratio undefined rather than zero, so report total spend and zero directly. Segment 1 establishes that acceptance divides every charge, requiring total spend, accepted count with interval, cutoff, pending count, and open liabilities together before pricing levers.}
+
+    \notecue{Watch for}{$C_{\text{eff}}$ is a cohort ratio requiring a confidence interval on the accepted count, not a mean of task costs.}
+
+    \notecue{Teach}{Run peer instruction on all three statements. Vote on each, discuss one minute with a neighbor, and vote again before revealing the answers and checklist.}
+
+    \notecue{Next}{Slide 11 opens Segment 2 on lowering inference spend via prefix reuse, compaction, and bounded retries.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: REUSE AND RETRIES
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  With the cohort account in place, Segment 2 analyzes the runtime's two most direct levers on inference spend under one tariff, namely prefix reuse with compaction payback and retry policies.
+
+  \notecue{Next}{Slide 12 examines a real published API tariff contrasting fresh input against cached-prefix read discounts.}
+}
+\mlsysdivider{What do reuse, compaction, and retries buy?}{Agent Economics, \S19.3}
+\section{Reuse}
+
+\begin{frame}{A published tariff prices a cached read at a tenth of fresh input}
+  \centering
+  {\small\textbf{Model pricing}, per million tokens (excerpt)}\\[0.2cm]
+  {\renewcommand{\arraystretch}{1.5}\normalsize
+  \begin{tabular}{@{}lccc@{}}
+    \toprule
+    \textbf{Model} & \textbf{Fresh input} & \textbf{Cached input} & \textbf{Output}\\
+    \midrule
+    Claude Sonnet 4.5 & \$3 & \colorbox{figgreen!15}{\textbf{\$0.30}} & \$15\\
+    Claude Sonnet 5.5 & \$2 & \colorbox{figgreen!15}{\textbf{\$0.10}} & \$10\\
+    \bottomrule
+  \end{tabular}}\\[0.4cm]
+  {\small The first row is the chapter's tariff: \$3 fresh, \$0.30 cached, \$15 output.\\[0.1cm]
+  The newer row discounts cached reads to \textbf{5\%} of fresh input.}
+  \mlsyscredit{Anthropic, ``Pricing,'' platform.claude.com/docs/en/about-claude/pricing, retrieved 2026-10-19 (``Base input tokens'' and ``Cache hits and refreshes'' columns, relabeled; the cache-write columns omitted).}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Pricing prefix reuse starts with a real provider tariff, shown in this Anthropic excerpt (retrieved 2026-10-19, with the 1.25$\times$ five-minute cache-write rate, the price to store a new prefix, omitted). Anthropic's Claude Sonnet 4.5 bills \$3 per million fresh input tokens, \$0.30 for cached reads (10 percent of fresh), and \$15 for output, anchoring the worked calculations across this lecture. Anthropic's newer Claude Sonnet 5.5 cuts cached reads further to \$0.10 against \$2 fresh, or 5 percent. Recall from Lectures 2 and 5 that servers reuse resident key-value attention state instead of recomputing prefill, which is why providers discount exact cached prefixes.
+
+    \notecue{Watch for}{API tariffs change frequently; treat prices as inputs and recompute every payback threshold whenever tariffs move.}
+
+    \notecue{Next}{Slide 13 applies this tariff to a 30-turn repair trajectory to price prefix caching and cache misses.}
+  }
+\end{frame}
+
+\begin{frame}{Prefix caching cuts the 30-turn bill 5.6$\times$; the quadratic term stays}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=4.2cm,keepaspectratio]{resend_step}{2}\\[0.05cm]
+  {\small Cached re-reads are still 50.8\% of the cached bill. If 10\% of the prefix misses, the bill rises 45.7\%.}
+  \mlsyscredit{Agent Economics, Napkin Math 19.2: 8,000-token first prompt, 1,500 appended per turn, 200 output tokens per call (hypothetical). Derived.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Does pricing cached reads at a tenth of fresh input eliminate Lecture 2's quadratic append-only resend bill? Napkin Math 19.2 tests a 30-turn trajectory starting from an 8,000-token initial prompt with +1,500 tokens appended per turn and 200 output tokens per call. The gray bars resend every token uncached, sending 892,500 input tokens for \$2.768. The blue bars then add ideal prefix caching, where only 51,500 tokens bill fresh and the rest bill at 10 percent, cutting the bill 5.6 times to \$0.497. Yet cached re-reads still grow quadratically at a tenth the slope and make up 50.8 percent of the cached bill. Placing a changing timestamp at the front of the prompt breaks reuse on every call, and even a 10 percent prefix miss adds \$0.227, or +45.7 percent.
+
+    \notecue{Watch for}{Prefix caching lowers the invoice without changing the tokens the model reads or its acceptance rate.}
+
+    \notecue{Next}{Slide 14 computes how many remaining calls compaction requires to repay its cache-invalidation cost.}
+  }
+\end{frame}
+
+\begin{frame}{Compaction pays only if enough calls remain to repay it}
+  \centering
+  \safeimg[width=0.92\textwidth,height=4.15cm,keepaspectratio]{payback.pdf}\\[0.02cm]
+  {\small $n^\star = 1 + \left\lceil \dfrac{p_{\text{out}}K_{\text{sum}} + p_{\text{in}}S_c}{p_{\text{cache}}(S - S_c)} \right\rceil$}\enspace{\footnotesize ($p$: \$15/\$3/\$0.30/M;\ $K_{\text{sum}}{=}1.5\text{k}$;\ $S{=}30.5\text{k}{\to}S_c{=}12\text{k}$)}\\[0.02cm]
+  {\footnotesize Upfront $\$0.0225+\$0.0360=\$0.0585$; saves $\$0.00555$/call at 10\% cache $\Rightarrow n^\star{=}12$ (23 at 5\%).}
+  \mlsyscredit{Agent Economics, \S19.3.2 and Napkin Math 19.3 (hypothetical; tariff of Napkin Math 19.2). Curves and payback (derived).}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Because cached re-reads still grow quadratically, teams look to Lecture 4's history compaction to trim bills too. Rewriting the prefix forces a cache miss on the next call (Napkin Math 19.3). Summarizing $S = 30.5\text{k}$ tokens to $S_c = 12\text{k}$ costs 1,500 output tokens at \$15/M (\$0.0225) plus 12k fresh tokens at \$3/M (\$0.0360), totaling \$0.0585 upfront. At 10 percent cache pricing, each later call saves 18.5k cached tokens (\$0.00555/call). Because the first remaining call takes the miss, only $n - 1$ calls earn that saving, giving the $1 +$ in $n^\star$ (14 saving calls out of 15). The blue curve crosses zero at $n^\star = 12$, saving 1.92 cents at 15 calls. Holding \$3/\$15 fresh-and-output rates fixed with Slide 12's 5 percent cache ratio (\$0.15/M) halves per-call savings at the same upfront cost, moving orange break-even to $n^\star = 23$ and losing 1.96 cents at 15 calls. This payback prices money alone; Lecture 4 governs compacting for context limits.
+
+    \notecue{Watch for}{A summary that drops a key constraint and reduces acceptance erases any token saving.}
+
+    \notecue{Next}{Slide 15 compares sequential retries, parallel bursts, and one strong call per accepted task.}
+  }
+\end{frame}
+
+\begin{frame}{Estimate: retry cheap, or call strong once?}
+  \mlsysactivity{Estimate}{4 min}
+  \begin{columns}[T]
+    \begin{column}{0.40\textwidth}
+      \begin{mlsyscard}[top=0.10em,bottom=0.10em]{mlsysaccent}
+        \footnotesize\textbf{Given}\\[0.02cm]
+        Cheap: $p = 0.30$, \$0.10, up to 5 tries\\
+        Strong: $p = 0.70$, \$0.40, one try\\
+        Attempts independent
+      \end{mlsyscard}\par\vspace{0.05cm}
+      {\footnotesize Cost per accepted task: retry until pass, 5 in parallel, or strong once?}\par\vspace{0.08cm}
+      \uncover<3->{\begin{tikzpicture}[font=\footnotesize]
+        \node[anchor=west] at (0,0.88) {Sequential};
+        \fill[figgreen!75] (1.65,0.75) rectangle (2.92,1.01);
+        \node[anchor=west, text=figgreen!80!black] at (2.98,0.88) {\textbf{\$0.333}};
+        \node[anchor=west] at (0,0.48) {Strong};
+        \fill[figsky!75] (1.65,0.35) rectangle (3.83,0.61);
+        \node[anchor=west, text=figsky!85!black] at (3.89,0.48) {\textbf{\$0.571}};
+        \node[anchor=west] at (0,0.08) {5 parallel};
+        \fill[figred!70] (1.65,-0.05) rectangle (3.94,0.21);
+        \node[anchor=west, text=figred] at (4.00,0.08) {\textbf{\$0.601}};
+      \end{tikzpicture}}
+    \end{column}
+    \begin{column}{0.56\textwidth}
+      \small
+      \wstep{2}{Coverage $1 - 0.7^{5} = 83.2\%$; mean attempts $0.832/0.3 = 2.773$}
+      \wstep{2}{Sequential: $c/p = 0.10/0.30 =$ \textbf{\textcolor{figgreen}{\$0.333}} per accepted task}
+      \wstep{3}{Parallel batch: $5 \times 0.10 / 0.832 =$ \textbf{\$0.601}, 1.8$\times$ more}
+      \wstep{3}{Strong single call: $0.40/0.70 =$ \textbf{\$0.571}}
+      \uncover<3->{\footnotesize\textcolor{midgray}{With early stopping, the cap changes coverage and leaves cost per accepted task unchanged.}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Agent Economics, \S19.3.3 and Napkin Math 19.4 (hypothetical). Derived.}
+  \note{%
+    \mlsysnotemeta{4 min}{Core}%
+    Retries instead buy extra attempts for acceptance. Napkin Math 19.4 compares a cheap model ($p = 0.30$, \$0.10, up to 5 independent tries) against one strong call ($p = 0.70$, \$0.40). Compute cost per accepted task for sequential retries, 5 parallel tries, and one strong call.
+
+    \notecue{Check}{Sequential early stopping reaches $1 - 0.7^{5} = 83.2\%$ coverage. Under independent tries, mean attempts equal coverage over $p$ ($0.832/0.3 = 2.773$, \$0.277/task), so coverage cancels out, leaving $c/p =$ \$0.10/0.30 = \$0.333 at any cap; a tempting error assumes the cap changes cost per accepted task, not just coverage. Parallel tries cost 5 $\times$ \$0.10/0.832 = \$0.601 (1.8$\times$ higher), justified only by deadlines. One strong call costs \$0.40/0.70 = \$0.571 (70 percent coverage). Larger reasoning budgets (extra hidden thinking tokens) obey the same rule, paying only when acceptance rises proportionally faster than attempt cost.}
+
+    \notecue{Watch for}{Correlated failures break independence on hard tasks. Lecture 3's 300-task repair data (Brown et al., 2024) hit 39 percent at 16 samples (16 percent once, 94 percent independent), pushing cost above \$0.333.}
+
+    \notecue{Teach}{Give pairs two minutes before revealing the solutions.}
+
+    \notecue{Next}{With reuse and retries priced, Slide 16 opens Segment 3 on speedups and cascades.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: SPEED AND ROUTING
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Segment 3 shifts from token pricing to latency and model routing, answering where faster inference actually shortens an episode and which model should run in a cascade.
+
+  \notecue{Next}{Slide 17 poses a prediction on how much a 4$\times$ faster model accelerates a 312-second repair episode.}
+}
+\mlsysdivider{Where does faster inference pay, and which model should run?}{Agent Economics, \S19.4 and \S19.5}
+\section{Speed}
+
+\begin{frame}{Predict: what does a 4$\times$ faster model buy?}
+  \mlsysactivity{Predict}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.79\textwidth}
+      \centering
+      \mlsyssteps[width=\textwidth,height=3.9cm,keepaspectratio]{waterfall_step}{4}\\[0.05cm]
+      {\small Model calls take 29.25 s of a 312.40 s episode. Episode speedup?}\\[0.08cm]
+      {\normalsize\choice{A}{4$\times$}\quad\choice{B}{about 2$\times$}\quad\answerat{2}{C}{about 1.1$\times$}}
+    \end{column}
+    \begin{column}{0.19\textwidth}
+      \centering\safeimg[width=\textwidth,height=2.7cm,keepaspectratio]{gene-amdahl.jpg}\\[0.05cm]
+      {\footnotesize Gene Amdahl, 2008}\\[0.15cm]
+      \uncover<2->{\footnotesize Critical-path acceleration ceiling: $1/(1-f) = 1.10\times$ at $f = 9.4\%$}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Agent Economics, \S19.4.2, Napkin Math 19.5 and its waterfall figure (hypothetical episode), redrawn. Photo: Perry Kivolowitz, CC BY 3.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Faster serving feels obvious for deadlines, yet most time sits elsewhere. In Napkin Math 19.5's 312.40 s serial repair episode, required tests take 245.60 s, sandbox and snapshot work takes 37.35 s, and runtime setup takes 0.20 s, leaving 29.25 s (9.4 percent) for model calls. Predict A, B, or C for a 4$\times$ faster model before reading on.
+
+    \notecue{Check}{The answer is C, about 1.1$\times$. By Lecture 18's Amdahl's law, a 4$\times$ faster model yields 290.46 s, saving 21.94 s (1.08$\times$). C holds because 90.6 percent sits outside model calls; a tempting answer is A, applying 4$\times$ everywhere. Next, 3.29$\times$ speculative decoding (draft-assisted generation) gives 292.05 s (1.07$\times$). An instant model hits the 283.15 s ceiling ($1/(1-0.094) = 1.10\times$), while halving test time saves 122.8 s and cuts sandbox leases.}
+
+    \notecue{Watch for}{Compute this ceiling from a baseline profile before buying faster serving, and recompute critical paths on traces with concurrent branches (Lecture 14).}
+
+    \notecue{Teach}{Have the class vote A, B, or C before revealing the remaining waterfall bars.}
+
+    \notecue{Next}{Slide 18 checks the break-even for speculative decoding and how batch load erodes it.}
+  }
+\end{frame}
+
+\begin{frame}{Speculative decoding pays only when accepted drafts beat drafting}
+  \begin{columns}[c]
+    \begin{column}{0.46\textwidth}
+      \centering
+      {\LARGE $S_{\text{spec}} = \dfrac{m+1}{\gamma r + 1}$}\\[0.4cm]
+      {\normalsize Faster only if $m > \gamma r$}\\[0.2cm]
+      {\small $\gamma = 5$, $r = 0.08$: break-even at $m = 0.4$}
+    \end{column}
+    \begin{column}{0.51\textwidth}
+      \centering
+      \begin{tabular}{@{}cc@{}}
+        \textcolor{figgreen}{\textbf{$m = 3.6$}} & \textcolor{figred}{\textbf{$m = 0.3$}}\\[0.15cm]
+        {\Huge\textbf{\textcolor{figgreen}{3.29$\times$}}} & {\Huge\textbf{\textcolor{figred}{0.93$\times$}}}\\[0.1cm]
+        {\footnotesize decode speed} & {\footnotesize decode speed}\\[0.2cm]
+        {\small episode 292.05 s} & {\small episode 314.65 s}
+      \end{tabular}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Agent Economics, \S19.4.4 and equation 3 (hypothetical draft rates; Leviathan et al. 2023; Chen et al. 2023). Derived.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Optional}%
+    Even inside decode, speculative decoding can backfire. In 2023, Leviathan et al. and Chen et al. formalized it by pairing a small draft model proposing $\gamma$ tokens, each costing fraction $r$ of one target decode step, with a target model verifying all $\gamma$ in one pass while keeping its output distribution. Because that pass emits one bonus token beyond the $m$ accepted drafts and approximates one target step under memory-bandwidth-bound decoding, Equation 3 gives $S_{\text{spec}} = (m+1)/(\gamma r + 1)$, speeding decode only when $m > \gamma r$. At $\gamma = 5$ and $r = 0.08$, break-even is $m = 0.4$. At $m = 3.6$, decode reaches 3.29$\times$ (episode 292.05 s, 1.07$\times$); at $m = 0.3$ on hard reasoning, decode slows to 0.93$\times$ (314.65 s). Heavy batch load makes verification compute-bound, so checking $\gamma$ tokens no longer costs one target step.
+
+    \notecue{Watch for}{Draft acceptance rate is a serving metric and implies nothing about task acceptance.}
+
+    \notecue{Teach}{Cut this slide first in a 50-minute class, noting speculative decoding pays only when accepted drafts beat draft overhead, and move to Slide 19.}
+
+    \notecue{Next}{Slide 19 examines real FrontierSWE V2 data showing why list price is a poor routing proxy.}
+  }
+\end{frame}
+
+\begin{frame}{Price is a poor guide to score on long software tasks}
+  \centering
+  \safeimg[width=0.92\textwidth,height=4.4cm,keepaspectratio]{frontierswe.pdf}\\[0.05cm]
+  {\small 19 configurations: \$9 to \$1,030 per trial. The top score costs 10$\times$ the runner-up for 3 points; a median run-to-run spread is 21 points.}
+  \mlsyscredit{FrontierSWE V2 leaderboard (frontierswe.com), 34 tasks, 5 trials each, 20-hour budget per trial; via Epoch AI Benchmarking Hub and MLSysIM. Ratios derived.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    When faster serving hits the critical-path floor, the next question is which model should attempt each task at all. Before designing a router, test whether spending more per trial buys a reliable score gain. Measurements from the FrontierSWE V2 leaderboard, a public benchmark evaluating 19 configurations across 34 long-horizon software tasks with 5 trials each and a 20-hour budget per trial where runs lasted 1 to 19 hours, show how loosely price tracks score. Mean trial costs span \$9 to \$1,030 on a logarithmic scale, and vertical bars mark worst-to-best trial spread. The top scorer spends 10 times as much per trial as the runner-up to gain 3 points, while the median run-to-run spread is 21 points. For routing, neither model price nor a headline benchmark predicts conditional acceptance on the specific tasks sent to a tier.
+
+    \notecue{Watch for}{The horizontal axis plots cost per trial; dividing by acceptance rate reorders several configurations.}
+
+    \notecue{Next}{Slide 20 walks through a three-tier model cascade achieving a 6.3-fold cost cut via early verified exits.}
+  }
+\end{frame}
+
+\begin{frame}{A cascade saves money only through its early exits}
+  \centering
+  \mlsyssteps[width=\textwidth,height=5.1cm,keepaspectratio]{cascade_step}{3}\\[0.06cm]
+  {\footnotesize\textcolor{midgray}{Real routers: RouteLLM (Ong et al., 2025, $>$85\% cut on MT-Bench); FrugalGPT (Chen et al., 2023).}}
+  \mlsyscredit{Agent Economics, \S19.5.1, NM 19.6 (hypothetical, 100k tasks; derived); Ong et al. 2025; Chen et al. 2023.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Because price barely tracks score, sending every task to a frontier model overpays on routine edits. A model cascade tries a cheap tier first and escalates only failures, an architecture FrugalGPT (Chen et al., 2023) formalized for language model APIs alongside learned preference routers such as RouteLLM (Ong et al., 2025, $>85\%$ cut on the MT-Bench benchmark). Under one shared verifier check, Napkin Math 19.6 routes 100,000 code-editing tasks across three tiers. Tier 1 exits 60,000 tasks (60 percent) and passes 40,000 to tier 2, which exits 28,000 (70 percent) and passes 12,000 to frontier, where 11,400 exit (95 percent) and 600 remain. Total spend is \$992 for 99,400 accepted tasks (\$0.00998 each) versus \$6,100 for 97,000 direct frontier tasks (\$0.06289 each, 6.3 times higher), driven by tier-1 exits. Tasks escalated through all tiers pay every check in series, taking 6.75 s versus 4.90 s direct (mean 1.72 s), so urgent tasks route straight to frontier.
+
+    \notecue{Watch for}{Because later tiers receive a harder filtered remainder, measure conditional acceptance rather than copying full-workload benchmarks.}
+
+    \notecue{Next}{Slide 21 diagnoses how weakening tier 1's check erases the entire cascade saving.}
+  }
+\end{frame}
+
+\begin{frame}{Diagnose: when does a cheaper check cost more?}
+  \mlsysactivity{Diagnose}{3 min}
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+      \small A team replaces tier 1's test suite with a lint check. The cascade log shows the same exits at lower cost.\\[0.14cm]
+      Measured later: \textbf{0.9\%} of tier-1 exits break an independent check, and each costs \textbf{\$10} to fix in production.\\[0.14cm]
+      {\normalsize Is the cascade still cheaper than direct frontier?}\par\vspace{0.14cm}
+      \uncover<2->{\begin{tikzpicture}[font=\footnotesize]
+        \node[anchor=west] at (0,0.72) {Cascade};
+        \fill[figviolet!75] (1.45,0.56) rectangle (2.10,0.88);
+        \fill[figred!75] (2.10,0.56) rectangle (5.65,0.88);
+        \node[text=white] at (3.88,0.72) {\textbf{+\$0.054 harm (\$0.0643)}};
+        \node[anchor=west] at (0,0.22) {Direct};
+        \fill[figsky!75] (1.45,0.06) rectangle (5.56,0.38);
+        \node[text=white] at (3.50,0.22) {\textbf{\$0.0629}};
+      \end{tikzpicture}}
+    \end{column}
+    \begin{column}{0.41\textwidth}
+      \uncover<2->{\begin{mlsyscard}{figred}\small
+      Harm: $60{,}000 \times 0.009 \times \$10 = \$5{,}400$\\[0.05cm]
+      Cascade: $(\$992 + \$5{,}400) / 99{,}400 = \mathbf{\$0.06431}$\\[0.05cm]
+      Direct frontier: \textbf{\$0.06289}\\[0.08cm]
+      \footnotesize The \$0.053 saving per accepted result is gone.
+      \end{mlsyscard}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Agent Economics, \S19.5.2 and \S19.10 (fallacy: a cheap first tier makes savings independent of its check). Derived.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Cascade savings assume every tier faces one shared verifier. Testing the cascade fallacy (\S19.10), a team replaces tier 1's tests with a lint check, keeping logged exits intact while 0.9 percent of tier-1 exits break production at \$10 each. Is the cascade still cheaper than direct frontier?
+
+    \notecue{Check}{No. Because 0.9 percent is the defect share among accepted tier-1 exits (one minus Lecture 3's verifier precision), multiplying by the 60 percent exit rate (60,000 exits) gives 540 broken results (0.54 percent of all tasks), adding 60,000 $\times$ 0.009 $\times$ \$10 = \$5,400. Cascade cost rises to (\$992 + \$5,400)/99,400 = \$0.06431 per accepted result, above direct frontier's \$0.06289, erasing the \$0.053 saving; a tempting error trusts logged exits alone. Segment 3 establishes that speedups pay on the critical path and cascades pay only under one shared check.}
+
+    \notecue{Watch for}{Never assign a weaker check to a cheaper tier, and keep catastrophic harms behind hard authority limits regardless of expected value.}
+
+    \notecue{Teach}{Give pairs two minutes to compute \$0.06431 versus \$0.06289 before revealing the harm.}
+
+    \notecue{Next}{Slide 22 opens Segment 4 on sizing shared server capacity, quotas, and queueing for target goodput.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: CAPACITY
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  So far we priced one task at a time. Segment 4 asks how much capacity a fleet needs for a target goodput across shared model servers, sandboxes, rate limits, and reviewers.
+
+  \notecue{Next}{Slide 23 defines trajectory goodput and shows how an acceptance drop saturates fleet quotas.}
+}
+\mlsysdivider{How much capacity does a goodput target need?}{Agent Economics, \S19.6}
+\section{Capacity}
+
+\begin{frame}{Goodput, accepted tasks per minute, sets the admission rate}
+  \begin{columns}[c]
+    \begin{column}{0.36\textwidth}
+      \centering\mlsysphoto[width=\textwidth,height=3.6cm,keepaspectratio]{datacenter-server-racks.jpg}\\[0.05cm]
+      {\footnotesize Model servers, sandboxes, and quotas are separate pools.}
+    \end{column}
+    \begin{column}{0.61\textwidth}
+      \small
+      \wstep{1}{\textbf{Goodput} $\mathcal{G}$: distinct tasks accepted per minute. Calls and tokens count work; $\mathcal{G}$ counts accepted outcomes.}
+      \wstep{1}{At acceptance $\alpha$, admit $\lambda = \mathcal{G}/\alpha$ trajectories per minute.}
+      \wstep{2}{Admit 1 a minute (20 min, 60 calls each): $L = \lambda W =$ \textbf{20} present; 60 calls/min of 30,000 tokens use \textbf{90\%} of a 2M quota}
+      \wstep{3}{Acceptance falls 10\%, $\mathcal{G}$ held: demand rises to \textbf{\textcolor{figred}{100\%}} of the quota}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Agent Economics, \S19.6.1 and Napkin Math 19.7 (hypothetical fleet). Derived. Photo: Carl Lender, CC BY 2.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Sizing a fleet starts with the deliverable it must sustain rather than raw request counts. Definition 19.3 defines trajectory goodput $\mathcal{G}$ as distinct tasks accepted under one contract per unit time, while token and call rates count work. Delivering goodput $\mathcal{G}$ at acceptance $\alpha$ requires an admission rate $\lambda = \mathcal{G}/\alpha$, because retries on one ticket add zero goodput. Napkin Math 19.7 then sizes a fleet using Lecture 5's Little's law. Admitting 1 twenty-minute trajectory per minute keeps $L = \lambda W = 20$ concurrent trajectories active, which (at 60 calls per trajectory, or 3 calls/min per active trajectory) send 60 calls/min of 30,000 quota tokens, or 1.8M tokens/min. That uses 90 percent of a 2M quota and caps admission at 1.11/min. Holding $\mathcal{G}$ fixed while $\alpha$ drops 10 percent relative to itself scales admission as $1/\alpha$ and drives demand directly to 100 percent quota saturation.
+
+    \notecue{Watch for}{Any model or prompt change that reduces acceptance is simultaneously a fleet capacity change.}
+
+    \notecue{Next}{Slide 24 checks how real provider rate-limit contracts differ on whether cached reads consume quota.}
+  }
+\end{frame}
+
+\begin{frame}{Quota rules differ by contract, so read the actual one}
+  \begin{columns}[c]
+    \begin{column}{0.55\textwidth}
+      \begin{mlsyscard}{midgray}
+      \begin{logblock}[10]
+        For most Claude models, \colorbox{figgreen!15}{only uncached input tokens} count toward your ITPM rate limits.
+      \end{logblock}
+      \end{mlsyscard}
+      \vspace{0.15cm}
+      \small Under this contract, caching also raises the admission ceiling.
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \centering
+      \begin{tikzpicture}[font=\footnotesize]
+        \node[anchor=west, font=\small\bfseries] at (0,2.55) {Combined TPM};
+        \fill[figamber!70] (0,1.75) rectangle (1.95,2.25); \fill[figsky!60] (1.95,1.75) rectangle (3.9,2.25); \fill[figviolet!55] (3.9,1.75) rectangle (5.85,2.25);
+        \node at (0.975,2.0) {uncached}; \node at (2.925,2.0) {cached}; \node at (4.875,2.0) {output};
+        \node[anchor=west, font=\small\bfseries] at (0,1.15) {This contract (ITPM)};
+        \fill[figamber!70] (0,0.35) rectangle (1.95,0.85); \draw[figsky, dashed, line width=0.8pt] (1.95,0.35) rectangle (3.9,0.85);
+        \node at (0.975,0.6) {uncached}; \node[text=figsky] at (2.925,0.6) {not counted};
+      \end{tikzpicture}\\[0.2cm]
+      {\footnotesize Shaded: what counts toward the limit}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Anthropic, ``Rate limits,'' platform.claude.com/docs/en/api/rate-limits, \S Cache-aware ITPM, retrieved 2026-10-19 (excerpt, one sentence). ITPM: input tokens per minute.}
+  \note{%
+    \mlsysnotemeta{1 min}{Optional}%
+    Slide 23 assumed every token counts equally against the token quota, so caching cut bills without raising admission ceilings. Whether that holds depends on the provider's contract, shown in this Anthropic rate-limit excerpt (retrieved 2026-10-19). Combined tokens-per-minute (TPM) limits count uncached input, cached reads, and output together. By contrast, Anthropic's cache-aware input-tokens-per-minute (ITPM) limit counts only uncached input for most models, so prefix caching lowers both spend and Slide 23's 90 percent quota load.
+
+    \notecue{Watch for}{Rate limits vary in time windows and units (requests, tokens, connections), so align admission control to the actual contract verified against production traces.}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide, note that some provider rate limits exclude cached reads so caching can raise admission ceilings, and move directly to real GPU batching latency on Slide 25.}
+
+    \notecue{Next}{Slide 25 shows measured multi-GPU serving trade-offs between server throughput and per-user token latency.}
+  }
+\end{frame}
+
+\begin{frame}{Filling a server raises throughput and slows every user}
+  \begin{columns}[c]
+    \begin{column}{0.50\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.3cm,keepaspectratio]{inferencex.pdf}
+    \end{column}
+    \begin{column}{0.47\textwidth}
+      \small Measured: one 8-GPU server, one model, concurrency 4 to 64.\\[0.2cm]
+      16$\times$ the users gives \textbf{5.1$\times$} the tokens per GPU; each user slows from \textbf{102} to \textbf{32 tokens/s} (9.8 to 31.5 ms/token).\\[0.2cm]
+      {\footnotesize A trajectory pays that wait on every serial call.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{SemiAnalysis InferenceX (github.com/SemiAnalysisAI/InferenceX), DeepSeek-R1 FP8, 1,024 in and 1,024 out, 8$\times$ H200, SGLang, run of 2026-05-20, via MLSysIM. Ratios derived.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    Even inside a quota, packing more concurrent trajectories onto one server trades hardware efficiency against per-trajectory speed. These measurements come from the SemiAnalysis InferenceX serving benchmark, running DeepSeek-R1 FP8 on 8$\times$ NVIDIA H200 GPUs with the SGLang serving engine in May 2026, using 1,024 input and 1,024 output tokens. Sweeping concurrency from 4 to 64 users raises operator efficiency, as 16$\times$ as many users yield 5.1$\times$ as many tokens/s per GPU. At the same time, per-user throughput on the inverted horizontal axis falls from 102 to 32 tokens/s, whose reciprocal raises per-user time per token from 9.8 ms to 31.5 ms. Although the server operator sees lower cost per token as utilization climbs, every agent pays that slowdown across every serial call while keeping sandboxes and context pinned.
+
+    \notecue{Watch for}{These measurements isolate batching inside one server without an arrival queue in front; Slide 26 adds queueing delay, which pushes in the same direction.}
+
+    \notecue{Next}{Slide 26 poses a prediction on how steeply queueing wait rises when server utilization climbs from 70 to 90 percent.}
+  }
+\end{frame}
+
+\begin{frame}{Predict: from 70\% to 90\% busy, how much wait?}
+  \mlsysactivity{Predict}{3 min}
+  \begin{columns}[c]
+    \begin{column}{0.38\textwidth}
+      \centering\safeimg[width=\textwidth,height=2.6cm,keepaspectratio]{checkout-queue.jpg}\\[0.1cm]
+      {\footnotesize $\mathbb{E}[W] \approx \dfrac{c_a^2 + c_s^2}{2}\,\dfrac{\rho}{1-\rho}\,\mathbb{E}[S]$}\\[0.05cm]
+      {\footnotesize $c_a^2{=}2,\ c_s^2{=}4$; $\rho$: utilization; $\mathbb{E}[S]{=}1\text{ s}$}
+    \end{column}
+    \begin{column}{0.59\textwidth}
+      \centering
+      \mlsyssteps[width=\textwidth,height=3.9cm,keepaspectratio]{kingman_step}{2}\\[0.03cm]
+      {\small\choice{A}{1.3$\times$}\quad\choice{B}{2$\times$}\quad\answerat{2}{C}{about 4$\times$}}\\[0.03cm]
+      \uncover<2->{\footnotesize 28.6\% more throughput costs 3.9$\times$ the wait.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Agent Economics, \S19.6.2, equation 5 (Kingman 1961) and Napkin Math 19.8 ($c_a^2 = 2$, $c_s^2 = 4$, hypothetical). Derived. Photo: Gerald England, CC BY-SA 2.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    An arrival queue amplifies delay further. Kingman's heavy-traffic approximation (1961, equation 5, Napkin Math 19.8) estimates single-server mean queue wait as burstiness $(c_a^2 + c_s^2)/2$ times $\rho/(1-\rho)$ times mean service $\mathbb{E}[S]$, where $c_a^2$ and $c_s^2$ are squared coefficients of variation measuring interarrival and service variability. With $c_a^2 = 2, c_s^2 = 4$ (burstiness 3) and $\mathbb{E}[S] = 1\text{ s}$, predict A, B, or C from 70 to 90 percent utilization.
+
+    \notecue{Check}{C, about 4$\times$. Moving from 70 to 90 percent buys 28.6 percent more throughput yet multiplies mean wait 3.9 times (7 s to 27 s), raising \$0.002/s holding from \$0.014 to \$0.054 per call because $\rho/(1-\rho)$ surges near saturation; a tempting answer, A, scales linearly. Over 30 serial calls, hitting at least one 99th-percentile wait reaches $1 - 0.99^{30} = 26\%$ (Lecture 1's horizon compounding). Across Segment 4, capacity scales with goodput over acceptance, and high utilization is paid in waiting.}
+
+    \notecue{Watch for}{Kingman approximates a single-server mean (pools need pool models or simulating recorded traces); halving burstiness halves wait more cheaply than adding servers.}
+
+    \notecue{Teach}{Vote A, B, or C before revealing the curve.}
+
+    \notecue{Next}{Slide 27 finds the utilization break-even where owning dedicated capacity beats API rental.}
+  }
+\end{frame}
+
+\begin{frame}{Owning capacity wins only above the break-even load}
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.7cm,keepaspectratio]{breakeven.pdf}
+    \end{column}
+    \begin{column}{0.41\textwidth}
+      \uncover<2->{\footnotesize $u^\star = \dfrac{F}{3600\,R\,(P_{\text{eff}} - v)}$\\[0.08cm]
+      {\footnotesize $F$: \$28/h;\ $R$: 1,200 out/s;\ $v$: \$2/M;\ 5 in : 1 out (\$3/\$0.30/\$15)}\\[0.08cm]
+      80\% cached: $P_{\text{eff}} = \$19.2$/M, $u^\star = 37.7\%$; at 52\%, owning saves \$10.64/h\\[0.05cm]
+      No caching: $P_{\text{eff}} = \$30$/M, $u^\star = 23.1\%$}\par\vspace{0.12cm}
+      \centering\mlsysphoto[width=0.78\textwidth,height=1.45cm,keepaspectratio]{google-datacenter-dalles-substation.jpg}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Agent Economics, \S19.6.3, eq.~6, NM 19.9 (hypothetical; Armbrust et al. 2010); derived. Photo: Visitor7, CC BY-SA 3.0, Commons.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Optional}%
+    Once latency headroom is set, a team decides between renting API tokens and owning dedicated servers. Extending Armbrust et al.'s (2010) cloud rent-versus-own trade-off, where fixed hardware bills even when idle, equation 6 (Napkin Math 19.9) solves for break-even load. With fixed capacity $F = \$28/\text{h}$, reference rate $R = 1{,}200\text{ out/s}$, marginal cost $v = \$2/\text{M}$, and a 5:1 input/output ratio at \$3/\$0.30/\$15, 80 percent caching gives an effective API price of \$19.2/M output and $u^\star = 37.7\%$. At 52 percent load, 2,246,400 out/h costs \$43.13 via API versus \$32.49 owned, saving \$10.64/h. Without caching (\$30/M), the crossing drops to 23.1 percent because provider cache discounts weaken ownership.
+
+    \notecue{Watch for}{Compare matched capability, privacy, and tail latency, and remember idle off-peak hours still pay fixed capacity costs.}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide, remark that owning capacity pays only above a utilization break-even, and move straight into Segment 5.}
+
+    \notecue{Next}{Slide 28 opens Segment 5 on enforcing task spending caps across children and pricing full architectures.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: BUDGETS AND DESIGNS
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Capacity bounds the fleet. Segment 5 enforces spending limits within one task and its children, then prices whole architectures including human fallback.
+
+  \notecue{Next}{Slide 29 inspects real agent code showing why checking spend after each call lets runs exceed their budget.}
+}
+\mlsysdivider{How does a spending limit hold, and which design pays?}{Agent Economics, \S19.7 to \S19.9}
+\section{Budgets}
+
+\begin{frame}[fragile]{A limit checked after the charge cannot stop the charge}
+  \begin{columns}[c]
+    \begin{column}{0.60\textwidth}
+      \begin{logblock}[9]
+        def \_update\_stats(self, *, ..., cost: float):\\
+        \ind{4}...\\
+        \colorbox{figred!15}{\textbf{1}}\ \ind{1}\textcolor{figred}{\textbf{self.stats.instance\_cost += cost}}\\
+        \ind{4}...\\
+        \colorbox{figviolet!15}{\textbf{2}}\ \ind{1}\textcolor{figviolet}{\textbf{if 0 < self.config.per\_instance\_cost\_limit}}\\
+        \ind{10}\textcolor{figviolet}{\textbf{< self.stats.instance\_cost:}}\\
+        \ind{8}raise InstanceCostLimitExceededError(msg)
+      \end{logblock}
+      \vspace{0.2cm}
+      {\small \textcolor{figred}{\textbf{1}} charge first, \textcolor{figviolet}{\textbf{2}} check after.}
+    \end{column}
+    \begin{column}{0.37\textwidth}
+      \small A 2024 run of this agent capped each task at \$4. Of its 500 tasks, \textbf{90} ended above \$4, the highest at \textbf{\$4.20}.\\[0.2cm]
+      \uncover<2->{\begin{mlsyscard}{mlsysaccent}\small Reserve a bound $\bar c$ before dispatch:\\ settled $+$ reserved $\le$ budget\end{mlsyscard}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{SWE-agent, sweagent/agent/models.py, commit 3ea751c (excerpt, wrapped). \$4 cap: Kapoor et al., ``AI Agents That Matter,'' 2024, p.~1. Run A costs via MLSysIM; counts (derived).}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Why do simple spending caps fail in practice? In SWE-agent's real cost check (models.py, commit 3ea751c, default per-task cap \$3), the harness increments instance\_cost first and checks per\_instance\_cost\_limit afterward, so the check can stop only the next call. In Run A under a \$4 cap, reported in Kapoor et al. (2024), Lecture 13's cost-accuracy evaluation study, 90 of 500 trajectories finished above \$4, peaking at \$4.20, and stayed close only because individual calls were small. Recall from Lecture 10's bounded-liability admission rule, which extends to agent trees, that before dispatch the runtime must reserve an enforceable upper bound $\bar{c}$ covering maximum completion, hidden reasoning tokens, and undiscounted input when caching is not guaranteed, so settled plus reserved spend never exceeds budget and unused funds release only at settlement.
+
+    \notecue{Next}{Slide 30 asks when a parent root may safely reclaim unspent budget from a stopped child.}
+  }
+\end{frame}
+
+\begin{frame}{Predict: when may the root release the money?}
+  \mlsysactivity{Predict}{3 min}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=4.5cm,keepaspectratio]{budget_step}{5}\\[0.05cm]
+  \only<1-3|handout:0>{\small Fuzzing child at its stop: \$0.85 settled, \$1 reserved for a remote job.}%
+  \only<4->{\small A release at local stop would return \$1.65; only \textbf{\$0.65} is free.}
+  \mlsyscredit{Agent Economics, \S19.7.2, table 5, NM 19.10 (hypothetical; derived; Explore: Hierarchical Budget on mlsysbook.ai).}
+  \note{%
+    \mlsysnotemeta{3.5 min}{Core}%
+    Cancellation traps agent trees when remote jobs outlive a stopped child. Napkin Math 19.10 tracks a \$5 repair task whose balances always sum to \$5. Planning settles \$0.042; the root reserves \$1.20 for trace and \$2.50 for a fuzzing child running randomized tests. Trace closes at \$0.38, returning \$0.82. Fuzzing stops locally with \$0.85 settled and \$1.00 reserved for a remote job. Decide how much returns now.
+
+    \notecue{Check}{Zero returns at local stop, because under whole-child settlement the root keeps the child's \$2.50 grant reserved until it closes completely. Even if partial reclamation were allowed, \$0.65 is the tight safe ceiling; a tempting answer is returning \$1.65 at local stop, which would double-spend the \$1.00 promised to the remote job. The final bar settles the late \$0.70 bill, closing the child at \$1.55 and returning \$0.95 (linking Lecture 18's cancellation and Lecture 7's settlement).}
+
+    \notecue{Watch for}{Deduplicate redelivered bills by operation identifier (ID) so settlement runs once.}
+
+    \notecue{Teach}{Pause after trace closes and give pairs two minutes before revealing the final bars.}
+
+    \notecue{Next}{Slide 31 compares a rule rewriter, single frontier call, and three-turn loop with engineer fallback.}
+  }
+\end{frame}
+
+\begin{frame}{Price designs by cost per resolved ticket, human fallback included}
+  \centering
+  \mlsyssteps[width=0.96\textwidth,height=3.4cm,keepaspectratio]{arch_step}{2}\\[0.02cm]
+  {\footnotesize 10,000 upgrades a month; rejects go to a \$35 engineer who resolves 90\%. The loop accepts 81.73\% in 1.711 turns.}\\[0.05cm]
+  \begin{mlsyscard}{midgray}\footnotesize\textbf{Real workload}, pallets/flask \#5493 by dependabot[bot]: \texttt{Bump actions/checkout from 4.1.4 to 4.1.6}\end{mlsyscard}
+  \mlsyscredit{Agent Economics, \S19.8.3, table 7 and Napkin Math 19.11 (hypothetical). Pull request: github.com/pallets/flask/pull/5493 (GitHub API). Derived.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    A spending cap bounds spend, not which design earns its cost. Pricing Lecture 1's workflow-versus-loop trade-off under one contract, Napkin Math 19.11 compares three designs on 10,000 monthly dependency upgrades, like pull request pallets/flask \#5493 by dependabot, a deterministic rewriter bot. A rule rewriter passes 32 percent, a single frontier call 68 percent, and a three-turn small-model loop (conditional rates 55, 42, and 30 percent) passes 81.73 percent in 1.711 turns. Automated spend per pass ranks the rewriter cheapest (\$0.00937). Routing rejections to a \$35 engineer resolving 90 percent flips cost per resolved ticket to \$25.54 for the rewriter (93.2 percent combined resolution, missing a 95 percent floor), \$11.62 for the single call, and \$6.53 for the loop. Each acceptance point avoids \$0.35 of fallback, so another turn pays when conditional pass times \$35 exceeds turn cost. Scaling Slide 14's payback logic to whole tasks (\S19.8.4, Napkin Math 19.12), a \$12,500 model adaptation saving \$0.2212/task repays after 56,510 tasks.
+
+    \notecue{Watch for}{Credit human-routed tickets only under the same acceptance tests.}
+
+    \notecue{Next}{Segment 5 enforced budgets and priced fallback; Slide 32 returns to Slide 2's hook across all four lighthouse workloads.}
+  }
+\end{frame}
+
+% =============================================================================
+% SYNTHESIS AND CLOSE
+% =============================================================================
+\begin{frame}{Back to the hook: each workload is limited by a different term}
+  \centering\footnotesize
+  \renewcommand{\arraystretch}{1.0}
+  \begin{tabular}{@{}lrrrr@{}}
+    \toprule
+    & \textbf{Repair} & \textbf{Research} & \textbf{Remediation} & \textbf{Support}\\
+    \midrule
+    Attempt cost & \$1.50 & \$1.05 & \$20.45 & \$0.65\\
+    Acceptance & 0.40 & 0.60 & 0.70 & 0.85\\
+    $\Ceff$ & \$3.74 & \$1.75 & \$29.21 & \$0.76\\
+    Largest term & sandbox and tools & fan-out tokens & human approval & escalation handoff\\
+    \midrule
+    \multicolumn{5}{@{}l}{\textcolor{figviolet}{\textbf{Savings}}}\\
+    halve token price & 16.6\% & \textbf{42.9\%} & 0.4\% & 2.3\%\\
+    halve largest term & \textbf{30.1\%} & \textbf{42.9\%} & \textbf{48.9\%} & 46.2\%\\
+    10 more points accepted & 20\% & 14.3\% & 12.5\% & \textbf{65.6\%}\\
+    \bottomrule
+  \end{tabular}\\[0.04cm]
+  {\footnotesize Discount cuts one term; acceptance divides all. \textcolor{midgray}{(Repair unrounded: \$1.497/0.40 = \$3.74.)}}
+  \mlsyscredit{Agent Economics, Lighthouse 19.1, table 8 (scenario values; research fan-out from Hadfield et al. 2025). Savings recomputed (derived).}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Returning to why a cheaper model can cost more per finished task, Lighthouse 19.1 (Table 8) puts all four Lecture 1 workloads on one account. Repair averages \$1.50 per attempt (33.2 percent tokens) at 40 percent pass, giving \$3.74 (unrounded \$1.497/0.40); 30-turn sandbox and tool holding limits it, so halving tokens saves 16.6 percent while +10 acceptance points save 20 percent. Research (\$1.05, 85.7 percent tokens, 60 percent pass, \$1.75) is the sole token-bound workload, where halving tokens saves 42.9 percent. Remediation (\$20.45, 70 percent pass, \$29.21) is dominated by human approval, so halving tokens saves 0.4 percent. Support (\$0.65, 85 percent pass, \$0.76) is dominated by \$4 escalations; lifting acceptance +10 points (85 to 95 percent) cuts escalations by two-thirds (15 to 5 percent of attempts), shrinking the numerator while raising the denominator to save 65.6 percent. This resolves the opening hook. The cheap model cut a non-limiting term while hurting acceptance; holding attempt cost fixed, acceptance beats halved token price whenever token share falls below twice the gain over new acceptance (40 percent for repair).
+
+    \notecue{Next}{Slide 33 recaps the five quantified takeaways across the lecture.}
+  }
+\end{frame}
+
+\begin{frame}{Takeaways}
+  \thumbline{thumb_swe_step2.pdf}{Each accepted task carries $(1-\alpha)/\alpha$ failures; a real run cost \$5.10 per resolved task against a \$1.16 survivor average.}\\[0.12cm]
+  \thumbline{thumb_payback.pdf}{Caching cuts the 30-turn bill 5.6$\times$ but keeps the quadratic term; compaction pays after 12 calls at a 10\% cache rate, 23 at 5\%.}\\[0.12cm]
+  \thumbline{thumb_waterfall_step4.pdf}{At 9.4\% model time, no model speedup passes 1.10$\times$. A cascade saves 6.3$\times$ only through early exits under one check.}\\[0.12cm]
+  \thumbline{thumb_kingman_step2.pdf}{Admit goodput over $\alpha$. From 70\% to 90\% utilization, 28.6\% more throughput costs 3.9$\times$ the wait.}\\[0.12cm]
+  \thumbline{thumb_budget_step5.pdf}{Reserve before dispatch, release only at settlement, and price designs per resolved ticket with fallback.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    Across the five segments, every economic rule reduces to a quantitative check. First, each accepted task carries $(1-\alpha)/\alpha$ failures, producing a \$5.10 cohort cost against a \$1.16 survivor average in a real repair run. Second, prefix caching cuts the 30-turn bill 5.6$\times$ while keeping quadratic growth, and compaction repays at 12 calls under a 10 percent cache rate versus 23 at 5 percent. Third, a 9.4 percent model share caps episode speedup at 1.10$\times$, while early verified exits buy a 6.3$\times$ cut in a cascade. Fourth, fleet admission scales as $\mathcal{G}/\alpha$, and Kingman's approximation prices a 3.9$\times$ wait increase from 70 to 90 percent utilization. Fifth, reserve budget before dispatch, release only at settlement, and include human fallback when pricing architectures.
+
+    \notecue{Next}{Slide 34 poses three open economic questions on benchmarks, five-year bottlenecks, and pricing human review.}
+  }
+\end{frame}
+
+\begin{frame}{Open questions}
+  \begin{columns}[c]
+    \begin{column}{0.48\textwidth}
+      \small
+      \begin{itemize}
+        \item Benchmarks rank agents by accuracy. Should they rank by cost per accepted task, and under whose prices?
+        \item Token prices fall 9$\times$ to 860$\times$ a year. Which term limits an agent in five years?
+        \item Human fallback dominates many accounts. How should a team price a reviewer's queue and errors?
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.7cm,keepaspectratio]{hook_step2.pdf}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{The hook's bill: Agent Economics, Napkin Math 19.1 (hypothetical configurations). Derived.}
+  \note{%
+    \mlsysnotemeta{1 min}{Optional}%
+    Alongside Slide 2's hook plot, three open questions remain unsettled in practice. First, consider whether leaderboards should publish tokens, turns, and acceptance so teams can reprice $C_{\text{eff}}$ under their own tariffs, connecting to Lecture 13's discussion of Kapoor et al. Second, ask which non-token term will limit agents in five years after 9$\times$ to 860$\times$ annual token price declines. Third, consider how teams should price human reviewer queues and review errors accurately.
+
+    \notecue{Teach}{Give pairs two minutes to discuss one prompt. For a 50-minute class, skip this slide, noting that benchmark pricing, future bottlenecks, and reviewer queues remain open, and move straight to Slide 35.}
+
+    \notecue{Next}{Slide 35 lists chapter readings, exercises, and classic systems-economics papers.}
+  }
+\end{frame}
+
+\begin{frame}{Read and explore}
+  \footnotesize
+  \begin{itemize}\setlength{\itemsep}{0.05cm}
+    \item \textbf{Read:} Agent Economics, \S19.2 to \S19.9; Checkpoints 19.1 and 19.2; exercises 1 to 9.
+    \item \textbf{Explore:} interactive \emph{Hierarchical Budget} figure on mlsysbook.ai.
+    \item Kapoor et al., \emph{AI Agents That Matter}, 2024: report cost beside accuracy.
+    \item Kingman, \emph{The Single Server Queue in Heavy Traffic}, 1961: three pages on why waiting explodes.
+    \item Dean and Barroso, \emph{The Tail at Scale}, 2013: tails dominate fan-out.
+    \item O'Neil, \emph{The Escrow Transactional Method}, 1986: concurrent reservations on one balance.
+    \item Armbrust et al., \emph{A View of Cloud Computing}, 2010: renting against owning.
+  \end{itemize}
+  \note{%
+    \mlsysnotemeta{0.5 min}{Core}%
+    Read Agent Economics \S19.2 to \S19.9, work Checkpoints 19.1 and 19.2, and practice Exercises 1 to 9. Pay special attention to Exercise 3 on deciding when to hand off to a human and Exercise 9 on remediation budgets under cancellation, and explore the interactive Hierarchical Budget figure on mlsysbook.ai. The five foundational papers deepen these ideas, covering cost-aware agent evaluation in Kapoor et al. (2024), heavy-traffic queues in Kingman (1961), tail latency in Dean and Barroso (2013), concurrent escrow reservations on a shared balance in O'Neil (1986), and renting versus owning cloud capacity in Armbrust et al. (2010).
+
+    \notecue{Next}{Slide 36 bridges to Lecture 20, closing the entire volume by tracing one incident across every boundary.}
+  }
+\end{frame}
+
+\begin{frame}{What comes next?}
+  \begin{columns}[c]
+    \begin{column}{0.34\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.6cm,keepaspectratio]{thumb_next_stack.pdf}
+    \end{column}
+    \begin{column}{0.62\textwidth}
+      {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} CONCLUSION}}\\[0.5cm]
+      {\LARGE\bfseries Who owns each transition of one trajectory, and what evidence permits the next?}
+    \end{column}
+  \end{columns}
+  \note{%
+    \mlsysnotemeta{0.5 min}{Core}%
+    This lecture placed every runtime lever onto one economic account. Components that pass their own unit checks can still leave an agentic task unfinished or unaccounted for.
+
+    \notecue{Next}{Lecture 20 (Conclusion) traces one remediation incident across every boundary built in this volume, naming the owner and durable record of each transition and placing the attempt on this lecture's account.}
+  }
+\end{frame}
+
+\end{document}

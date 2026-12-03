@@ -1,0 +1,22 @@
+---
+title: "ML Systems Taxonomy"
+description: "The concept browser is now part of the ML Systems Taxonomy."
+page-layout: article
+include-in-header:
+  - text: |
+      <meta name="robots" content="noindex">
+      <script>(function(){var c=new URLSearchParams(location.hash.slice(1)).get('concept');location.replace('index.html'+(c?'#concept='+encodeURIComponent(c):''));})();</script>
+      <noscript><meta http-equiv="refresh" content="0; url=index.html"></noscript>
+# Retired 2026-11-16: the older concept browser now forwards to the taxonomy
+# (#concept=<id> carries over; the same identities are used). These generated
+# files stay published because outside tools may link to them.
+resources:
+  - field-data.json
+  - field-all.svg
+  - field-overview.svg
+  - field-focus/**
+  - taxonomy.ttl
+  - taxonomy-reference.md
+---
+
+The concept browser is now part of the [ML Systems Taxonomy](index.html).

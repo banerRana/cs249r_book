@@ -1,0 +1,202 @@
+# =============================================================================
+# VOLUME IV PDF CONFIGURATION: Physical AI Systems
+# =============================================================================
+project:
+  pre-render:
+    - ../tools/build_notation.py
+  output-dir: _build/pdf-vol4
+  post-render:
+    - shared/scripts/save_latex_log.py
+    - shared/scripts/clean_svgs.py
+    - shared/scripts/mit_press/generate_figure_list.py
+
+book:
+  output-file: Machine-Learning-Systems-Vol4
+  favicon: shared/assets/images/icons/favicon.png
+  cover-image: vol4/covers/cover-hardcover-book-vol4.png
+  cover-image-alt: "Book cover for Physical AI: Machine Learning Systems That Sense and Act by Vijay Janapa Reddi, featuring a cantilevered robotic manipulator arm wrapped in pleated white origami kinetic wings grasping a faceted emerald crystal."
+
+  title: "Physical AI"
+  subtitle: "Machine Learning Systems That Sense and Act"
+
+  date: today
+  date-format: long
+
+  author:
+    name: Vijay Janapa Reddi
+    email: vj@eecs.harvard.edu
+    url: https://vijay.seas.harvard.edu/
+    affiliations: Harvard University
+    corresponding: true
+    roles: "Author, editor and curator."
+
+  abstract: |
+    Physical AI systems are machine learning systems that sense the world and act on it through robots, vehicles, and other machines that move mass. Engineering them means treating every action as irreversible and time-bound, because motion, heat, and contact cannot be rolled back, and every millisecond of computation is distance the machine travels before it responds. Learned models propose what the machine should do, and deterministic software decides which proposals may reach the actuators.
+
+    This book develops the principles for building such machines. It begins with their anatomy, covering the physical limits of the body, the learned models that propose actions, and the timing paths that connect inference measured in milliseconds to motor control measured in microseconds. It then covers how the machines are taught, through data collected in the physical world, training, and evaluation that must predict behavior outside the lab. It follows the machine at run time, from perception, memory, intent, and planning to the enforcement layer that checks every command and the placement of workloads on shared onboard hardware. It closes with governance, including human intervention, verification, staged release, and responsibility for machines that share space with people.
+
+    Readers learn to budget latency and energy against physical risk, to keep learned behavior separate from enforced limits, and to assemble the evidence that a machine is ready for release. The book assumes programming in Python or C++, intuition for machine learning, and introductory physics, and it serves machine learning practitioners, embedded systems and silicon engineers, and roboticists and control engineers.
+
+  repo-url: https://github.com/harvard-edge/cs249r_book
+
+  page-footer:
+    left: |
+      Written, edited and curated by Prof. Vijay Janapa Reddi (Harvard University)
+    right: |
+      Built with <a href="https://quarto.org/">Quarto</a>.
+
+  chapters:
+    # Generated from vol4/frontmatter/about.qmd; include the preface only once.
+    - index.qmd
+
+    # Frontmatter
+    - vol4/frontmatter/dedication.qmd
+    - vol4/frontmatter/author_note.qmd
+    - vol4/frontmatter/about_author.qmd
+    - vol4/frontmatter/prerequisites.qmd
+    - vol4/frontmatter/acknowledgements.qmd
+    - vol4/frontmatter/ai_use.qmd
+    - vol4/frontmatter/notation.qmd
+
+    # ==================================================
+    # Introduction (frames the whole book)
+    # ==================================================
+    - vol4/01_boundary/01_boundary.qmd
+
+    # ==================================================
+    # Part I: The Machine Anatomy
+    # ==================================================
+    - vol4/parts/anatomy_principles.qmd
+    - vol4/02_body/02_body.qmd
+    - vol4/03_brain/03_brain.qmd
+    - vol4/04_nervous/04_nervous.qmd
+
+    # ==================================================
+    # Part II: Teaching the Machine
+    # ==================================================
+    - vol4/parts/teaching_principles.qmd
+    - vol4/05_data/05_data.qmd
+    - vol4/06_training/06_training.qmd
+    - vol4/07_evaluation/07_evaluation.qmd
+
+    # ==================================================
+    # Part III: Running the Machine
+    # ==================================================
+    - vol4/parts/running_principles.qmd
+    - vol4/08_perception/08_perception.qmd
+    - vol4/09_memory/09_memory.qmd
+    - vol4/10_intent/10_intent.qmd
+    - vol4/11_planning/11_planning.qmd
+    - vol4/12_enforcement/12_enforcement.qmd
+    - vol4/13_placement/13_placement.qmd
+
+    # ==================================================
+    # Part IV: Governing the Machine
+    # ==================================================
+    - vol4/parts/governing_principles.qmd
+    - vol4/14_intervention/14_intervention.qmd
+    - vol4/15_verification/15_verification.qmd
+    - vol4/16_release/16_release.qmd
+    - vol4/17_responsibility/17_responsibility.qmd
+
+    # ==================================================
+    # Conclusion (synthesizes the whole book)
+    # ==================================================
+    - vol4/18_frontier/18_frontier.qmd
+
+  appendices:
+    - vol4/backmatter/references.qmd
+    - vol4/backmatter/appendix_ml.qmd
+    - vol4/backmatter/appendix_control.qmd
+    - vol4/backmatter/appendix_systems.qmd
+    - vol4/backmatter/appendix_spa.qmd
+    - vol4/backmatter/glossary/glossary.qmd
+
+bibliography:
+  - references.bib
+citation: true
+license: CC-BY-NC-ND
+
+language: config/shared/base/crossref-labels.yml
+
+metadata-files:
+  - config/shared/base/crossref-labels.yml
+  - config/shared/base/custom-numbered-blocks.yml
+  - config/shared/base/execute-env.yml
+  - config/shared/base/diagram.yml
+  - config/shared/base/citation-style.yml
+  - config/shared/pdf/filters.yml
+  - config/shared/pdf/filter-metadata.yml
+  - config/shared/vol4/filter-metadata-paths.yml
+  - config/shared/pdf/custom-numbered-blocks-overrides.yml
+  - config/shared/pdf/titlepage-theme-common.yml
+  - config/shared/pdf/titlepage-pdf-common.yml
+  - config/shared/pdf/draft-watermark.yml
+  - config/shared/pdf/build-production-common.yml
+
+execute:
+  env:
+    PYTHONPATH: "..:../mlsysim"
+    MPLBACKEND: "Agg"
+
+format:
+  titlepage-pdf:
+    # The designed cover is included by default. To omit it from a build:
+    # ./binder/binder build pdf --vol4 --no-cover
+    coverpage: true
+    coverpage-title: "Machine Learning Systems"
+    coverpage-bg-image: "vol4/covers/cover-image-white-vol4.png"
+    coverpage-author: ["Vijay", "Janapa Reddi"]
+    coverpage-footer: "Physical AI"
+    coverpage-theme:
+        page-text-align: "left"
+        bg-image-size: "0.74\\paperwidth"
+        bg-image-left: "0.17\\paperwidth"
+        bg-image-bottom: "8.7cm"
+        bg-image-rotate: 0
+        bg-image-opacity: 1.0
+        header-style: "none"
+        date-style: "none"
+
+        footer-fontsize: 22
+        footer-left: "0.075\\paperwidth"
+        footer-bottom: "0.394\\paperwidth"
+        footer-width: "0.9\\paperwidth"
+        footer-align: "left"
+
+        title-fontsize: 60
+        title-left: "0.075\\paperwidth"
+        title-bottom: "0.330\\paperwidth"
+        title-width: "0.9\\paperwidth"
+
+        author-style: "plain"
+        author-sep: "newline"
+        author-fontsize: 25
+        author-align: "right"
+        author-bottom: "0.170\\paperwidth"
+        author-left: ".925\\paperwidth"
+        author-width: 3in
+
+    titlepage: true
+    titlepage-theme:
+      elements: [ "\\mlsysTitleBlock"]
+
+    lof: false
+    lot: false
+    lol: false
+    toc-depth: 2
+    toc-title: "Contents"
+    number-depth: 3
+    keep-tex: true
+    reference-location: document
+    citation-location: document
+    include-in-header:
+      - file: "vol4/tex/theme-colors.tex"
+      - file: "shared/tex/header-includes.tex"
+      - file: "vol4/tex/physical-stack.tex"
+      - file: "vol4/tex/frontmatter.tex"
+      - text: |
+          \usepackage{needspace}
+          \let\Needspace\needspace
+    include-before-body:
+      - file: "vol4/tex/before-body-includes.tex"

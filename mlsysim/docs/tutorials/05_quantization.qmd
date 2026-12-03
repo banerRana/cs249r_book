@@ -1,0 +1,365 @@
+---
+title: "Quantization: Not a Free Lunch"
+subtitle: "INT4 gives up to 4.0× speedup for memory-bound decode. For compute-bound weight-only quantization, it gives 1.0×."
+description: "Discover that quantization helps only when a workload is memory-bound (or when native low-precision Tensor Cores boost compute). Compare the effect of INT4 on LLM decode vs. large-batch training."
+categories: ["algorithm", "intermediate"]
+---
+
+```{python}
+#| echo: false
+#| output: false
+#| warning: false
+import mlsysim  # installed via `pip install mlsysim` (see workflow)
+from mlsysim.solvers import ServingModel, SingleNodeModel, CompressionModel
+
+Engine = mlsysim.Engine
+_model = mlsysim.Models.Language.Llama3_8B
+_hw = mlsysim.Hardware.Cloud.H100
+_serv = ServingModel()
+
+_r_fp16 = _serv.solve(model=_model, hardware=_hw, seq_len=2048, batch_size=1, precision="fp16")
+_r_int8 = _serv.solve(model=_model, hardware=_hw, seq_len=2048, batch_size=1, precision="int8")
+_r_int4 = _serv.solve(model=_model, hardware=_hw, seq_len=2048, batch_size=1, precision="int4")
+
+_itl_fp16 = _r_fp16.itl.to("ms").magnitude
+_itl_int8 = _r_int8.itl.to("ms").magnitude
+_itl_int4 = _r_int4.itl.to("ms").magnitude
+
+_w_fp16 = _r_fp16.model_weights_size.to("GB").magnitude
+_w_int8 = _r_int8.model_weights_size.to("GB").magnitude
+_w_int4 = _r_int4.model_weights_size.to("GB").magnitude
+
+_sp_dec_int8 = _itl_fp16 / _itl_int8
+_sp_dec_int4 = _itl_fp16 / _itl_int4
+
+_train_model = mlsysim.Models.Vision.ResNet50
+_train_hw = mlsysim.Hardware.Cloud.A100
+_sn = SingleNodeModel()
+
+_p_fp16 = _sn.solve(model=_train_model, hardware=_train_hw, batch_size=256, precision="fp16")
+_p_int8 = _sn.solve(model=_train_model, hardware=_train_hw, batch_size=256, precision="int8")
+_p_int4 = _sn.solve(model=_train_model, hardware=_train_hw, batch_size=256, precision="int4")
+
+_lat_fp16 = _p_fp16.latency.to("ms").magnitude
+_lat_int8 = _p_int8.latency.to("ms").magnitude
+_lat_int4 = _p_int4.latency.to("ms").magnitude
+
+_sp_tr_int8 = _lat_fp16 / _lat_int8
+_sp_tr_int4 = _lat_fp16 / _lat_int4
+
+_a100_fp16_tflops = _train_hw.compute.peak_flops.to("TFLOPs/s").magnitude
+_a100_int8_tflops = _train_hw.compute.precision_flops["int8"].to("TFLOPs/s").magnitude
+_a100_int8_ratio = _a100_int8_tflops / _a100_fp16_tflops
+
+_comp = CompressionModel()
+_c16 = _comp.solve(model=_model, hardware=_hw, method="quantization", baseline_precision="fp16", target_bitwidth=16, accuracy_delta=0.0)
+_c8 = _comp.solve(model=_model, hardware=_hw, method="quantization", baseline_precision="fp16", target_bitwidth=8, accuracy_delta=-0.002)
+_c4 = _comp.solve(model=_model, hardware=_hw, method="quantization", baseline_precision="fp16", target_bitwidth=4, group_size=128, accuracy_delta=-0.015)
+
+import sys
+from pathlib import Path
+for _cand in [Path.cwd(), *Path.cwd().parents]:
+    for _rel in [Path("scripts"), Path("mlsysim/docs/scripts")]:
+        if ((_cand / _rel) / "curriculum_links.py").exists():
+            if str(_cand / _rel) not in sys.path:
+                sys.path.insert(0, str(_cand / _rel))
+            break
+import curriculum_links
+```
+
+## The Question
+
+INT4 quantization reduces model weight size by 4× (from `{python} f"{_w_fp16:.2f} GB"` in FP16 to `{python} f"{_w_int4:.2f} GB"` in INT4 for `{python} _model.name`). Intuitively, 4× fewer bytes should mean 4×
+faster execution. **Does INT4 always give a 4× speedup?**
+
+[Tutorial 1](01_memory_wall.qmd) already supplies the tools to predict the answer: performance is governed by whichever ceiling binds first. When quantization
+reduces bytes transferred from HBM without increasing arithmetic throughput, it accelerates memory-bound workloads and leaves compute-bound workloads unchanged.
+
+This tutorial makes the prediction, runs the experiment, and shows that the outcome
+depends entirely on the operating regime.
+
+::: {.callout-note}
+## Prerequisites
+Complete [Tutorial 1: The Memory Wall](01_memory_wall.qmd) and
+[Tutorial 2: Two Phases, One Request](02_two_phases.qmd). This tutorial assumes familiarity with
+memory-bound vs. compute-bound regimes and why LLM decode is memory-bound.
+:::
+
+::: {.callout-note}
+## Learning Objectives
+
+- **Predict** whether quantization will help a given workload based on its regime
+- **Measure** the speedup from INT8 and INT4 for both memory-bound and compute-bound workloads
+- **Explain** why weight-only INT4 yields `{python} f"{_sp_dec_int4:.1f}"`× in one regime and `{python} f"{_sp_tr_int4:.1f}"`× in another
+- **Evaluate** the accuracy-compression trade-off using `CompressionModel`
+:::
+
+::: {.callout-tip}
+## Background: What Quantization Actually Does
+
+Quantization reduces the number of bytes per parameter:
+
+| Precision | Bytes/Param | Relative to FP16 | `{python} _model.name` Weights |
+|:----------|:------------|:-----------------|:-------------------------------|
+| FP16 | 2 | 1.0× (baseline) | `{python} f"{_w_fp16:.2f} GB"` |
+| INT8 | 1 | 0.5× | `{python} f"{_w_int8:.2f} GB"` |
+| INT4 | 0.5 | 0.25× | `{python} f"{_w_int4:.2f} GB"` |
+
+For **memory-bound** workloads, performance scales with bytes loaded from HBM per step.
+Halving bytes nearly halves latency. For **compute-bound** workloads, performance scales with
+FLOP/s. Fewer weight bytes do not change the number of FLOPs, so latency stays the same unless the hardware also provides higher-throughput low-precision Tensor Cores.
+
+The key criterion is always *which ceiling the workload is hitting*.
+:::
+
+---
+
+## 1. Setup
+
+```python
+import mlsysim
+from mlsysim.solvers import ServingModel, SingleNodeModel
+from mlsysim.solvers import CompressionModel
+```
+
+---
+
+## 2. Memory-Bound Case: LLM Decode at Batch 1
+
+LLM decoding at batch 1 is the textbook memory-bound workload. Each token generation
+must reload the entire model from HBM. Fewer bytes per parameter means fewer bytes to
+load, and therefore lower inter-token latency:
+
+```{python}
+#| warning: false
+from mlsysim.solvers import ServingModel
+from mlsysim.show import table, info
+
+model = mlsysim.Models.Language.Llama3_8B
+hardware = mlsysim.Hardware.Cloud.H100
+solver = ServingModel()
+
+rows = []
+baseline_itl = None
+for prec in ["fp16", "int8", "int4"]:
+    r = solver.solve(
+        model=model, hardware=hardware,
+        seq_len=2048, batch_size=1, precision=prec
+    )
+    itl_ms = r.itl.to("ms").magnitude
+    if baseline_itl is None:
+        baseline_itl = itl_ms
+    speedup = baseline_itl / itl_ms
+    rows.append([prec, r.itl.to('ms'), r.model_weights_size, f"{speedup:.1f}x"])
+
+table(["Precision", "ITL", "Weights", "Speedup vs FP16"], rows)
+```
+
+INT8 cuts weights from `{python} f"{_w_fp16:.2f} GB"` to `{python} f"{_w_int8:.2f} GB"` and lowers ITL from `{python} f"{_itl_fp16:.2f} ms"` to `{python} f"{_itl_int8:.2f} ms"`, a **`{python} f"{_sp_dec_int8:.1f}"`×** speedup. INT4 cuts weights to `{python} f"{_w_int4:.2f} GB"` and lowers ITL to `{python} f"{_itl_int4:.2f} ms"`, a **`{python} f"{_sp_dec_int4:.1f}"`×** speedup. On the pure Roofline ceiling (zero kernel-launch tax and matching weight/KV precision), decode latency scales directly with bytes transferred from HBM; in production W4A16 serving—where the KV cache stays in FP16, group scales add overhead, and dequantization kernels add launch latency—realized speedups typically land around 3.0–3.8×.
+
+---
+
+## 3. Compute-Bound Case: Large-Batch Execution
+
+The same optimization behaves differently on a compute-bound workload, `{python} _train_model.name`
+at batch 256 on the `{python} _train_hw.name`:
+
+```{python}
+#| warning: false
+from mlsysim.solvers import SingleNodeModel
+
+train_model = mlsysim.Models.Vision.ResNet50
+train_hw = mlsysim.Hardware.Cloud.A100
+train_solver = SingleNodeModel()
+
+rows = []
+baseline_lat = None
+for prec in ["fp16", "int8", "int4"]:
+    p = train_solver.solve(
+        model=train_model, hardware=train_hw,
+        batch_size=256, precision=prec
+    )
+    lat_ms = p.latency.to("ms").magnitude
+    if baseline_lat is None:
+        baseline_lat = lat_ms
+    speedup = baseline_lat / lat_ms if lat_ms > 0 else 0
+    rows.append([prec, p.latency.to('ms'), f"{p.throughput.magnitude:.0f} img/s", f"{speedup:.1f}x"])
+
+table(["Precision", "Latency", "Throughput", "Speedup"], rows)
+```
+
+At batch 256, `{python} _train_model.name` on the `{python} _train_hw.name` is **compute-bound**:
+weight-only INT4 (`{python} f"{_lat_int4:.2f} ms"`, `{python} f"{_p_int4.throughput.magnitude:,.0f} img/s"`) delivers **`{python} f"{_sp_tr_int4:.1f}"`×** speedup relative to FP16 (`{python} f"{_lat_fp16:.2f} ms"`, `{python} f"{_p_fp16.throughput.magnitude:,.0f} img/s"`). Because the A100 lacks native INT4 Tensor Cores in the Zoo, weight-only INT4 dequantizes weights to FP16 in registers and executes at the `{python} f"{_a100_fp16_tflops:.0f} TFLOP/s"` FP16 compute ceiling; shrinking weight traffic by 4× does nothing when arithmetic is the bottleneck. By contrast, INT8 reaches `{python} f"{_lat_int8:.2f} ms"` (**`{python} f"{_sp_tr_int8:.1f}"`×** speedup) only because the A100 provides dedicated INT8 Tensor Cores at `{python} f"{_a100_int8_tflops:.0f} TFLOP/s"` (`{python} f"{_a100_int8_ratio:.0f}"`× the FP16 compute peak).
+
+::: {.callout-warning}
+## Nuance: INT8 Tensor Cores vs. Weight-Only INT4
+
+GPUs with dedicated INT8 Tensor Cores (such as the A100 at `{python} f"{_a100_int8_tflops:.0f} TFLOP/s"` INT8 vs. `{python} f"{_a100_fp16_tflops:.0f} TFLOP/s"` FP16, a `{python} f"{_a100_int8_ratio:.0f}"`× compute boost) raise
+*both* the memory ceiling (fewer bytes) and the compute ceiling (more INT ops/sec) when activations and weights are quantized together (W8A8). Weight-only INT4 (W4A16), by contrast, reduces HBM weight traffic by 4× while keeping arithmetic on FP16 Tensor Cores, so it accelerates memory-bound decode (`{python} f"{_sp_dec_int4:.1f}"`×) while leaving compute-bound steps unchanged (`{python} f"{_sp_tr_int4:.1f}"`×).
+:::
+
+---
+
+## 4. The Reveal: Same Optimization, Two Regimes
+
+Placing the results side by side makes the contrast stark:
+
+```{python}
+#| warning: false
+rows = []
+
+# Memory-bound: LLM decode
+decode_row = ["Llama-3 8B decode"]
+for prec in ["fp16", "int8", "int4"]:
+    r = solver.solve(model=model, hardware=hardware, seq_len=2048, batch_size=1, precision=prec)
+    decode_row.append(r.itl.to('ms'))
+decode_row.append("Memory-bound")
+rows.append(decode_row)
+
+# Compute-bound: large-batch CNN execution
+train_row = ["ResNet-50 bs=256"]
+for prec in ["fp16", "int8", "int4"]:
+    p = train_solver.solve(model=train_model, hardware=train_hw, batch_size=256, precision=prec)
+    train_row.append(p.latency.to('ms'))
+train_row.append("Compute-bound")
+rows.append(train_row)
+
+table(["Workload", "FP16", "INT8", "INT4", "Regime"], rows)
+```
+
+::: {.callout-important}
+## Key Insight
+
+**Weight-only quantization reduces bytes loaded from memory. For a memory-bound workload, fewer bytes
+mean proportional speedup. For a compute-bound workload, fewer bytes alone mean no speedup, because compute,
+not memory, is the ceiling.** The regime determines whether byte reduction works: INT4
+lowers `{python} _model.name` decode latency from `{python} f"{_itl_fp16:.2f} ms"` to `{python} f"{_itl_int4:.2f} ms"` (**`{python} f"{_sp_dec_int4:.1f}"`×** speedup, memory-bound) yet leaves `{python} _train_model.name` at batch 256 at `{python} f"{_lat_int4:.2f} ms"` (**`{python} f"{_sp_tr_int4:.1f}"`×**, compute-bound). Always
+check the regime before choosing an optimization.
+:::
+
+---
+
+## 5. Scale Overhead and the Accuracy Tax: CompressionModel
+
+Quantization is not free: group-wise scale factors slightly increase effective bitwidth ($b_{\text{eff}} = b_{\text{target}} + b_{\text{scale}} / g$), and lower bitwidths trade task accuracy for memory savings. Because accuracy degradation depends on architecture, calibration method (e.g., GPTQ or AWQ), and downstream metric, `CompressionModel` takes `accuracy_delta` as an explicit empirical input rather than guessing from a fixed curve:
+
+```{python}
+from mlsysim.solvers import CompressionModel
+
+comp_solver = CompressionModel()
+
+configs = [
+    ("FP16 (baseline)", 16, None, 0.0),
+    ("INT8 per-channel", 8, None, -0.002),
+    ("INT4 (g=128)",     4, 128,  -0.015),
+]
+
+rows = []
+for label, bits, group_size, acc_delta in configs:
+    c = comp_solver.solve(
+        model=model, hardware=hardware,
+        method="quantization", baseline_precision="fp16",
+        target_bitwidth=bits, group_size=group_size,
+        accuracy_delta=acc_delta,
+    )
+    rows.append([
+        label,
+        c.compressed_size_gb,
+        f"{c.compression_ratio:.2f}x",
+        f"{c.estimated_accuracy_delta:+.1%}",
+        f"{c.memory_savings_pct:.1f}%"
+    ])
+
+table(["Format", "Compressed", "Compression", "Accuracy", "Savings"], rows)
+```
+
+Relative to FP16, 8-bit quantization shrinks `{python} _model.name` to `{python} f"{_c8.compressed_size_gb.to('GB').magnitude:.2f} GB"` (`{python} f"{_c8.compression_ratio:.2f}"`× compression, `{python} f"{_c8.memory_savings_pct:.1f}%"` memory savings) at a typical `{python} f"{_c8.estimated_accuracy_delta:+.1%}"` accuracy delta. Going to 4-bit with `group_size=128` (16-bit scale per 128 weights, $b_{\text{eff}} = 4.125$ bits/weight) shrinks weights to `{python} f"{_c4.compressed_size_gb.to('GB').magnitude:.2f} GB"` (`{python} f"{_c4.compression_ratio:.2f}"`× compression rather than an idealized 4.00×, `{python} f"{_c4.memory_savings_pct:.1f}%"` savings) at an illustrative `{python} f"{_c4.estimated_accuracy_delta:+.1%}"` delta. The engineering rule is not "always quantize" but "quantize when
+the workload is memory-bound AND measured accuracy loss stays within the application's error budget."
+
+::: {.callout-warning}
+## When NOT to Quantize
+
+- **Training**: Training is compute-bound at large batch sizes. Weight-only quantization does not help and
+  low-precision gradients can harm convergence.
+- **High-accuracy applications**: Medical, financial, and safety-critical systems may not
+  tolerate even a `{python} f"{abs(_c8.estimated_accuracy_delta):.1%}"` to `{python} f"{abs(_c4.estimated_accuracy_delta):.1%}"` accuracy loss without task-specific validation.
+- **Already compute-bound inference**: An inference workload that runs at large batch sizes
+  (e.g., offline batch processing) is already compute-bound unless hardware supports faster low-precision arithmetic.
+:::
+
+### Using a Measured Accuracy Curve
+
+Passing a scalar `accuracy_delta` works for a single operating point, while sweeping bitwidths or pruning ratios benefits from a multi-point `AccuracyCurve`. A curve records the accuracy one experiment measured across several compression levels alongside the uncompressed baseline in the same evaluation harness, together with explicit `Provenance`.
+
+The package ships four published curves as examples of the format. Below, two curves for Qwen-7B-Chat from Table 2 of Jin et al. (2024) compare GPTQ against SpQR across bitwidths (note that the curves belong to Qwen-7B-Chat rather than `{python} _model.name`, so treat the table as a demonstration of how quantizer choice reshapes the cliff):
+
+```{python}
+from mlsysim.engine.accuracy_curve import shipped_curve
+
+gptq_curve = shipped_curve("qwen-7b-chat-gptq")
+spqr_curve = shipped_curve("qwen-7b-chat-spqr")
+
+rows = []
+for bits in [8, 4, 3, 2]:
+    gptq_res = comp_solver.solve(model=model, hardware=hardware, baseline_precision="fp16", target_bitwidth=bits, accuracy_curve=gptq_curve)
+    spqr_res = comp_solver.solve(model=model, hardware=hardware, baseline_precision="fp16", target_bitwidth=bits, accuracy_curve=spqr_curve)
+    rows.append([
+        bits,
+        f"{gptq_res.estimated_accuracy_delta:+.1%}",
+        f"{spqr_res.estimated_accuracy_delta:+.1%}",
+    ])
+
+table(["Bits", "Qwen-7B-Chat (GPTQ)", "Qwen-7B-Chat (SpQR)"], rows)
+```
+
+Only the accuracy column changes between the two curves; size, compression ratio, and Roofline speedup are computed from physical bitwidth and group-scale parameters as before. A curve returns exact values at measured points, interpolates linearly between adjacent measured points, and refuses to extrapolate outside its measured range because the accuracy cliff varies sharply across models and quantizers.
+
+To use your own results, build a curve from your measured points:
+
+```{python}
+from mlsysim.core.provenance import Provenance
+from mlsysim.engine.accuracy_curve import AccuracyCurve
+
+my_curve = AccuracyCurve(
+    name="my-model-rtn",
+    axis="bitwidth",                      # or "sparsity" for a pruning curve
+    measured_model="my model and checkpoint",
+    method="round-to-nearest, per-channel, weights only",
+    metric="top-1 accuracy",
+    dataset="my validation set (10,000 examples)",
+    retrained=False,
+    baseline_accuracy=0.761,              # the uncompressed model, same harness
+    points=[(16, 0.761), (8, 0.759), (6, 0.752), (4, 0.705)],
+    provenance=Provenance(
+        kind="derived",
+        ref="my quantization sweep",
+        verified="2026-11-16",
+        notes="Measured with my evaluation script on my validation set.",
+    ),
+)
+
+c = comp_solver.solve(model=model, hardware=hardware, target_bitwidth=6, accuracy_curve=my_curve)
+info("From my curve", accuracy_change_at_6_bits=f"{c.estimated_accuracy_delta:+.1%}")
+```
+
+A curve describes the model, method and data it was measured on. The solver cannot check that it matches the
+workload you pass, so keep one curve per model and method.
+
+---
+
+## Where This Clicks in the Textbook
+
+```{python}
+#| echo: false
+#| output: asis
+print(curriculum_links.render_tutorial_links("05_quantization"))
+```
+
+---
+
+## Next Steps
+
+- **[KV-Cache: The Hidden Tax](03_kv_cache.qmd)**: Quantization also shrinks the KV-cache, allowing more concurrent users
+- **[The Memory Wall](01_memory_wall.qmd)**: Revisit the memory wall to see how quantization shifts the bandwidth bottleneck
+- **[Starving the GPU](04_starving_the_gpu.qmd)**: Another case where the bottleneck is not where it is expected
+- **[Where to Invest](09_sensitivity.qmd)**: Quantify how much quantization buys compared to hardware upgrades

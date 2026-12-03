@@ -1,0 +1,133 @@
+---
+title: "The Silicon Zoo"
+subtitle: "Vetted Specifications for AI Accelerators and Edge Devices"
+---
+
+```{python}
+#| echo: false
+#| output: false
+import mlsysim
+
+_a100 = mlsysim.Hardware.Cloud.A100
+_h100 = mlsysim.Hardware.Cloud.H100
+_h200 = mlsysim.Hardware.Cloud.H200
+_a100_gib = _a100.memory.capacity.to("GiB").magnitude
+_h200_gib = _h200.memory.capacity.to("GiB").magnitude
+_a100_bw = _a100.memory.bandwidth.to("TB/s").magnitude
+_h200_bw = _h200.memory.bandwidth.to("TB/s").magnitude
+_a100_ridge = (_a100.compute.peak_flops / _a100.memory.bandwidth).to("flop/byte").magnitude
+_h100_ridge = (_h100.compute.peak_flops / _h100.memory.bandwidth).to("flop/byte").magnitude
+_stm32_kib = mlsysim.Hardware.Tiny.STM32F4.memory.capacity.to("KiB").magnitude
+_nrf_mib = mlsysim.Hardware.Tiny.nRF52840.memory.capacity.to("MiB").magnitude
+_jetson_nx = mlsysim.Hardware.Edge.JetsonOrinNX
+_jetson_tdp = _jetson_nx.tdp.to("W").magnitude
+```
+
+The Silicon Zoo is the authoritative registry for physical hardware in `mlsysim`.
+Every specification is typed (`pint.Quantity`), provenance-tracked, and validated against official
+datasheets and MLPerf baselines, so a figure such as the A100's bandwidth (`{python} f"{_a100_bw:.2f} TB/s"`) has one agreed value.
+
+::: {.callout-tip}
+## How to use this page
+Reference these specs when reasoning about bottlenecks. Any device listed here loads
+directly in Python: `hw = mlsysim.Hardware.Cloud.A100` (`Hardware.Embodied` aliases `Hardware.Edge`
+for cyber-physical robotics boards, and `Hardware.Tech` exposes shared memory/interconnect
+technology tiers). The three columns that matter most for roofline analysis are **Peak Performance**,
+**Memory BW**, and **Capacity**.
+:::
+
+```{python}
+#| echo: false
+#| output: asis
+def auto_scale(q):
+    if q is None: return "---"
+    if q.is_compatible_with('flop/s'):
+        for unit in ['PFLOPs/s', 'TFLOPs/s', 'GFLOPs/s', 'MFLOPs/s']:
+            scaled = q.to(unit)
+            if scaled.magnitude >= 1.0:
+                return f"{scaled.magnitude:,.1f} {scaled.units:~P}"
+    if q.is_compatible_with('byte'):
+        for unit in ['TB', 'GB', 'MB', 'KB']:
+            scaled = q.to(unit)
+            if scaled.magnitude >= 1.0:
+                return f"{scaled.magnitude:,.1f} {scaled.units:~P}"
+    return f"{q.magnitude:,.1f} {q.units:~P}"
+
+def print_hardware_table(title, hardware_class):
+    print(f"### {title}")
+    print("| Device | Year | Peak Performance | Memory BW | Capacity | TDP |")
+    print("|:---|:---:|:---:|:---:|:---:|:---:|")
+
+    from mlsysim.hardware.types import HardwareNode
+    items = []
+    for attr_name in dir(hardware_class):
+        if attr_name.startswith("_"):
+            continue
+        attr = getattr(hardware_class, attr_name)
+        if isinstance(attr, HardwareNode):
+            items.append(attr)
+    items.sort(key=lambda x: x.release_year, reverse=True)
+    for item in items:
+        flops = auto_scale(item.compute.peak_flops)
+        bw = auto_scale(item.memory.bandwidth)
+        cap = auto_scale(item.memory.capacity)
+        tdp = f"{item.tdp.magnitude:,.0f} {item.tdp.units:~P}" if item.tdp else "---"
+        print(f"| **{item.name}** | {item.release_year} | {flops} | {bw} | {cap} | {tdp} |")
+    print("\n")
+
+# Use direct attribute lookup from the reloaded package
+reg = getattr(mlsysim, 'Hardware', None)
+if reg:
+    if hasattr(reg, 'Cloud'): print_hardware_table("Data Center Accelerators", reg.Cloud)
+    if hasattr(reg, 'Workstation'): print_hardware_table("Workstations", reg.Workstation)
+    if hasattr(reg, 'Mobile'): print_hardware_table("Mobile Devices", reg.Mobile)
+    if hasattr(reg, 'Edge'): print_hardware_table("Edge & Robotics", reg.Edge)
+    if hasattr(reg, 'Tiny'): print_hardware_table("TinyML Microcontrollers", reg.Tiny)
+else:
+    print("Error: Hardware registry not found in mlsysim.")
+```
+
+---
+
+## How to Read the Silicon Zoo
+
+### The Three Numbers That Matter
+
+For roofline analysis, focus on three columns:
+
+1. **Peak Performance (TFLOP/s)**: the compute ceiling. This determines how fast compute-bound workloads run (e.g., large-batch training, LLM pre-fill).
+
+2. **Memory Bandwidth (TB/s)**: the memory ceiling. This determines how fast memory-bound workloads run (e.g., small-batch inference, LLM token decoding).
+
+3. **Capacity (GB)**: the memory wall. If the model plus activations exceed this, the workload is infeasible on a single device.
+
+### The Ridge Point
+
+The ratio of Peak Performance to Memory Bandwidth gives the **ridge point** (in FLOP/byte), such as `{python} f"{_a100_ridge:.0f} FLOP/byte"` on the A100 and `{python} f"{_h100_ridge:.0f} FLOP/byte"` on the H100. Workloads with arithmetic intensity below the ridge point are memory-bound; above it, compute-bound. See the [Math Foundations](../math.qmd) page for the full derivation.
+
+### Common Patterns
+
+- **Cloud GPUs** (A100, H100, H200) have `{python} f"{_a100_gib:.0f}–{_h200_gib:.0f} GiB"` of HBM with high bandwidth (`{python} f"{_a100_bw:.2f}–{_h200_bw:.2f} TB/s"`). They are designed for throughput.
+- **Edge devices** (`{python} _jetson_nx.name` at `{python} f"{_jetson_tdp:.0f} W"`) trade peak performance for lower power budgets, making TDP per TFLOP a useful comparison metric.
+- **TinyML MCUs** (STM32F4 at `{python} f"{_stm32_kib:.0f} KiB"`, nRF52840 at `{python} f"{_nrf_mib:.0f} MiB"`) have KB- to MB-scale memory, so only the smallest quantized models fit. Use the [Model Zoo](models.qmd) to find matching workloads.
+
+### Textbook Connection
+
+These specifications anchor hardware analyses across the textbook: [Vol I · Ch 11: Hardware Acceleration](https://mlsysbook.ai/vol1/11_hw_acceleration/11_hw_acceleration.html) ([Study sheet](https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol1_hw_acceleration_studysheet.pdf) · [Slides](https://mlsysbook.ai/slides/vol1.html#ch-11)) uses them for single-chip roofline construction, [Vol II · Ch 2: Compute Infrastructure](https://mlsysbook.ai/vol2/02_compute_infrastructure/02_compute_infrastructure.html) ([Study sheet](https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol2_compute_infrastructure_studysheet.pdf) · [Slides](https://mlsysbook.ai/slides/vol2.html#ch-02)) and [Vol II · Ch 11: Edge Intelligence](https://mlsysbook.ai/vol2/11_edge_intelligence/11_edge_intelligence.html) ([Study sheet](https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol2_edge_intelligence_studysheet.pdf) · [Slides](https://mlsysbook.ai/slides/vol2.html#ch-11)) use them for fleet and edge sizing<span class="mls-unreleased">, and [Vol IV · Ch 3: The Cognitive Brain](https://mlsysbook.ai/vol4/03_brain/03_brain.html) pairs onboard SoCs (`Hardware.Embodied`) with closed-loop control budgets</span>. Browse the [Cross-Volume Textbook Map](../curriculum-map.qmd) for all chapter links.
+
+---
+
+
+::: {.callout-note}
+## Adding a device
+Custom hardware specs can be defined on the fly in Python, and new vetted specs can be contributed to the registry.
+See the [Contributing Guide](../contributing.qmd) for how to add persistent specs, or the
+[Hardware API Reference](../api/hardware.HardwareNode.qmd) for defining custom `HardwareNode` objects.
+:::
+
+::: {.callout-tip}
+## CLI Access
+Browse the Silicon Zoo from the terminal: `mlsysim zoo hardware`
+:::
+
+*For full technical specs and validation details, see the [API Reference](../api/hardware.Hardware.qmd).*

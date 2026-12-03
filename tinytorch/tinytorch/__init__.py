@@ -10,16 +10,49 @@ Imports are optional - only available after completing each module.
 
 from pathlib import Path as _Path
 
-def _get_version() -> str:
-    """Read version from pyproject.toml (single source of truth)."""
+def _version_from_pyproject(pyproject_path: _Path):
+    """Return [project].version if this pyproject belongs to tinytorch, else None."""
     try:
-        pyproject_path = _Path(__file__).parent.parent / "pyproject.toml"
-        if pyproject_path.exists():
-            content = pyproject_path.read_text()
-            for line in content.splitlines():
-                if line.strip().startswith("version"):
-                    return line.split("=")[1].strip().strip('"').strip("'")
-    except Exception:
+        content = pyproject_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    section, name, version = None, None, None
+    for raw in content.splitlines():
+        line = raw.strip()
+        if line.startswith("["):
+            section = line.strip("[]").strip()
+            continue
+        if section != "project" or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key, value = key.strip(), value.strip().strip('"').strip("'")
+        if key == "name":
+            name = value
+        elif key == "version":
+            version = value
+    return version if name == "tinytorch" and version else None
+
+
+def _get_version() -> str:
+    """Return the tinytorch version.
+
+    Order of precedence:
+      1. ``pyproject.toml`` next to the package, when it belongs to the
+         ``tinytorch`` project (a repo checkout / editable install -- the file
+         is the source of truth and may be ahead of stale install metadata).
+      2. ``importlib.metadata.version("tinytorch")`` (an installed wheel, which
+         ships no pyproject.toml).
+    """
+    version = _version_from_pyproject(_Path(__file__).parent.parent / "pyproject.toml")
+    if version:
+        return version
+    try:
+        from importlib.metadata import version as _dist_version, PackageNotFoundError
+        try:
+            return _dist_version("tinytorch")
+        except PackageNotFoundError:
+            pass
+    except ImportError:
         pass
     return "0.0.0-dev"
 
@@ -45,9 +78,9 @@ except ImportError:
 
 # Module 03: Layers
 try:
-    from .core.layers import Layer, Linear, Dropout
+    from .core.layers import Layer, Linear, Dropout, Sequential
 except ImportError:
-    Layer = Linear = Dropout = None
+    Layer = Linear = Dropout = Sequential = None
 
 # Module 04: Losses
 try:
@@ -65,10 +98,10 @@ except ImportError:
 
 # Module 06: Autograd - Enable if available
 try:
-    from .core.autograd import enable_autograd
-    enable_autograd()
+    from .core import autograd  # completes every operation with its backward half
+    from .core.autograd import no_grad
 except ImportError:
-    pass
+    no_grad = None
 
 # Module 07: Optimizers
 try:
@@ -84,9 +117,9 @@ except ImportError:
 
 # Module 09: Convolutions (CNN)
 try:
-    from .core.spatial import Conv2d, MaxPool2d, AvgPool2d
+    from .core.spatial import Conv2d, MaxPool2d, AvgPool2d, BatchNorm2d
 except ImportError:
-    Conv2d = MaxPool2d = AvgPool2d = None
+    Conv2d = MaxPool2d = AvgPool2d = BatchNorm2d = None
 
 # Module 10: Tokenization
 try:
@@ -106,17 +139,17 @@ try:
 except ImportError:
     MultiHeadAttention = scaled_dot_product_attention = None
 
-# Module 11: Embeddings
+# Module 13: Transformers (LEGO Bricks)
 try:
-    from .core.embeddings import Embedding, PositionalEncoding
+    from .core.transformers import LayerNorm, MLP, TransformerBlock, create_causal_mask, sample_next_token, generate
 except ImportError:
-    Embedding = PositionalEncoding = None
+    LayerNorm = MLP = TransformerBlock = create_causal_mask = sample_next_token = generate = None
 
-# Module 13: Transformers
+# Models: Assembled Architectures
 try:
-    from .core.transformers import LayerNorm, MLP, TransformerBlock, GPT, TinyGPT, create_causal_mask
+    from .models.transformer import GPT, TinyGPT
 except ImportError:
-    LayerNorm = MLP = TransformerBlock = GPT = TinyGPT = create_causal_mask = None
+    GPT = TinyGPT = None
 
 # Module 14: Profiling
 try:
@@ -130,17 +163,31 @@ try:
 except ImportError:
     Quantizer = quantize_int8 = dequantize_int8 = None
 
+# Module 16: Compression
+try:
+    from .perf.compression import magnitude_prune, structured_prune, low_rank_approximate, Compressor
+except ImportError:
+    magnitude_prune = structured_prune = low_rank_approximate = Compressor = None
+
 # Module 17: Acceleration
 try:
-    from .perf.acceleration import vectorized_matmul, fused_gelu, tiled_matmul
+    from .perf.acceleration import vectorized_matmul, fused_gelu, tiled_matmul, im2col, im2col_conv2d, col2im, Im2colConv2dFunction
 except ImportError:
-    vectorized_matmul = fused_gelu = tiled_matmul = None
+    vectorized_matmul = fused_gelu = tiled_matmul = im2col = im2col_conv2d = col2im = Im2colConv2dFunction = None
+
+# Module 18: Memoization
+try:
+    from .perf.memoization import KVCache, enable_kv_cache, disable_kv_cache
+except ImportError:
+    KVCache = enable_kv_cache = disable_kv_cache = None
 
 # Module 19: Benchmarking
 try:
     from .perf import benchmarking
+    from .perf.benchmarking import Benchmark, MLPerf
 except ImportError:
     benchmarking = None
+    Benchmark = MLPerf = None
 
 # Module 20: Olympics (submission infrastructure)
 try:
@@ -156,22 +203,29 @@ __all__ = [
     # Core
     'Tensor',
     'Sigmoid', 'ReLU', 'Tanh', 'GELU', 'Softmax',
-    'Layer', 'Linear', 'Dropout',
+    'Layer', 'Linear', 'Dropout', 'Sequential',
     'MSELoss', 'CrossEntropyLoss', 'BinaryCrossEntropyLoss',
+    'no_grad',
     'SGD', 'Adam', 'AdamW',
     'Trainer', 'CosineSchedule', 'clip_grad_norm',
     # Data
     'Dataset', 'TensorDataset', 'DataLoader',
     'RandomHorizontalFlip', 'RandomCrop', 'Compose',
     # Spatial
-    'Conv2d', 'MaxPool2d', 'AvgPool2d',
+    'Conv2d', 'MaxPool2d', 'AvgPool2d', 'BatchNorm2d',
     # Text
     'Tokenizer', 'CharTokenizer', 'BPETokenizer',
     'Embedding', 'PositionalEncoding', 'EmbeddingLayer',
     # Attention & Transformers
     'MultiHeadAttention', 'scaled_dot_product_attention',
-    'LayerNorm', 'MLP', 'TransformerBlock', 'GPT', 'create_causal_mask',
-    # Performance & Competition
-    'benchmarking',
+    'LayerNorm', 'MLP', 'TransformerBlock', 'create_causal_mask', 'sample_next_token', 'generate',
+    'GPT', 'TinyGPT',
+    # Performance
+    'Profiler', 'quick_profile',
+    'Quantizer', 'quantize_int8', 'dequantize_int8',
+    'magnitude_prune', 'structured_prune', 'low_rank_approximate', 'Compressor',
+    'vectorized_matmul', 'fused_gelu', 'tiled_matmul', 'im2col', 'im2col_conv2d', 'col2im', 'Im2colConv2dFunction',
+    'KVCache', 'enable_kv_cache', 'disable_kv_cache',
+    'benchmarking', 'Benchmark', 'MLPerf',
     'olympics',
 ]

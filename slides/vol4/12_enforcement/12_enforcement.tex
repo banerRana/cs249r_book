@@ -1,0 +1,890 @@
+% =============================================================================
+% Lecture 12: Safety Enforcement
+% Physical AI: Machine Learning Systems That Sense and Act (Volume IV), Chapter 12
+% =============================================================================
+% Thesis: an admitted plan earns authority one tick at a time, inside a
+% stopping envelope, with minimal correction and a state-matched fallback held
+% in reserve.
+% Running case: the warehouse mobile manipulator (the running machine) at the
+% rack end, at the cage-door latch, and at the coworker's hand.
+% Hook and synthesis: Therac-25 (SE War Story 12.1).
+%
+% Build: make deck V=4 D=12_enforcement   (figures: images/make_figs.py,
+% Plan:  lecture_map.yml in this folder.
+% =============================================================================
+
+\documentclass[aspectratio=169, 12pt]{beamer}
+\usepackage{../../assets/beamerthememlsys}
+\mlsyssetup{
+  volume={Volume IV},
+  chapter={Chapter 12},
+  chaptertitle={Safety Enforcement},
+  layer=nervous,
+  logo={../../assets/img/logo-mlsysbook.png},
+  instlogo={../../assets/img/logo-harvard.png},
+  dividerstack,
+}
+\usepackage[T1]{fontenc}
+\usepackage[scaled=0.9]{helvet}
+\usepackage{courier}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage{booktabs,amsmath}
+\graphicspath{{images/}}
+\setcounter{mlsystotalsections}{4}
+
+\title{Safety Enforcement}
+\author{Vijay Janapa Reddi}
+\institute{Harvard University}
+\date{}
+
+% Diagram role colors (Volume IV palette), for text beside figures
+\definecolor{rolegreen}{HTML}{047857}
+\definecolor{rolered}{HTML}{991B1B}
+\definecolor{roleblue}{HTML}{1D4ED8}
+% A large answer choice for predict and concept-question slides
+\newcommand{\choice}[2]{\textbf{\textcolor{mlsysaccent}{#1}}\enspace #2}
+\newcommand{\answerat}[3]{\alt<#1->{\colorbox{mlsysaccent!15}{\choice{#2}{#3}}}{\choice{#2}{#3}}}
+% A goal or takeaway line with its text-free thumbnail
+\newcommand{\thumbline}[2]{%
+  \begin{minipage}[c]{3.5cm}\centering\includegraphics[width=3.4cm,height=1.2cm,keepaspectratio]{#1}\end{minipage}%
+  \hspace{0.3cm}\begin{minipage}[c]{0.68\textwidth}\small #2\end{minipage}}
+% One line of a worked example, shown from overlay #1 on
+\newcommand{\wstep}[2]{\uncover<#1->{#2}\\[0.2cm]}
+% An exact excerpt of a datasheet, log, or code
+\newenvironment{logblock}[1][7]{\par\ttfamily\fontsize{#1}{\dimexpr#1pt+2pt\relax}\selectfont\raggedright\setlength{\parskip}{0pt}}{\par}
+\newcommand{\logrow}[2]{\makebox[\linewidth][l]{#1\hfill #2}\\}
+% A highlighted field in an excerpt
+\newcommand{\hl}[1]{\textbf{\textcolor{mlsysaccent}{#1}}}
+
+\begin{document}
+
+% =============================================================================
+% TITLE AND HOOK
+% =============================================================================
+\mlsysnote{
+  \mlsysnotemeta{0.5 min}{Core}%
+  Lecture 11 checked each trajectory once before motion began. This fifth lecture of Part III turns Lecture 8's third law, that proposal is not permission, into a concrete mechanism running every millisecond. An admitted plan earns authority one tick at a time inside a stopping envelope, with minimal correction and a state-matched fallback held in reserve.
+
+  \notecue{Teach}{Read the thesis aloud. Full notes total 70 minutes (60.5 Core). Drop Optional slides (three-ceilings, energy tank, speed-and-separation first; CBF-QP closed form, 250~$\mu$s cycle budget, open questions next). For a two-lecture split, divide at Reserve after \S12.7.}
+
+  \notecue{Next}{Next, begin with a prediction from the Therac-25 accidents about what stopped the beam when software raced an operator edit.}
+}
+\mlsystitle{Safety Enforcement}{An admitted plan earns authority one tick at a time, inside a stopping envelope, with minimal correction and a state-matched fallback held in reserve.}{cover_enforcement_blueprint.png}
+
+\begin{frame}{Predict: what stopped the beam?}
+  \mlsysactivity{Predict}{2 min}
+  \centering
+  \safeimg[width=0.86\textwidth,height=3.9cm,keepaspectratio]{therac_hook.pdf}\\[0.1cm]
+  {\small Therac-25, 1985 to 1987: a fast operator edit raced the software.}\\[0.12cm]
+  {\normalsize\choice{A}{a second software check}\quad\choice{B}{the operator}\quad\answerat{2}{C}{nothing; six patients overdosed}}
+  \mlsyscredit{Safety Enforcement, War Story 12.1; Leveson and Turner, ``An Investigation of the Therac-25 Accidents,'' IEEE Computer, 1993. Diagram simplified.}
+  \note{
+  \mlsysnotemeta{2.5 min}{Core}%
+  Lecture 1 cited the Therac-25 radiation therapy machine (1985 to 1987; Leveson and Turner, 1993) under the third law. It paired an electron beam with a high-current X-ray mode needing a tungsten target, whereas the earlier Therac-20 used turntable microswitches to block firing. The Therac-25 replaced those hardware interlocks with software. When a fast operator edit raced the code and commanded the 25~MeV (megaelectronvolt) beam without the target, predict whether A, B, or C stopped it.
+
+  \notecue{Check}{The answer is C. Nothing stopped the beam. Six patients received 4,000 to 20,000~rads of absorbed radiation, up to $100\times$ the therapeutic dose, and three died without a hardware interlock. Choice A is tempting, yet a second check on the same processor shares the timing race, where execution order decides behavior. Choice B fails without operator warning.}
+
+  \notecue{Watch for}{The lesson is not that software fails, but that a protective layer cannot serve as its own backstop.}
+
+  \notecue{Teach}{Take a class vote across A, B, and C before revealing C.}
+
+  \notecue{Next}{Next, check what Lecture 11 already required at admission before turning to 1~kHz enforcement.}
+}
+\end{frame}
+
+\begin{frame}{Recall: what must every motion already carry?}
+  \mlsysactivity{Retrieval}{1.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.55\textwidth}
+      {\Large\bfseries Question of the day}\\[0.2cm]
+      {\normalsize What must a trajectory contain before it is admitted? How long does the base take to stop from 1.5~m/s?}\\[0.3cm]
+      \uncover<2->{\small Its timing, a smooth join to the present state, and a \textbf{\textcolor{mlsysaccent}{resident stop}} that runs without the proposer.\\[0.1cm]
+      From 1.5~m/s: 750~ms at constant deceleration; \textbf{1,031.25~ms} as an S-curve whose deceleration ramps up and down.}
+    \end{column}
+    \begin{column}{0.41\textwidth}
+      \centering\safeimg[width=\textwidth,height=2.0cm,keepaspectratio]{thumb_recall_stop.pdf}\\[0.05cm]
+      {\footnotesize Gray: constant deceleration. Green: S-curve.}\\[0.2cm]
+      \uncover<3->{\begin{mlsyscard}{mlsysaccent}\small\textbf{Today:} that stop was checked once, at admission. The machine then runs 1,000 ticks a second.\end{mlsyscard}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Lecture 11, Trajectory Planning; Safety Enforcement, \S12.11 (derived values from the reference S-curve).}
+  \note{
+  \mlsysnotemeta{1.5 min}{Core}%
+  Before building an independent runtime checker, retrieve what Lecture 11 required of every trajectory before admission and how long the base takes to stop from 1.5~m/s at 2~m/s$^2$. Admission checked those conditions once before motion began, yet the machine runs 1,000 ticks per second.
+
+  \notecue{Check}{Every admitted trajectory carries timing, a smooth C$^2$ join matching position, velocity, and acceleration, and a resident stop latched in safety microcontroller (MCU) memory. Constant deceleration takes 750~ms, while the jerk-limited S-curve (7.11~m/s$^3$) takes 1,031.25~ms. Within one second, body tracking can lag, a coworker can enter the aisle, a payload can weigh more, or the proposer can stall. A tempting assumption is that an admitted plan stays safe throughout, yet any of these shifts can invalidate what admission checked.}
+
+  \notecue{Teach}{Give 45 seconds for retrieval before revealing the answer, then pause briefly after the callout card to gather examples of what can change in one second.}
+
+  \notecue{Next}{Next, review the driving question and four goals across our warehouse mobile manipulator scenarios.}
+}
+\end{frame}
+
+\begin{frame}{Why does an admitted plan need permission on every tick?}
+  \thumbline{thumb_budget_bar_aisle_step7.pdf}{Build the finished stopping budget and read the speed ceiling it sets for the aisle.}\\[0.08cm]
+  \thumbline{thumb_proj_step3.pdf}{Turn that budget into a barrier on the next torque, and correct a proposal by the least change.}\\[0.08cm]
+  \thumbline{thumb_hand_force.pdf}{Size contact margins: the force at brake onset, and a free against a clamped hand.}\\[0.08cm]
+  \thumbline{thumb_ladder_step4.pdf}{Pick the fallback that matches the state, and say which layer carries the certified claim.}\\[0.12cm]
+  {\footnotesize\textcolor{midgray}{Thread: the third law, proposal is not permission. Record: the enforcement record.}}
+  \note{
+  \mlsysnotemeta{1.5 min}{Core}%
+  Because the world and the machine can shift within one second of admission, every tick must earn permission anew. Four segments answer that driving question. The first builds the finished stopping budget and aisle speed ceiling. The second turns that margin into a kinetic barrier and projects torque proposals by the least change. The third sizes contact force margins, and the fourth selects state-matched fallbacks atop a certified hardware floor. Under Lecture 8's third law, that proposal is not permission, this lecture adds the enforcement record. The warehouse mobile manipulator spans three scenes, the rack end, the spring-latched cage door, and a mug handover, pairing illustrative or derived book numbers with published datasheets and measurements. If your background is in control, barrier functions will look familiar; if you come from machine learning, the control appendix reviews them; if you come from embedded systems, watchdog timers and cycle budgets will be familiar.
+
+  \notecue{Next}{Next, map the Simplex architecture connecting the proposer, the 1~ms MCU checker, and the certified hardware floor.}
+}
+\end{frame}
+
+\begin{frame}{The proposer may propose; only the 1 ms checker may command}
+  \begin{columns}[c]
+    \begin{column}{0.72\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=4.6cm,keepaspectratio]{gate_step}{2}
+    \end{column}
+    \begin{column}{0.26\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.4cm,keepaspectratio]{tiago-mobile-manipulator.jpg}\\[0.05cm]
+      {\footnotesize A real mobile manipulator (PAL Robotics TIAGo++), the running machine's class}
+    \end{column}
+  \end{columns}
+  \vspace{0.1cm}
+  {\small MCU: the safety microcontroller. STO: safe torque off, which removes drive torque in hardware.}
+  \mlsyscredit{Safety Enforcement, \S12.1 and \S12.8; Simplex: Seto et al., ACC 1998. Photo: PAL Robotics, CC BY-SA 4.0, Wikimedia Commons.}
+  \note{
+  \mlsysnotemeta{2.5 min}{Core}%
+  Turning the third law into hardware requires two independent protective layers connecting Lecture 3's 50~ms chunk policy to Lecture 4's safety microcontroller (MCU) and time-limited chunk lease. Above the proposal boundary sits the learned proposer, while the MCU enforcer checks commands every 1~ms tick, admitting a command, minimally correcting it, or switching to a resident fallback so only its output reaches the drives. Recall from Lecture 1 that this separation is the Simplex runtime-assurance architecture (Seto et al., 1998). Beneath the MCU sits an independent certified hardware floor comprising a safety laser scanner, Lecture 4's drive safe torque off (STO), and mechanical spring brakes that close when power drops. That path acts even if the MCU fails, supplying the hardware interlock the Therac-25 lacked. The TIAGo++ from Lectures 0 and 6 shows a real mobile manipulator of this class.
+
+  \notecue{Next}{Next, Segment 1 asks how fast the base may approach the rack end once its full stopping clearance is priced.}
+}
+\end{frame}
+
+% =============================================================================
+% SECTION: ENVELOPE
+% =============================================================================
+\mlsysnote{
+  \mlsysnotemeta{0.5 min}{Core}%
+  With the two-layer permission path defined, Segment 1 prices the stopping reservation that every enforcement mechanism defends and derives the aisle speed ceiling that clearance allows.
+
+  \notecue{Next}{Next, predict whether the 1.5~m/s drive limit still fits the 1.10~m rack clearance once tracking error enters the stopping bar.}
+}
+\mlsysdivider{How fast may the machine approach the rack end?}{Safety Enforcement, \S12.1 and \S12.3}
+\section{Envelope}
+
+\begin{frame}{Predict: does the drive limit fit the rack end?}
+  \mlsysactivity{Predict}{1 min}
+  \centering
+  \only<1|handout:0>{\mlsyskitfig[width=0.95\textwidth,height=4.8cm,keepaspectratio]{budget_bar_step5}}%
+  \only<2|handout:0>{\mlsyskitfig[width=0.95\textwidth,height=4.8cm,keepaspectratio]{budget_bar_step6}}%
+  \only<3|handout:0>{\mlsyskitfig[width=0.95\textwidth,height=4.8cm,keepaspectratio]{budget_bar_step7}}%
+  \only<4-|handout:0>{\mlsyskitfig[width=0.95\textwidth,height=4.8cm,keepaspectratio]{budget_bar_aisle_step7}}%
+  \only<0|handout:1>{%
+    \mlsyskitfig[width=0.95\textwidth,height=4.05cm,keepaspectratio]{budget_bar_step7}\\[0.02cm]
+    {\footnotesize\textbf{1.5~m/s (drive limit):} tracking inset (+40~mm) pushes total to \textbf{\textcolor{errorstroke}{1,163.8~mm}} (+63.8~mm overrun).}\\[0.02cm]
+    {\footnotesize\textbf{1.3~m/s (aisle speed):} total drops to \textbf{969.0~mm} (131.0~mm spare); Lecture 13's 82.3~mm dispatch still fits.}%
+  }\only<1-4|handout:0>{\\[0.05cm]
+  {\small\only<1-3|handout:0>{The body may lag its reference by 40~mm.}\only<4-|handout:0>{At 1.3~m/s, Lecture 13's 82.3~mm of dispatch travel still fits.}}}
+  \mlsyscredit{Safety Enforcement, table 1 and Napkin Math 12.1 (illustrative and derived values of the running machine). Stopping-budget bar: course kit, MLSysIM values; rows by owner: Lectures 1, 2, 4, 8, 11, 12.}
+  \note{
+  \mlsysnotemeta{3.5 min}{Core}%
+  Earlier lectures priced braking, fixed allowances, delays, and Lecture 11's jerk ramps at the 1.5~m/s drive limit, before counting how far the physical body can lag behind its reference. Adding this lecture's 40~mm tracking inset completes the budget across Lectures 1, 2, 4, 8, 11, and 12. Predict whether 1.5~m/s still fits inside the 1.10~m clearance.
+
+  \notecue{Check}{No. Braking at 2~m/s$^2$ (562.5~mm), localization and protective allowances (150~mm), and onset, lease-path, and observation-age travel (200.4~mm) total 912.9~mm, tempting a yes. Adding Lecture 11's 210.94~mm jerk ramps hits 1,123.8~mm (+23.8~mm), and the 40~mm tracking inset reaches 1,163.8~mm (+63.8~mm). At 1.3~m/s the stop drops to 969.0~mm, leaving 131.0~mm spare for 82.3~mm traveled between proposal dispatch and admission, a delay Lecture 13 tests.}
+
+  \notecue{Watch for}{If worn bearings double tracking lag to 80~mm while the enforcer assumes 40~mm, the base spends 40~mm of unbudgeted clearance.}
+
+  \notecue{Teach}{Take a show of hands on whether 1.5~m/s fits 1.10~m before showing the first bar.}
+
+  \notecue{Next}{Next, solve this finished budget algebraically for the exact aisle speed ceiling.}
+}
+\end{frame}
+
+\begin{frame}{The finished budget caps the aisle at 1.44 m/s}
+  \begin{columns}[T]
+    \begin{column}{0.38\textwidth}
+      \begin{mlsyscard}[top=3pt,bottom=3pt]{mlsysaccent}
+        \footnotesize\textbf{Given (running machine)}\\[0.02cm]
+        Clear 1,100~mm; allowances $50+100+40$~mm\\
+        $a = 2$~m/s$^2$, $j_{\max} = 7.11$~m/s$^3$, delay 133.6~ms
+      \end{mlsyscard}
+      \vspace{0.05cm}
+      \begin{tikzpicture}[xscale=2.6]
+        \fill[mlsysaccent!20, draw=mlsysaccent, thick] (0,0) rectangle (1.30,0.36);
+        \node[font=\scriptsize\bfseries, text=mlsysaccent] at (0.65,0.18) {aisle 1.30};
+        \draw[thick, dashed, errorstroke] (1.44,-0.08) -- (1.44,0.48);
+        \node[font=\scriptsize\bfseries, text=errorstroke, anchor=south] at (1.44,0.46) {1.44};
+        \draw[thick, black!60] (1.50,-0.08) -- (1.50,0.40);
+        \node[font=\scriptsize, text=black!70, anchor=west] at (1.52,0.18) {1.50};
+      \end{tikzpicture}
+      {\footnotesize\textcolor{midgray}{Speeds in m/s (NM 12.1, illustrative/derived).}}
+    \end{column}
+    \begin{column}{0.60\textwidth}
+      \small
+      \uncover<2->{Room to brake: $D = 1.10 - 0.19 = \mathbf{0.91}$~m (910~mm)\\[0.12cm]}
+      \uncover<2->{Ramp delay: $a/(2j_{\max}) = 2/(2\times 7.11) = 140.6$~ms $\Rightarrow \tau = 0.2742$~s\\[0.12cm]}
+      \uncover<3->{Ceiling: $-a\tau+\sqrt{(a\tau)^2+2aD}=-0.548+1.985=\mathbf{1.44}$~m/s\\[0.12cm]}
+      \uncover<4->{At 1.3~m/s: spare \textbf{131.0}~mm, or \textbf{100.8}~ms of delay\\[0.12cm]}
+      \uncover<5->{Dispatch travel 82.3~mm leaves \textbf{\textcolor{mlsysaccent}{48.7~mm}}, 37.5~ms\\[0.08cm]}
+      {\footnotesize\textcolor{midgray}{$a$: deceleration. $\tau$: effective delay (s). $D$: room to brake (m).}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Safety Enforcement, Napkin Math 12.1 and equation 2; dispatch-to-admission allocation 63.3 ms (Lecture 13).}
+  \note{
+  \mlsysnotemeta{3 min}{Core}%
+  Since 1.5~m/s overruns and 1.3~m/s fits, find the exact ceiling by extending Lecture 2's velocity-ceiling quadratic (Napkin Math 12.1, eq.~2). Subtracting 190~mm of fixed allowances ($50 + 100 + 40\text{ mm}$) from 1.10~m leaves $D = 0.91\text{ m}$ to brake. Above $a^2/j_{\max} = 0.56\text{ m/s}$ (the speed needed to reach full deceleration before ramping down), the jerk-ramp equivalent delay $a/(2j_{\max}) = 140.6\text{ ms}$ adds to the 133.6~ms pre-brake delay (the previous slide's 200.4~mm of onset, lease-path, and observation-age travel at 1.5~m/s) for $\tau = 0.2742\text{ s}$. The quadratic gives a 1.44~m/s ceiling, below the 1.5~m/s drive limit. Choosing 1.3~m/s uses 968.99~mm, leaving 131.0~mm spare, or 100.8~ms. Charging the 63.3~ms dispatch-to-admission allocation (tested in Lecture 13) takes 82.3~mm and leaves 48.7~mm, or 37.5~ms, which Lecture 14 spends on human takeovers. Each extra millisecond costs 1.3~mm, and 10~ms cuts the ceiling roughly 14~mm/s.
+
+  \notecue{Watch for}{The 1.3~m/s aisle speed remains a candidate value until loaded timing and braking trials confirm it.}
+
+  \notecue{Next}{Next, inspect a certified safety laser scanner datasheet to see how the hardware floor budgets its own response.}
+}
+\end{frame}
+
+\begin{frame}{A certified scanner responds in 85 ms on its own budget}
+  \begin{columns}[c]
+    \begin{column}{0.36\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.3cm,keepaspectratio]{jungheinrich-agv.jpg}\\[0.03cm]
+      {\footnotesize Jungheinrich ERC 213a driverless truck; scanner at the front corner}
+    \end{column}
+    \begin{column}{0.61\textwidth}
+      {\small\textbf{SICK nanoScan3 safety laser scanner, datasheet}}\par\vspace{0.08cm}
+      \begin{logblock}[9]
+        \logrow{Protective field range}{3 m}
+        \logrow{Warning field range}{10 m}
+        \logrow{\textbf{\textcolor{mlsysaccent}{Response time}}}{\textbf{\textcolor{mlsysaccent}{85 ms}}}
+        \logrow{Protective field supplement}{65 mm}
+        \logrow{Safety integrity level}{SIL 2 (IEC 61508)}
+        \logrow{Performance level}{PL d (EN ISO 13849)}
+      \end{logblock}
+      \vspace{0.2cm}
+      \uncover<2->{\small At 1.3~m/s: 85~ms is \textbf{110.5~mm} of travel before the outputs switch (derived). The field must still hold the stop and allowances.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{SICK NANS3-CAAZ30AA1 product data sheet, 2024-12-17 (excerpt). Photo: Marc Auledas Noguera, CC BY 4.0, Wikimedia Commons (cropped).}
+  \note{
+  \mlsysnotemeta{2.5 min}{Core}%
+  The stopping budget just priced ran through the software lease path. Recall from Lecture 1 that industrial driverless trucks pair that path with an independent certified safety laser scanner whose firmware trips safety outputs directly, bypassing host software and leases. The photo shows a Jungheinrich driverless truck with its front-corner scanner alongside a SICK nanoScan3 datasheet excerpt listing a 3~m protective range, 10~m warning range, 85~ms response time, and 65~mm protective supplement. The nanoScan3 is certified under IEC 61508 to Safety Integrity Level 2 (SIL 2) and ISO 13849 to Performance Level d (PL d), which grade a safety function's reliability against dangerous failure. At 1.3~m/s, those 85~ms equal 110.5~mm of travel before outputs switch (derived), so even without software delays the protective field must still reserve braking, tracking, localization, and protective margins.
+
+  \notecue{Watch for}{A PL d rating certifies only the sensor. The complete sensor-to-drive-to-brake stopping path must still be qualified and measured.}
+
+  \notecue{Next}{Next, return to the software lease path to test what a 200~ms host operating system (OS) stall costs when the host holds the lease clock.}
+}
+\end{frame}
+
+\begin{frame}{Estimate: what does a 200 ms host stall cost?}
+  \mlsysactivity{Estimate}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.38\textwidth}
+      \begin{mlsyscard}{mlsysaccent}
+        \footnotesize\textbf{Given}\\[0.04cm]
+        Aisle speed 1.3~m/s\\
+        Chunk lease 60~ms (on MCU)\\
+        Spare at 1.3~m/s: 131.01~mm\\
+        Host OS enforces the lease and stalls 200~ms.
+      \end{mlsyscard}
+      \vspace{0.08cm}
+      \uncover<3->{\footnotesize Integrator windup of 150~ms costs 195~mm, 63.99~mm past spare.}
+    \end{column}
+    \begin{column}{0.60\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=3.8cm,keepaspectratio]{onset_clock_step}{3}\\[0.06cm]
+      \raggedright\only<1|handout:0>{\footnotesize In pairs: how much extra unbraked travel? Does the stop fit?}%
+      \uncover<2->{\footnotesize Extra: $200-60=140$~ms (182~mm).\enspace\uncover<3->{Overrun: \textbf{\textcolor{errorstroke}{50.99~mm}} into the rack.}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Safety Enforcement, \S12.3.1, \S12.4 (derived); Explore: Capture-to-Onset Clock on mlsysbook.ai.}
+  \note{
+  \mlsysnotemeta{2.5 min}{Core}%
+  Unlike the scanner's hardware path, a software lease survives a stall only on the right clock, testing Lecture 4's rule that lease expiry belongs on the MCU. Suppose the base cruises at 1.3~m/s with 131.01~mm spare while a host OS holding the 60~ms chunk lease stalls for 200~ms. Compute the extra travel and decide whether the stop fits.
+
+  \notecue{Check}{The base travels $200 - 60 = 140\text{ ms}$ past budget, adding 182~mm and exceeding the 131.01~mm spare by 50.99~mm into the rack. On the chart, the gray 22~ms bar after the 60~ms lease is tick, bus, and brake-onset delay, placing normal braking at 82~ms and the 100.8~ms spare limit at 183~ms. A tempting error treats the 60~ms value alone as protection, yet a timer helps only on an MCU clock that survives a stall. Controller integrator windup (error accumulated during actuator saturation that delays reversal) acts similarly; an illustrative 150~ms windup adds 195~mm, 63.99~mm past spare.}
+
+  \notecue{Teach}{Give pairs two minutes to compute both steps, then verify the arithmetic before showing the overrun.}
+
+  \notecue{Next}{Next, plot the stopping envelope across clearance and speed to see the per-tick check order.}
+}
+\end{frame}
+
+\begin{frame}{The envelope is a ceiling that changes with clearance}
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=5.2cm,keepaspectratio]{portrait_step}{3}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \small\textbf{Every tick, in this order:}\\[0.15cm]
+      \uncover<2->{1.\enspace Is the current state inside the envelope? If not, \textbf{\textcolor{errorstroke}{STOP}}: no new command can undo the speed already reached.\\[0.2cm]}
+      \uncover<3->{2.\enspace Only then clamp the proposed speed to the ceiling at today's clearance.\\[0.2cm]
+      {\footnotesize\textcolor{midgray}{Recoverable set: the states from which the resident stop still succeeds.}}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Safety Enforcement, Definition 12.1, figure 5, and \S12.3.2 (pre-dispatch boundary, running machine).}
+  \note{
+  \mlsysnotemeta{2 min}{Core}%
+  The previous slides priced one fixed clearance, yet distance ahead shrinks as the base moves. Translating Lecture 11's commitment deadline against inevitable collision states, states from which every admissible control collides, into state space (speed plotted against clear distance ahead) turns that budget into a live stopping envelope (Definition 12.1). Beneath the pure-braking parabola $v = \sqrt{2aD}$, shifting inward by delay travel, jerk ramps, and fixed allowances leaves the recoverable set where the resident stop still succeeds, reaching 1.44~m/s at 1.10~m clearance. On every tick, order matters. First check the current state and trigger STOP immediately if it sits outside, because clamping the next command cannot remove momentum already reached. Only when the current state is inside may the speed governor clamp the proposed speed.
+
+  \notecue{Watch for}{Payload changes, slippery floors, and hot motors pull the true envelope inward, so datasheet deceleration overstates safe speed.}
+
+  \notecue{Next}{Next, compare how a low-friction floor and a walking coworker shrink this aisle speed ceiling.}
+}
+\end{frame}
+
+\begin{frame}{A walking person cuts the base's ceiling to 0.26 m/s}
+  \centering
+  \safeimg[width=0.92\textwidth,height=4.6cm,keepaspectratio]{ceilings.pdf}\\[0.1cm]
+  {\small The walking person charges the stop by its duration.}
+  \mlsyscredit{Safety Enforcement, \S12.3.1 and figure 3 (subtotal ceilings before dispatch allocation; derived). Approach speed 1.6 m/s: ISO 13855.}
+  \note{
+  \mlsysnotemeta{1.5 min}{Optional}%
+  Watch how two aisle conditions pull that 1.44~m/s dry-floor ceiling inward at 1.10~m before dispatch delay. On a sealed floor inspected to friction 0.12 (orange), traction caps deceleration at 1.18~m/s$^2$ and lowers the ceiling to 1.23~m/s. Against a coworker walking at 1.6~m/s, Lecture 9's ISO 13855 approach speed (red), the person closes distance throughout reaction and braking. The ceiling drops to 0.26~m/s, a 382~ms jerk-limited stop during which the person walks 612~mm. Charging the 63.3~ms dispatch allocation lowers the three ceilings to 1.35, 1.17, and 0.19~m/s. Slowing helps little below 0.56~m/s because jerk limits stretch stop duration, so the facility restricts aisle-end crossings, tracked beside Lecture 9's free-space erosion behind occlusions in Lecture 18's residual-claims register of open operating premises.
+
+  \notecue{Teach}{In a 50-minute class, skip this slide, mention that a walking coworker collapses the aisle ceiling to 0.26~m/s so the facility restricts crossings, and move to Segment 2 on barrier functions.}
+
+  \notecue{Next}{Next, Segment 2 asks how a stopping margin becomes a per-tick limit on the next motor command.}
+}
+\end{frame}
+
+% =============================================================================
+% SECTION: BARRIER
+% =============================================================================
+\mlsysnote{
+  \mlsysnotemeta{0.5 min}{Core}%
+  Segment 1 established that clearance is a composite margin whose finished budget caps aisle speed below the motor limit. Segment 2 builds the kinetic barrier and minimal-intervention filter that turn that margin into a per-tick constraint on joint torque.
+
+  \notecue{Next}{Next, examine the descending arm to see how gravity absorbs most of a joint's rated torque.}
+}
+\mlsysdivider{How does a stopping margin become a limit on the next command?}{Safety Enforcement, \S12.4 to \S12.7.1}
+\section{Barrier}
+
+\begin{frame}{Gravity takes 75\% of the torque and quadruples the stop}
+  \begin{columns}[T]
+    \begin{column}{0.56\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.0cm,keepaspectratio]{gravity.pdf}\\[0.06cm]
+      \raggedright{\footnotesize Loaded joint ($I = 3\text{ kg}\cdot\text{m}^2$, $L = 0.80\text{ m}$) at $\omega = 1.2\text{ rad/s}$; gravity holds 65.25 of 87~N$\cdot$m.}\\[0.06cm]
+      \uncover<2->{\small Net braking: $\alpha = (87-65.25)/3 = \mathbf{7.25}$~rad/s$^2$ (a quarter of 29); $d = L\omega^2/(2\alpha) = \mathbf{79.45}$~mm.}
+    \end{column}
+    \begin{column}{0.41\textwidth}
+      {\small\textbf{Franka Research 3, datasheet}}\par\vspace{0.06cm}
+      \begin{logblock}[8.2]
+        \logrow{Degrees of freedom}{7}
+        \logrow{Rated payload}{3 kg}
+        \logrow{\textbf{\textcolor{mlsysaccent}{Joint torque limits}}}{\textbf{\textcolor{mlsysaccent}{A1-A4: \textpm87 Nm}}}
+        \logrow{}{A5-A7: \textpm12 Nm}
+        \logrow{Force/Torque sensing}{all 7 axes}
+        \logrow{Weight}{\textasciitilde{} 18.3 kg}
+      \end{logblock}
+      \vspace{0.1cm}
+      {\footnotesize The datasheet gives the peak. Braking authority is what the peak leaves after gravity.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Safety Enforcement, Napkin Math 12.2 and figure 6 (illustrative inertia, speed, and bias). Franka Research 3 datasheet R02212 2.3 (excerpt).}
+  \note{
+  \mlsysnotemeta{3 min}{Core}%
+  Before turning stopping margin into a torque bound, check how much braking authority a descending joint retains while lowering a mug. The Franka Research 3 datasheet lists $\pm 87$~N$\cdot$m peak torque on joints A1 to A4 and $\pm 12$~N$\cdot$m on wrist joints A5 to A7 (3~kg payload, about 18.3~kg weight). With zero bias, a loaded joint ($I = 3\text{ kg}\cdot\text{m}^2$, lever $L = 0.80\text{ m}$, speed $\omega = 1.2\text{ rad/s}$) brakes at $87/3 = 29\text{ rad/s}^2$ and stops the tool in 19.86~mm. Descending, an illustrative 65.25~N$\cdot$m gravity bias (75\% of peak) acts with motion, leaving 21.75~N$\cdot$m ($7.25\text{ rad/s}^2$), quadrupling the stop to 79.45~mm (59.59~mm unbudgeted by a datasheet-torque enforcer). Ascending, gravity helps and stops the tool in 11.35~mm, extending Lecture 2's credible deceleration with sign.
+
+  \notecue{Watch for}{Braking authority is direction-dependent because stopping distance scales as $1/\alpha_{\text{net}}$. Never collapse joint braking to a single unsigned number.}
+
+  \notecue{Next}{Next, build a control barrier function that gives the motor immediate authority over this stopping margin.}
+}
+\end{frame}
+
+\begin{frame}{A barrier on distance alone gives the motor no say}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=3.6cm,keepaspectratio]{reldeg_step}{2}\\[0.15cm]
+  \uncover<2->{\normalsize $h(\theta,\omega)=\theta-\dfrac{\omega^2}{2\,\alpha_{\text{net}}}\ \ge 0$}\\[0.1cm]
+  \uncover<2->{\footnotesize $h$: margin; $\theta$: clearance; $\omega$: speed; $\alpha_{\text{net}}$: net braking.\enspace Relative degree: integrators from torque to $h$.}
+  \mlsyscredit{Safety Enforcement, \S12.5, Definition 12.2, \S12.5.1, and equation 5.}
+  \note{
+  \mlsysnotemeta{2.5 min}{Core}%
+  To enforce that 79.45~mm descending stopping margin on every tick, a control barrier function defines margin $h \ge 0$ and requires every admitted command to keep $h$ from decreasing faster than $\gamma h$, for positive decay rate $\gamma$, preserving safety forward in time (Definition 12.2). Setting $h$ to raw angular clearance $\theta$ (linear clearance divided by lever length $L$) fails because torque integrates twice, through acceleration and velocity, to reach position, giving relative degree two. Consequently, $\dot{h} = -\omega$ omits torque and demands infinite torque at contact. Subtracting stopping distance instead forms the kinetic barrier $h(\theta,\omega) = \theta - \omega^2 / (2\alpha_{\text{net}}) \ge 0$ (eq.~5). Now $\dot{h}$ contains torque directly, giving relative degree one, and turns the barrier into a torque bound whose $h=0$ boundary at 79.45~mm and 1.2~rad/s matches the descending stop.
+
+  \notecue{Watch for}{Relative degree counts integrators from control input to margin, not physical degrees of freedom. If your background is in machine learning, review the control appendix.}
+
+  \notecue{Next}{Next, plot equation 6 to see how braking torque demand climbs as clearance shrinks toward 79.45~mm.}
+}
+\end{frame}
+
+\begin{frame}{Inside 79.45 mm the barrier asks for more than the joint has}
+  \centering
+  \safeimg[width=0.92\textwidth,height=4.3cm,keepaspectratio]{barrier_torque.pdf}\\[0.05cm]
+  {\small $\tau \le -\tau_{\text{bias}} + I\,\alpha_{\text{net}}\left(\gamma h/\omega - 1\right)$}\\[0.03cm]
+  {\footnotesize $\tau$: next torque. $\tau_{\text{bias}}$: gravity, 65.25~N$\cdot$m. $I$: inertia, 3~kg$\cdot$m$^2$. $\gamma$: barrier gain, 10~s$^{-1}$.}
+  \mlsyscredit{Safety Enforcement, \S12.5.1, equation 6, and its figure (stipulated joint dynamics).}
+  \note{
+  \mlsysnotemeta{2 min}{Core}%
+  Rearranging the kinetic barrier condition into equation 6 yields a linear half-space bound on the next torque $\tau$, splitting allowed torques from forbidden ones. Positive $\tau$ acts downward, so a negative bound in equation 6 requires at least $-\tau$ of upward braking torque, using angular margin $h$ in radians (linear margin divided by lever length $L = 0.80\text{ m}$). Evaluated on the descending arm at 1.2~rad/s with $\gamma = 10\text{ s}^{-1}$, upward braking demand climbs as clearance shrinks. At 110~mm, the barrier demands 80.1~N$\cdot$m, of which 65.25~N$\cdot$m merely cancels gravity. At 79.45~mm ($h=0$), demand hits the full 87~N$\cdot$m peak torque, the point of torque saturation. At 70~mm, inside the 79.45~mm boundary, demand reaches 89.1~N$\cdot$m and exceeds motor capability, leaving no controller able to prevent contact. The filter must intervene before the boundary while demand stays below peak.
+
+  \notecue{Watch for}{Ensuring that torque demand stays at or below peak torque everywhere inside $h \ge 0$ makes $h$ a valid barrier under actuator limits.}
+
+  \notecue{Next}{Next, decide how a two-joint filter should correct a torque proposal that crosses a linear barrier.}
+}
+\end{frame}
+
+\begin{frame}{Vote: clamp each joint, or project the pair?}
+  \mlsysactivity{Concept question}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.50\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=5.2cm,keepaspectratio]{proj_step}{3}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \small Barrier on two joints: $2\tau_1+\tau_2\le 5$~N$\cdot$m.\\ The proposal $(3.5,\,3)$ gives 10.\\[0.25cm]
+      \choice{A}{clamp joint 1 to 2: done}\\[0.1cm]
+      \answerat{3}{B}{project onto the line: $\lambda^*=1$}\\[0.1cm]
+      \choice{C}{replace it with a stop}\\[0.25cm]
+      \uncover<3->{\footnotesize Projection $(1.5,\,2)$ meets the barrier with the smallest change, 2.236~N$\cdot$m; the clamp still gives~7.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Safety Enforcement, \S12.7.1 and figure 7 (illustrative two-axis values; derived).}
+  \note{
+  \mlsysnotemeta{3 min}{Core}%
+  On a multi-joint arm, the barrier couples joints into one half-space, here an illustrative $2\tau_1 + \tau_2 \le 5$~N$\cdot$m with normal $(2, 1)$. A proposal at $(3.5, 3)$ gives 10, 5 outside. Choose clamping joint 1 to 2 (A), orthogonal projection along the normal with step multiplier $\lambda^* = 1$ (B), or stopping (C). Here $\lambda^*$ scales the normal $(2, 1)$ subtracted from the proposal to reach the barrier.
+
+  \notecue{Check}{The answer is B. Stepping back along $(2, 1)$ by $\lambda^* = 1$ moves $(3.5, 3)$ to $(1.5, 2)$, meeting the barrier with the smallest change, 2.236~N$\cdot$m. Choice A is tempting, yet clamping joint 1 to 2 with joint 2 at 3 gives $2(2) + 3 = 7$, still 2 outside, rotating direction from $40.6^\circ$ to $56.3^\circ$. Choice C discards learned competence.}
+
+  \notecue{Watch for}{Projection still rotates torque, so the MCU reports the intervention for replanning. Structurally invalid proposals, such as position jumps or in-wall targets, are vetoed.}
+
+  \notecue{Teach}{Vote on A, B, and C, discuss in pairs, and revote before revealing the answer.}
+
+  \notecue{Next}{Next, write the closed form of this control barrier quadratic program (CBF-QP) and verify it with SciPy.}
+}
+\end{frame}
+
+\begin{frame}[fragile]{The minimal-intervention filter has a closed form}
+  \begin{columns}[T]
+    \begin{column}{0.47\textwidth}
+      \normalsize $\min_u \tfrac12\lVert u-u_{\text{nom}}\rVert^2$\\[0.03cm]
+      \quad s.t.\ $a^\top u\le b$,\ \ $u_{\min}\le u\le u_{\max}$\\[0.12cm]
+      \small $u^*=u_{\text{nom}}-\lambda^* a$,\quad $\lambda^*=\max\!\left(0,\ \dfrac{a^\top u_{\text{nom}}-b}{\lVert a\rVert^2}\right)$\\[0.10cm]
+      {\footnotesize Safe proposals give $\lambda^*=0$ and pass untouched. CBF-QP: control barrier quadratic program.}\\[0.10cm]
+      \centering\safeimg[width=0.62\textwidth,height=1.55cm,keepaspectratio]{kuka-lbr-iiwa.jpg}
+    \end{column}
+    \begin{column}{0.51\textwidth}
+      {\footnotesize\textbf{images/qp\_run.py, run with SciPy 1.18.1}}\par\vspace{0.06cm}
+      \begin{logblock}[9]
+u0 = np.array([3.5, 3.0])\\
+a = np.array([2.0, 1.0])\\
+b = 5.0\\
+lam = max(0.0, (a @ u0 - b) / (a @ a))\\[0.25cm]
+\textcolor{mlsysaccent}{\textbf{SLSQP\ \ u* = [1.5 2. ]}}\\
+\textcolor{mlsysaccent}{\textbf{closed u* = [1.5 2. ]\ \ lambda* = 1.0}}
+      \end{logblock}
+      \vspace{0.12cm}
+      {\footnotesize Embedded QPs (OSQP, qpOASES) solve 2--7 axes in 50--250~$\mu$s on MCU; 150~$\mu$s allotted inside each 1~ms tick.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Safety Enforcement, eqs.\ 7--8, \S12.7.4; images/qp\_run.py. Photo: KUKA Laboratories, CC BY-SA 3.0.}
+  \note{
+  \mlsysnotemeta{2 min}{Optional}%
+  That projection solves the control barrier quadratic program (CBF-QP) in equation 7, finding the torque closest to $u_{\text{nom}}$ inside the barrier half-space and actuator bounds. With one active barrier and inactive bounds, equation 8 gives the closed form subtracting $\lambda^* a$, leaving safe proposals untouched ($\lambda^* = 0$). Running \texttt{images/qp\_run.py} confirms $(1.5, 2)$ and $\lambda^* = 1.0$ via closed form and SciPy's constrained optimizer (SLSQP, two iterations). Embedded solvers such as OSQP and qpOASES handle 2 to 7 axes in 50 to 250~$\mu$s on an MCU (with 150~$\mu$s allotted per 1~ms tick). On a 0.03~m/s latch ceiling, a 0.10~m/s proposal gives $\lambda^* = 0.07$ and admits 0.03~m/s.
+
+  \notecue{Watch for}{When an actuator limit is active, projecting onto the barrier and clipping afterward can violate the barrier again. The solver must enforce their intersection.}
+
+  \notecue{Teach}{In a 50-minute class, skip this slide, note that one linear barrier projects in closed form in microseconds on the MCU, and move to Segment 3 on contact margins.}
+
+  \notecue{Next}{Next, Segment 3 moves from free-space collision avoidance to intentional physical contact.}
+}
+\end{frame}
+
+% =============================================================================
+% SECTION: CONTACT
+% =============================================================================
+\mlsysnote{
+  \mlsysnotemeta{0.5 min}{Core}%
+  Segment 2 showed that a kinetic barrier turns stopping distance into a torque half-space and that projection removes only the violating component. Segment 3 asks what safety margin replaces distance when the arm must touch a latch or a coworker's hand.
+
+  \notecue{Next}{Next, return to the cage-door latch to trace how force rises during the brake-engagement delay.}
+}
+\mlsysdivider{What is the margin when touching is the task?}{Safety Enforcement, \S12.7.2}
+\section{Contact}
+
+\begin{frame}{At the latch, force keeps rising while the brake engages}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=4.6cm,keepaspectratio]{latch_step}{3}\\[0.05cm]
+  {\small Plate stiffness $4.0\times10^{5}$~N/m: at 0.03~m/s, force rises 12~N per ms; 2~ms to react.}
+  \mlsyscredit{Safety Enforcement, eqs.\ 11--12, fig.\ 8 (derived); Explore: Latch Force Budget on mlsysbook.ai.}
+  \note{
+  \mlsysnotemeta{2.5 min}{Core}%
+  At the cage-door latch, Segment 2's spatial kinetic barrier would allow only zero speed and freeze the arm before touching, so force replaces distance as the safety margin. Recall from Lecture 10 that at the guarded 0.03~m/s approach against a $4.0 \times 10^5$~N/m plate, force rises at 12~N/ms, so a 15~N tripwire plus 2~ms of detection and torque-rise delay reaches 39~N before braking starts. Now size the stop that follows. Only 0.15~mm remains before the 100~N limit, requiring about a 3~m/s$^2$ stop in about 10~ms, whereas unbraked contact breaches 100~N within milliseconds. At a 0.10~m/s policy proposal, braking starts at 95~N, leaving 12.5~$\mu$m and demanding an impossible 400~m/s$^2$. Lecture 7's evaluation trials also never tested 0.10~m/s, giving both physical and evidential refusal.
+
+  \notecue{Watch for}{These calculations model a rigid arm. Real series compliance, elasticity in the arm or joints, lowers effective stiffness and softens force rise, making mechanical compliance part of the safety margin.}
+
+  \notecue{Next}{Next, examine energy tanks as a complementary way to bound active work injected into contact.}
+}
+\end{frame}
+
+\begin{frame}{An energy tank lets the arm spend only work it has earned}
+  \begin{columns}[c]
+    \begin{column}{0.58\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{tank.pdf}
+    \end{column}
+    \begin{column}{0.40\textwidth}
+      \small Tank level $E$: a software tally.\\[0.1cm]
+      $\dot E=\underbrace{\dot q^\top D\,\dot q}_{\text{damping credit}}-\underbrace{\tau_{\text{act}}^\top\dot q}_{\text{active work}}$\\[0.2cm]
+      Barrier: $E-E_{\text{reserve}}\ge 0$.\\[0.2cm]
+      {\footnotesize $\dot q$: joint speeds. $D$: virtual damping. $\tau_{\text{act}}$: active torque.}\\[0.1cm]
+      {\footnotesize A bounded energy still lets a stiff passive contact push hard.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Safety Enforcement, \S12.7.2, equations 9 and 10; Ferraguti et al., ICRA 2013; Hogan 1985.}
+  \note{
+  \mlsysnotemeta{1.5 min}{Optional}%
+  Sustained contact can also pump energy into oscillations. Building on Lecture 2's impedance control (Hogan, 1985), a passive controller cannot return more energy than it stores and dissipates, keeping contact with passive surfaces bounded. Ferraguti et al. (ICRA 2013) turned that bookkeeping into a software energy tank tracking level $E$. Virtual damping $\dot{q}^\top D \dot{q}$, simulated friction removing kinetic energy, credits the tank, while active contact work $\tau_{\text{act}}^\top \dot{q}$ debits it. The barrier $E - E_{\text{reserve}} \ge 0$ halts active work at the reserve, scaling proposed force to what the tank can fund.
+
+  \notecue{Watch for}{Credit only damping that the actuator genuinely realized under torque saturation (hitting the motor's torque limit) or delay. In addition, energy alone does not cap force because $F = kx$ on a stiff passive spring can still crush a latch, so a dedicated force channel remains mandatory.}
+
+  \notecue{Teach}{In a 50-minute class, skip this slide, note that an energy tank bounds active work but cannot replace a force limit, and move to the handover estimate.}
+
+  \notecue{Next}{Next, estimate peak contact force on a coworker's hand during a 0.10~m/s mug handover.}
+}
+\end{frame}
+
+\begin{frame}{Estimate: does a 0.10 m/s handover pass 50 N?}
+  \mlsysactivity{Estimate}{2.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.38\textwidth}
+      \centering\safeimg[width=\textwidth,height=1.55cm,keepaspectratio]{ur16e-cobot.jpg}\\[0.02cm]
+      {\footnotesize UR16e collaborative arm}\\[0.02cm]
+      \begin{mlsyscard}{mlsysaccent}\footnotesize
+        Arm 12~kg, hand 0.6~kg\\ Hand spring $k$: 75~N/mm\\
+        $F=v\sqrt{k\,m}$,\ \ $m=(1/m_h+1/m_r)^{-1}$
+      \end{mlsyscard}
+      {\scriptsize\textcolor{midgray}{$v$: speed. $k$: hand spring. $m$: reduced mass.}}
+    \end{column}
+    \begin{column}{0.59\textwidth}
+      \only<1|handout:0>{\normalsize In pairs: the peak force on a free hand, and on a clamped one?}%
+      \uncover<2->{\centering\safeimg[width=\textwidth,height=2.7cm,keepaspectratio]{hand_force.pdf}\\
+      \raggedright\small Free: $m=0.571$~kg, $0.10\times 207=\mathbf{20.7}$~N\\
+      Clamped: $m=12$~kg, $0.10\times 949=\mathbf{\textcolor{errorstroke}{94.9}}$~N\\[0.05cm]
+      Speed ceilings: 0.24 and \textbf{0.053}~m/s}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Safety Enforcement, Napkin Math 12.3 and equation 13; hand values from the ISO/TS 15066 body model. Photo: Auledas, CC BY-SA 4.0, Wikimedia Commons.}
+  \note{
+  \mlsysnotemeta{3 min}{Core}%
+  Unlike a stiff latch, a mug handover must protect a coworker's hand. Extending Lecture 6's single-mass impact formula to two bodies uses ISO/TS 15066, Lecture 7's human-contact standard. Given $m_h = 0.6\text{ kg}$, $k = 75\text{ N/mm}$, $m_r = 12\text{ kg}$, and a 50~N limit, estimate peak force at 0.10~m/s on a free hand and a clamped one.
+
+  \notecue{Check}{Convert $k = 75\text{ N/mm}$ to $75,000\text{ N/m}$. A free hand recoils, giving reduced mass $m = (1/0.6 + 1/12)^{-1} = 0.571\text{ kg}$, $\sqrt{km} = 207\text{ N/(m/s)}$, and 20.7~N (safe, ceiling 0.24~m/s). A clamped hand cannot recoil ($m_h \to \infty$, so $m = m_r = 12\text{ kg}$), giving $\sqrt{km} = 949\text{ N/(m/s)}$ and 94.9~N (unsafe, ceiling 0.053~m/s). A tempting error calls 0.10~m/s safe in general, yet trapping removes the $4.6\times$ recoil reduction.}
+
+  \notecue{Watch for}{The 0.10~m/s handover ceiling holds only while workspace geometry excludes clamping. That geometric premise must be recorded.}
+
+  \notecue{Teach}{Give pairs two minutes to compute both peak forces before revealing the bars and ceilings.}
+
+  \notecue{Next}{Next, empirical measurements show how widely real arms deviate from this analytical clamped-hand formula.}
+}
+\end{frame}
+
+\begin{frame}{Measured: speeds set for 280 N gave 228 to 427 N}
+  \begin{columns}[c]
+    \begin{column}{0.62\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{kirschner.pdf}\\[0.02cm]
+      {\footnotesize Dark: central test position. Light: outer position.}
+    \end{column}
+    \begin{column}{0.36\textwidth}
+      \centering\safeimg[width=\textwidth,height=1.9cm,keepaspectratio]{kuka-lbr-iiwa.jpg}\\[0.03cm]
+      {\footnotesize KUKA LBR iiwa, one of the four arms tested}\\[0.2cm]
+      \raggedright\small Four real arms, clamped-hand speed from the formula, force measured with a sensor device: the error reached \textbf{\textcolor{errorstroke}{147~N}}.
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Kirschner et al., ``ISO/TS 15066: How Different Interpretations Affect Risk Assessment,'' arXiv 2203.02706, Table II (hand, B1). Photo: KUKA Laboratories, CC BY-SA 3.0, Wikimedia Commons.}
+  \note{
+  \mlsysnotemeta{2 min}{Core}%
+  Rather than the previous slide's stricter handover criterion, Kirschner et al. (2022) tested the ISO/TS 15066 clamped-hand formula experimentally at a 280~N hand target, using the same 0.6~kg hand and 75~N/mm stiffness. They computed allowed speeds from 0.28 to 0.40~m/s for four commercial collaborative arms, then drove each arm into a calibrated force sensor at central and outer positions. Measured peaks spanned 228 to 427~N. All four arms overshot the 280~N target at the central test position, with the Techman TM5 reaching 427~N, an overshoot of 147~N ($1.52\times$), while three arms undershot at the outer position. The 0.053~m/s ceiling from the previous slide is therefore only arithmetic on assumed masses and stiffness; only physical force measurement on the deployed arm and pose settles the real ceiling.
+
+  \notecue{Watch for}{Kirschner et al. warn against relying on the analytical formula alone for constrained contact, because exact arithmetic cannot validate unmeasured physical premises.}
+
+  \notecue{Next}{Next, price speed and separation monitoring against a walking coworker.}
+}
+\end{frame}
+
+\begin{frame}{Against a walking person, the person's travel is 70\% of it}
+  \centering
+  \safeimg[width=0.92\textwidth,height=3.1cm,keepaspectratio]{ssm.pdf}\\[0.15cm]
+  {\small Person: 1.6~m/s for $133.6+166$~ms. Robot: 0.96~m/s for 133.6~ms, then a 79~mm stop.}\\[0.1cm]
+  {\footnotesize\textcolor{midgray}{A certified version needs safety-rated sensors; a vision pipeline carries no rating.}}
+  \mlsyscredit{Safety Enforcement, \S12.9.3 (ISO 10218-2:2025, Annex L; Marvel and Norcross 2017; derived).}
+  \note{
+  \mlsysnotemeta{1.5 min}{Optional}%
+  Instead of capping contact force, a collaborative arm can keep a moving coworker separated. Under ISO 10218-2:2025, the robot-application safety standard incorporating collaborative rules (Annex L; Marvel and Norcross, 2017), speed and separation monitoring reserves the person's travel during reaction and stop, robot reaction travel, stopping distance, plus intrusion and position margins. On the descending arm, a coworker at 1.6~m/s during 133.6~ms reaction and a 166~ms gravity-biased stop covers 479~mm (70\% of the 686~mm dynamic subtotal). Meanwhile, the tool at 0.96~m/s covers 128~mm reacting and 79~mm stopping, so cutting 1~ms of reaction latency saves $1.6 + 0.96 = 2.56\text{ mm}$.
+
+  \notecue{Watch for}{Certified separation monitoring requires safety-rated sensors rather than unrated vision. In addition, Lecture 1's driverless-truck standard ISO 3691-4 tests only against stationary people, which is why the base relies on aisle-crossing rules.}
+
+  \notecue{Teach}{In a 50-minute class, skip this slide, mention that a walking coworker's travel accounts for 70\% of the arm's dynamic separation subtotal, and move to Segment 4 on Reserve fallbacks.}
+
+  \notecue{Next}{Next, Segment 4 turns from active filtering to the fallback and certification layers held in reserve.}
+}
+\end{frame}
+
+% =============================================================================
+% SECTION: RESERVE
+% =============================================================================
+\mlsysnote{
+  \mlsysnotemeta{0.5 min}{Core}%
+  Segment 3 established that force replaces distance during contact and that analytical ceilings require measurement to verify physical premises. Segment 4 asks what runs when a barrier premise breaks and no safe correction exists, and which hardware layer carries the certified claim.
+
+  \notecue{Next}{Next, inspect the five premises underlying every barrier guarantee and the detectors that watch them.}
+}
+\mlsysdivider{What runs when no correction exists?}{Safety Enforcement, \S12.7.3 to \S12.11}
+\section{Reserve}
+
+\begin{frame}{Every barrier rests on five premises, each with a detector}
+  \centering
+  \safeimg[width=0.92\textwidth,height=5.0cm,keepaspectratio]{premises.pdf}\\[0.05cm]
+  {\small A premise no detector watches is an assumption.}
+  \mlsyscredit{Safety Enforcement, \S12.7.3 (conditions of forward invariance) and \S12.7.4.}
+  \note{
+  \mlsysnotemeta{2 min}{Core}%
+  Forward invariance of a control barrier function, the guarantee that trajectories starting safe stay safe, holds in continuous time only under five premises, each paired with a per-tick detector because an unwatched premise is an assumption. A disturbance observer (comparing predicted against measured acceleration and checking the inferred disturbance against its force bound) watches model fidelity and external pushes. Current shunts (sense resistors measuring motor phase current) and drive saturation flags watch actuator torque headroom under the actuation-authority and delay premise. A watchdog and cycle counter time solver completion against its cycle budget, while a short sample period bounds single-tick hold drift (sized next at 1.501~mm) and bus timestamps catch jitter. When any detector trips, the enforcer switches to a fallback whose premises still survive. Because the base does not measure floor friction, slippery floors lack a detector and become an operating restriction.
+
+  \notecue{Watch for}{Matching joint encoders, which measure joint angles, to a reference trajectory is only a proxy for true physical body pose in the aisle.}
+
+  \notecue{Next}{Next, examine the 250~$\mu$s worst-case cycle budget enforcing that fourth premise inside each 1~ms tick.}
+}
+\end{frame}
+
+\begin{frame}{The whole check must finish in 250 of 400 microseconds}
+  \centering
+  \safeimg[width=0.98\textwidth,height=4.15cm,keepaspectratio]{cycle.pdf}\\[0.1cm]
+  {\footnotesize WCET: worst-case execution time, declared here and tested under load.}\\[0.05cm]
+  {\small Held command drifts $v\Delta t + \tfrac{1}{2}a\Delta t^2 = 1.500 + 0.001 = \mathbf{1.501}$~mm in one 1~ms tick (derived).}
+  \mlsyscredit{Safety Enforcement, \S12.7.3 and \S12.7.4 (declared allocations; the unloaded run is an illustrative estimate).}
+  \note{
+  \mlsysnotemeta{1.5 min}{Optional}%
+  Defending that fourth premise inside each 1~ms tick declares 250~$\mu$s of worst-case allocations inside a 400~$\mu$s deadline: 30~$\mu$s for state latching, 15~$\mu$s for proposal and lease checks, 10~$\mu$s for tracking, 150~$\mu$s for the QP solve, 15~$\mu$s for output staging, and 30~$\mu$s in reserve. An illustrative unloaded run of about 135~$\mu$s bounds nothing. For the fifth premise, zero-order hold (holding the last command constant) drifts $v\Delta t + \tfrac{1}{2}a\Delta t^2 = 1.500 + 0.001 = 1.501\text{ mm}$ at 1.5~m/s and 2~m/s$^2$, well under the 100~mm protective margin. An overrunning timer interrupt, the clock-triggered check routine, cannot catch itself and needs an independent timer, linking Lecture 4's WCET to Lecture 13's loaded test.
+
+  \notecue{Watch for}{Naming a real-time operating system never bounds interference from shared memory or peripherals.}
+
+  \notecue{Teach}{In a 50-minute class, skip this slide, note that the enforcer must finish inside a 250~$\mu$s budget watched by an independent timer, and move to the four-rung fallback ladder.}
+
+  \notecue{Next}{Next, examine the four-rung state-matched fallback ladder selected by the MCU enforcer's arbiter on any failed check.}
+}
+\end{frame}
+
+\begin{frame}{The arbiter jumps to the rung whose prerequisites still hold}
+  \begin{columns}[c]
+    \begin{column}{0.70\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=4.9cm,keepaspectratio]{ladder_step}{4}
+    \end{column}
+    \begin{column}{0.28\textwidth}
+      \centering\safeimg[width=\textwidth,height=1.9cm,keepaspectratio]{estop-haas-cnc.jpg}\\[0.02cm]
+      {\footnotesize Emergency stop button}\\[0.1cm]
+      \safeimg[width=0.55\textwidth,height=1.9cm,keepaspectratio]{pilz-pnoz-s4.jpg}\\[0.02cm]
+      {\footnotesize Safety relay, Pilz PNOZ s4}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Safety Enforcement, \S12.9.1, Definition 12.3, figures 9 and 10. Photos: Flygklubben, CC BY-SA 4.0; Pilz GmbH \& Co. KG, CC BY-SA 3.0; Wikimedia Commons.}
+  \note{
+  \mlsysnotemeta{3 min}{Core}%
+  On every tick, the permission path selects among four resident responses (Definition 12.3) matched to check state, motion, and surviving hardware: the MCU arbiter selects the first three, while hardware runs the fourth. First, PROJECT applies minimal-intervention correction while premises hold and a feasible projection exists. Second, HOLD keeps powered position hold only at standstill on a lease or heartbeat lapse. Third, STOP runs the resident jerk-limited S-curve (analogous to ramp-monitored safe stop 1, SS1, checking deceleration) while moving; a lease lapse selects STOP at 1.3~m/s and HOLD at standstill. Fourth, INHIBIT removes drive enable via safe torque off and closes spring brakes on a hardwired path, illustrated by the emergency stop button and Lecture 4's Pilz PNOZ s4 force-guided safety relay, running on emergency stop or MCU failure from a supply-voltage drop (brownout), clock loss, or watchdog trip.
+
+  \notecue{Watch for}{These rungs are state-matched alternatives, not a sequential staircase; the arbiter jumps directly to the rung matching the fault and motion state.}
+
+  \notecue{Next}{Next, decide whether cutting motor torque immediately is safer than running the resident stop at 1.3~m/s.}
+}
+\end{frame}
+
+\begin{frame}{Vote: is cutting torque the safest stop?}
+  \mlsysactivity{Concept question}{2 min}
+  \centering
+  \only<1|handout:0>{\safeimg[width=0.9\textwidth,height=4.0cm,keepaspectratio]{thumb_ladder_step4.pdf}\\[0.2cm]
+  {\normalsize The proposer's host crashes while the base cruises at 1.3~m/s.}\\[0.15cm]
+  {\normalsize\choice{A}{Yes: cut torque at once}\qquad\choice{B}{No: run the resident STOP first}}}%
+  \only<2-|handout:1>{\safeimg[width=0.9\textwidth,height=4.2cm,keepaspectratio]{stop_sto.pdf}\\[0.1cm]
+  {\normalsize\answerat{2}{B}{STO removes torque; it does not brake. The heartbeat trips in 30~ms, then STOP.}}}
+  \mlsyscredit{Safety Enforcement, \S12.9.1, \S12.9.2, table 3, and Pitfall in \S12.12 (derived S-curve; brake set time illustrative).}
+  \note{
+  \mlsysnotemeta{2.5 min}{Core}%
+  Test the difference between STOP and INHIBIT. Suppose the proposer's host crashes while the base cruises at 1.3~m/s. Before reading on, decide between cutting torque immediately (A) and running the resident STOP first (B).
+
+  \notecue{Check}{The answer is B. Safe torque off (STO, Category 0 under IEC 60204-1, the machinery electrical-safety standard) disables inverter power so the motor cannot generate torque, yet it applies no braking. The base coasts unbraked while spring brakes take 30 to 80~ms to close with no credited stopping capacity. Instead, the MCU detects the silent host heartbeat signal within 30~ms and runs the resident Category 1 S-curve stop, taking 931.25~ms over 605.31~mm from 1.3~m/s, removing torque only after confirmed standstill. A tempting answer is A, which mistakes STO for maximum braking. Cutting torque lets a moving base coast, drops a gravity-loaded arm, and topples a walking humanoid.}
+
+  \notecue{Teach}{Take a vote between A and B before showing the STO-against-STOP plot and answer B.}
+
+  \notecue{Next}{Next, the 2023 Cruise robotaxi incident shows the real-world cost of selecting a fallback built for the wrong state.}
+}
+\end{frame}
+
+\begin{frame}{Cruise 2023: a fallback for the wrong state dragged a person}
+  \begin{columns}[c]
+    \begin{column}{0.35\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.0cm,keepaspectratio]{cruise-bolt-av.jpg}\\[0.03cm]
+      {\footnotesize A Cruise robotaxi of the fleet type, San Francisco}
+    \end{column}
+    \begin{column}{0.63\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.4cm,keepaspectratio]{cruise.pdf}\\[0.15cm]
+      \raggedright\small A missing track was read as free space. Fallbacks change state only on positive evidence.
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Safety Enforcement, War Story 12.2 (Exponent 2024; Quinn Emanuel 2024; California DMV 2023). Photo: Dllu, CC BY-SA 4.0, Wikimedia Commons.}
+  \note{
+  \mlsysnotemeta{2 min}{Core}%
+  Recall from Lecture 1 the October 2, 2023 San Francisco Cruise robotaxi incident (Exponent 2024; Quinn Emanuel 2024; California DMV 2023), now seen through the fallback ladder. A human-driven car struck a pedestrian into the robotaxi's lane, and the robotaxi hit her and completed an emergency stop. Because its collision classifier misidentified a side impact rather than a person beneath the vehicle, the system selected a pullover fallback to clear traffic. Intermittent sensor tracking caused the planner to treat the missing track as clear space. The vehicle accelerated into a pullover that dragged the pedestrian roughly 6.1~m (20~ft) at up to 3.4~m/s (7.7~mph). The California DMV suspended autonomous testing and deployment permits, and Cruise recalled software across 950 vehicles. After an uncertain impact, the correct rung is holding with restraint, never initiating motion without positive evidence. Lecture 17 examines the organizational accountability.
+
+  \notecue{Watch for}{The photograph depicts a vehicle of the same fleet type rather than the specific incident car.}
+
+  \notecue{Next}{Next, turn from fallback selection to safety certification across the MCU enforcer and the hardware floor beneath it.}
+}
+\end{frame}
+
+\begin{frame}{The certified claim rests on the floor beneath the QP}
+  \begin{columns}[c]
+    \begin{column}{0.66\textwidth}
+      \footnotesize
+      \begin{tabular}{@{}P{2.8cm}P{4.1cm}P{2.1cm}@{}}\toprule
+        \textbf{Response} & \textbf{Certified counterpart} & \textbf{Level} \\\midrule
+        PROJECT, admission & none; recorded as a premise & none claimed \\\addlinespace[0.08cm]
+        Lease, heartbeat & MCU watchdog commands a safe stop & \textbf{\textcolor{mlsysaccent}{rated}} \\\addlinespace[0.08cm]
+        Person at rack end & scanner protective field & PL d \\\addlinespace[0.08cm]
+        STOP on the base & ramp-monitored stop, then brake & PL d \\\bottomrule
+      \end{tabular}\\[0.15cm]
+      {\footnotesize Rated STO/SS1 hardware cutoffs act in 1--5~ms under ISO 13849-1, outside host software.}
+    \end{column}
+    \begin{column}{0.32\textwidth}
+      \centering\safeimg[width=\textwidth,height=2.4cm,keepaspectratio]{pilz-safety-controller.jpg}\\[0.03cm]
+      {\footnotesize A modular safety controller (Pilz) in a cabinet}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Safety Enforcement, \S12.9.3 and table 4 (ISO 3691-4, ISO 13849-1, IEC 61800-5-2, ISO 10218-1/2:2025). Photo: Helfmann, CC BY-SA 4.0, Wikimedia Commons.}
+  \note{
+  \mlsysnotemeta{2 min}{Core}%
+  With the fallback ladder built, ask which layer carries the formal hazard-control claim in a safety case, the structured evidence argument of Lectures 15 and 16. An unrated QP solver cannot. Formal PL d claims combine channel architecture, failure rates, self-test detection (diagnostic coverage), and defenses against one fault disabling both channels (common-cause failure) under ISO 3691-4 (driverless trucks), ISO 13849-1 (safety circuits), and IEC 61800-5-2 (drive safety functions). Those claims rest on the certified floor beneath the MCU, namely the scanner's protective field, ramp-monitored safe stop 1 (SS1) and STO cutoffs acting in 1 to 5~ms outside host software, and the 18~kg arm's PL d safety controller, mandated for heavier Class II arms by the robot-safety standard ISO 10218-1:2025. Above it, the MCU enforcer acts as an unrated performance layer preventing coarse trips. On the MCU itself, only the lease and heartbeat watchdog is rated, linking Lecture 4's independence rule to Lecture 16, where certification authorizes one fixed configuration.
+
+  \notecue{Next}{Next, inspect the enforcement record that logs each millisecond tick's decision and evidence.}
+}
+\end{frame}
+
+\begin{frame}{The enforcement record binds each tick to its evidence}
+  \begin{columns}[T]
+    \begin{column}{0.66\textwidth}
+      {\small\textbf{Admitted command, one per 1~ms tick}}\par\vspace{0.1cm}
+      \begin{logblock}[9.2]
+        \logrow{token\_sequence\_id}{uint64, +1 each tick}
+        \logrow{parent\_trajectory\_digest}{SHA-256}
+        \logrow{\hl{admitted\_control\_vector}}{\hl{float32[N] N$\cdot$m}}
+        \logrow{\hl{intervention\_vector}}{\hl{nonzero if projected}}
+        \logrow{barrier\_margin}{must be $\ge 0$}
+        \logrow{tracking\_error}{base $\le$ 40 mm}
+        \logrow{\hl{active\_fallback\_rung}}{\hl{PROJECT ... INHIBIT}}
+        \logrow{lease\_remaining\_ns}{STOP or HOLD at 0}
+      \end{logblock}
+      \vspace{0.12cm}
+      {\footnotesize Highlighted: what was commanded, what the filter changed, and which rung held.}
+    \end{column}
+    \begin{column}{0.31\textwidth}
+      \small\textbf{Contract}, signed before deployment: bounds, gains, deadlines, rung routing.\\[0.2cm]
+      \textbf{Audit log}: every proposal, intervention, solve time, and veto.
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Safety Enforcement, \S12.11 and table 5 (abridged).}
+  \note{
+  \mlsysnotemeta{1.5 min}{Core}%
+  To audit both those unrated checks and rated fallback transitions after an unexpected stop, the enforcement record adds the tenth link to the volume's record chain (Table 5, abridged) in three parts. First is a pre-deployment signed contract fixing bounds, gains, deadlines, and rung routing. Second is the per-tick admitted command carrying the sequence ID, the cryptographic hash digest of Lecture 11's parent trajectory record, the admitted torque vector, the intervention vector, the barrier margin, the tracking error, the active fallback rung, and the remaining lease. Third is the full audit log. Only setpoints and limits cross the safety fieldbus, the industrial control bus, to the drives. After an unexpected rack-end stop, the intervention vector, active rung, and tracking error distinguish proposer errors from physical plant faults. Every field declares whether its value is measured, derived, datasheet, or illustrative.
+
+  \notecue{Watch for}{The 931.25~ms stopping time in this record remains derived until loaded physical stopping trials measure it.}
+
+  \notecue{Next}{Next, return to the Therac-25 case for a retrieval synthesis summarizing all four enforcement jobs.}
+}
+\end{frame}
+
+% =============================================================================
+% CLOSE
+% =============================================================================
+\begin{frame}{Retrieval: what did the Therac-25 lack?}
+  \mlsysactivity{Retrieval}{1.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.52\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.4cm,keepaspectratio]{synthesis.pdf}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \only<1|handout:0>{\normalsize Name the four jobs of the permission path, and the one thing beneath it.}%
+      \uncover<2->{\small 1.\enspace Reserve the stop: 1.44~m/s ceiling\\
+      2.\enspace Correct by the least change\\
+      3.\enspace Respect contact force: 39 against 100~N\\
+      4.\enspace Hold a state-matched fallback\\[0.15cm]
+      Beneath: a certified hardware path that works when the MCU does not.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Safety Enforcement, War Story 12.1 and \S12.13.}
+  \note{
+  \mlsysnotemeta{2.5 min}{Core}%
+  Return to the Therac-25 failure and the driving question of why an admitted plan needs permission on every tick. Before reading on, list the four jobs of the permission path, name the layer beneath it, and explain why both layers are needed.
+
+  \notecue{Check}{First, reserve the stop, yielding the 1.44~m/s ceiling and 48.7~mm reserve at 1.3~m/s. Second, correct by the least change via kinetic barrier projection. Third, bound contact force, braking from 39~N at onset within the 100~N latch limit and preserving clamp-free handover geometry. Fourth, hold a state-matched fallback, selecting STOP in motion, HOLD at standstill, and INHIBIT on MCU failure or emergency stop. Beneath sits the certified hardware path that acts when the MCU fails, which the Therac-25 lacked. Without the enforcer, the coarse hardware floor trips disruptively; without the floor, the enforcer cannot back itself up. A tempting one-layer shortcut sacrifices either usable operation or independent protection.}
+
+  \notecue{Teach}{Give 60 seconds to write down the four jobs and bottom layer before revealing the summary list.}
+
+  \notecue{Next}{Next, consolidate the four lecture takeaways with their anchor numbers.}
+}
+\end{frame}
+
+\begin{frame}{Takeaways}
+  \thumbline{thumb_budget_bar_aisle_step7.pdf}{The finished stopping budget, tracking inset included, caps the aisle at 1.44~m/s, below the 1.5~m/s drive limit.}\\[0.15cm]
+  \thumbline{thumb_proj_step3.pdf}{A kinetic barrier turns the stop into a torque half-space; the filter removes only the part that violates it.}\\[0.15cm]
+  \thumbline{thumb_hand_force.pdf}{In contact, force is the margin, 39~N at brake onset at the latch; 20.7 against 94.9~N for a free and a clamped hand.}\\[0.15cm]
+  \thumbline{thumb_ladder_step4.pdf}{The fallback matches the state and the surviving hardware; the certified floor beneath the QP carries the formal claim.}
+  \note{
+  \mlsysnotemeta{1.5 min}{Core}%
+  These four takeaways mirror the four segments of the lecture, and you should be able to trace each number back to its derivation. First, the finished stopping budget caps the aisle at 1.44~m/s, below the 1.5~m/s drive limit. Second, a kinetic barrier turns that stop into a torque half-space, and the filter projects proposals by the least change. Third, during contact, force replaces distance, from 39~N at latch brake onset to 20.7~N versus 94.9~N for a free and clamped hand. Fourth, the fallback matches the motion state and surviving hardware, while the certified floor beneath the QP carries the formal claim.
+
+  \notecue{Teach}{Ask the class which slide anchored each takeaway number. If short on time, emphasize the first and fourth lines.}
+
+  \notecue{Next}{Next, consider three open questions on filter-aware policies, humanoids, and certifying the QP.}
+}
+\end{frame}
+
+\begin{frame}{Open questions}
+  \begin{columns}[c]
+    \begin{column}{0.64\textwidth}
+      \small
+      \begin{itemize}\setlength{\itemsep}{0.12cm}
+        \item Policies trained with the safety filter in the loop learn to avoid its boundary. Does that make the filter less necessary, or harder to audit?
+        \item A humanoid cannot stop by removing torque. What is its INHIBIT rung?
+        \item Should the QP itself be certified, or should certification stay with simpler functions beneath it?
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.34\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.2cm,keepaspectratio]{kuka-lbr-iiwa.jpg}\\[0.05cm]
+      {\footnotesize Torque sensing in every joint, a design for contact}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: KUKA Laboratories GmbH, CC BY-SA 3.0, Wikimedia Commons.}
+  \note{
+  \mlsysnotemeta{1 min}{Optional}%
+  Three open engineering trade-offs remain active research areas. First, training policies with a safety filter in the loop (\S12.8.1; Hsu et al., 2024) teaches policies to avoid boundaries, raising the question of whether that reduces dependence on the filter or hides latent hazards from audits. Second, on underactuated humanoids, which lack passive stability and collapse if torque is cut, the INHIBIT rung must itself be an active balance or safe-fall controller. Third, teams must weigh certifying a minimal hardware floor against bearing the complexity of certifying the QP firmware stack (\S12.9.3).
+
+  \notecue{Teach}{In a 50-minute class, skip this slide, note that filter-aware policies, humanoid fallbacks, and QP certification remain open design questions, and close with the readings and Lecture 13 preview.}
+
+  \notecue{Next}{Next, review the chapter readings, interactive tools, and primary literature.}
+}
+\end{frame}
+
+\begin{frame}{Read and explore}
+  \footnotesize
+  \begin{itemize}\setlength{\itemsep}{0.05cm}
+    \item \textbf{Read:} Safety Enforcement, \S12.1 to \S12.13; Checkpoints 12.1 to 12.3; Napkin Math 12.1 to 12.3 by hand.
+    \item \textbf{Explore:} interactive \emph{Capture-to-Onset Clock} and \emph{Latch Force Budget} figures on mlsysbook.ai.
+    \item Ames et al., ``Control Barrier Functions: Theory and Applications,'' ECC 2019.
+    \item Hsu, Hu, and Fisac, ``The Safety Filter,'' Annual Review of Control, Robotics, and Autonomous Systems, 2024.
+    \item Sha, ``Using Simplicity to Control Complexity,'' IEEE Software, 2001.
+    \item Leveson and Turner, ``An Investigation of the Therac-25 Accidents,'' IEEE Computer, 1993.
+    \item Kirschner et al., ``ISO/TS 15066: How Different Interpretations Affect Risk Assessment,'' arXiv 2022.
+  \end{itemize}
+  \note{
+  \mlsysnotemeta{1 min}{Core}%
+  Start with Chapter 12 (\S12.1 to \S12.13), Checkpoints 12.1 to 12.3, and Napkin Math 12.1 to 12.3 worked by hand, then explore the interactive Capture-to-Onset Clock and Latch Force Budget figures on mlsysbook.ai. Among the primary papers, Ames et al. give the standard CBF-QP tutorial, and Hsu et al. unify barrier filters, grid-based reachability filters, and backup-set filters that test proposals by rolling a verified fallback forward. Sha frames the Simplex runtime-assurance argument, Leveson and Turner analyze the Therac-25, and Kirschner et al. demonstrate why contact models require hardware measurement. If you do not have a control background, start with the control appendix.
+
+  \notecue{Next}{Finally, preview Lecture 13, testing whether this lecture's 250~$\mu$s execution budget survives real shared silicon.}
+}
+\end{frame}
+
+\begin{frame}[c]
+  \begin{columns}[c]
+    \begin{column}{0.34\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.2cm,keepaspectratio]{thumb_stack_nervous.pdf}
+    \end{column}
+    \begin{column}{0.62\textwidth}
+      {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} WORKLOAD PLACEMENT}}\\[0.5cm]
+      {\LARGE\bfseries Why can a safety check miss its deadline on its own processor core?}
+    \end{column}
+  \end{columns}
+  \note{
+  \mlsysnotemeta{1 min}{Core}%
+  Every budget in this lecture assumed that the enforcer finishes inside its 250~$\mu$s declared worst-case execution time (WCET) on every 1~ms tick. Lecture 13 (Workload Placement) puts that premise to the test on real silicon. It shows how shared memory, power rails, clocks, and heat can delay a safety check even on its own processor core, and it defines the placement record specifying which loaded tests can refute the design.
+
+  \notecue{Next}{In Lecture 13, test where the permission path runs and what shared hardware can still make it late.}
+}
+\end{frame}
+
+\end{document}

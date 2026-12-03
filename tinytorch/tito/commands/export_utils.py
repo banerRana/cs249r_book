@@ -8,8 +8,10 @@ nbdev, and protecting generated files.
 
 import json
 import re
+import shutil
 import stat
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -24,18 +26,18 @@ SOURCE_MAPPINGS = {
     ("core", "autograd"): "src/06_autograd/06_autograd.py",
     ("core", "optimizers"): "src/07_optimizers/07_optimizers.py",
     ("core", "training"): "src/08_training/08_training.py",
-    ("core", "convolutions"): "src/09_convolutions/09_convolutions.py",
+    ("core", "spatial"): "src/09_convolutions/09_convolutions.py",
     ("core", "tokenization"): "src/10_tokenization/10_tokenization.py",
     ("core", "embeddings"): "src/11_embeddings/11_embeddings.py",
     ("core", "attention"): "src/12_attention/12_attention.py",
-    ("core", "transformer"): "src/13_transformers/13_transformers.py",
+    ("core", "transformers"): "src/13_transformers/13_transformers.py",
     ("perf", "profiling"): "src/14_profiling/14_profiling.py",
     ("perf", "quantization"): "src/15_quantization/15_quantization.py",
     ("perf", "compression"): "src/16_compression/16_compression.py",
     ("perf", "acceleration"): "src/17_acceleration/17_acceleration.py",
     ("perf", "memoization"): "src/18_memoization/18_memoization.py",
-    ("bench",): "src/19_benchmarking/19_benchmarking.py",
-    ("capstone",): "src/20_capstone/20_capstone.py",
+    ("perf", "benchmarking"): "src/19_benchmarking/19_benchmarking.py",
+    ("olympics",): "src/20_capstone/20_capstone.py",
 }
 
 
@@ -136,9 +138,66 @@ def validate_notebook_integrity(notebook_path: Path) -> Dict:
         }
 
 
-def convert_py_to_notebook(module_path: Path, venv_path: Path, console) -> bool:
-    """Convert src/<module>.py to modules/<module>.ipynb using jupytext."""
-    project_root = Path(__file__).resolve().parents[2]  # tinytorch project root
+def _write_student_notebook(
+    reference_file: Path,
+    notebook_file: Path,
+    console,
+    release_tier: str = "student",
+) -> bool:
+    """Clear solutions according to release_tier and write notebook_file.
+
+    Writes nothing unless every solution marker is gone afterwards, so a
+    malformed region can never leak a reference implementation to a learner.
+    """
+    from ..core.solutions import cells_with_solution_markers, make_student_notebook
+
+    try:
+        import nbformat
+    except ImportError:
+        console.print("[red]❌ nbformat not found. Install with: pip install nbformat[/red]")
+        return False
+
+    notebook = nbformat.read(str(reference_file), as_version=4)
+    errors = make_student_notebook(notebook, release_tier=release_tier)
+    leftovers = cells_with_solution_markers(notebook)
+    if errors or leftovers:
+        console.print(f"[red]❌ Could not prepare the {release_tier} notebook for this module:[/red]")
+        for error in errors:
+            console.print(f"[red]  • {error}[/red]")
+        for index in leftovers:
+            console.print(f"[red]  • Cell {index} still contains a solution marker[/red]")
+        return False
+
+    nbformat.write(notebook, str(notebook_file))
+    if release_tier == "student":
+        console.print("[dim]✂️  Reference solutions replaced with stubs for you to implement[/dim]")
+    return True
+
+
+def convert_py_to_notebook(
+    module_path: Path,
+    venv_path: Path,
+    console,
+    *,
+    student: bool = False,
+    release_tier: Optional[str] = None,
+    project_root: Optional[Path] = None,
+) -> bool:
+    """Convert src/<module>.py to modules/<module>.ipynb using jupytext.
+
+    ``student=False`` and ``release_tier=None`` (``tito dev export``) keeps the full
+    reference, solution markers included, so the package build matches the source of truth.
+
+    ``release_tier='instructor'`` (default for ``tito module start`` preview) keeps all
+    reference code while cleanly removing marker lines.
+
+    ``student=True`` or ``release_tier='student'`` (``tito module start --exercise``)
+    clears every student-core solution region to nbgrader's stub before the notebook
+    reaches modules/, so a learner can practice implementing components.
+
+    ``project_root`` defaults to the tinytorch checkout this module lives in.
+    """
+    project_root = Path(project_root) if project_root is not None else Path(__file__).resolve().parents[2]
     module_path = module_path if module_path.is_absolute() else project_root / module_path
     module_name = module_path.name
     dev_file = module_path / f"{module_name}.py"
@@ -151,19 +210,26 @@ def convert_py_to_notebook(module_path: Path, venv_path: Path, console) -> bool:
     modules_dir.mkdir(parents=True, exist_ok=True)
     notebook_file = modules_dir / f"{short_name}.ipynb"
 
+    # Copy static diagram assets (SVGs, PNGs) from source to modules directory
+    for asset in dev_file.parent.glob("*"):
+        if asset.is_file() and asset.suffix.lower() in {".svg", ".png", ".jpg", ".jpeg"}:
+            dest = modules_dir / asset.name
+            if not dest.exists() or dest.stat().st_mtime < asset.stat().st_mtime:
+                shutil.copy2(asset, dest)
+
     rel_notebook = notebook_file.relative_to(project_root)
     console.print(f"[dim]📄 Source: {dev_file.name} → Target: {rel_notebook}[/dim]")
     console.print("[dim]🔄 Overwriting existing notebook (Python file is source of truth)[/dim]" if notebook_file.exists() else "[dim]✨ Creating new notebook from Python file[/dim]")
 
     try:
-        from ..core.virtual_env_manager import get_venv_bin_dir
+        from ..core.virtual_env_manager import resolve_venv_tool
         jupytext_path = "jupytext"
-        venv_jupytext = get_venv_bin_dir(venv_path) / "jupytext"
+        venv_jupytext = resolve_venv_tool("jupytext", venv_path)
 
-        if venv_jupytext.exists():
-            test_result = subprocess.run([str(venv_jupytext), "--version"], capture_output=True, text=True)
+        if venv_jupytext != "jupytext":
+            test_result = subprocess.run([venv_jupytext, "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace")
             if test_result.returncode == 0:
-                jupytext_path = str(venv_jupytext)
+                jupytext_path = venv_jupytext
                 console.print(f"[dim]🔧 Using venv jupytext: {venv_jupytext}[/dim]")
             else:
                 console.print("[dim]⚠️  Venv jupytext has issues, falling back to system[/dim]")
@@ -171,19 +237,29 @@ def convert_py_to_notebook(module_path: Path, venv_path: Path, console) -> bool:
         else:
             console.print(f"[dim]🔧 Using system jupytext: {jupytext_path}[/dim]")
 
-        console.print(f"[dim]⚙️  Running: {jupytext_path} --to ipynb {dev_file.name} --output {notebook_file}[/dim]")
-        result = subprocess.run(
-            [jupytext_path, "--to", "ipynb", str(dev_file), "--output", str(notebook_file)],
-            capture_output=True,
-            text=True,
-            cwd=project_root,
-        )
+        tier = release_tier or ("student" if student else None)
+        apply_tier = tier is not None
 
-        if result.returncode != 0:
-            console.print(f"[red]❌ Jupytext failed with return code {result.returncode}[/red]")
-            if result.stderr:
-                console.print(f"[red]Error: {result.stderr.strip()}[/red]")
-            return False
+        with tempfile.TemporaryDirectory(prefix="tito-notebook-") as tmp:
+            # If applying a release tier, convert beside the target first so
+            # raw un-processed files never sit in modules/.
+            output_file = Path(tmp) / notebook_file.name if apply_tier else notebook_file
+            console.print(f"[dim]⚙️  Running: {jupytext_path} --to ipynb {dev_file.name} --output {output_file}[/dim]")
+            result = subprocess.run(
+                [jupytext_path, "--to", "ipynb", str(dev_file), "--output", str(output_file)],
+                capture_output=True,
+                text=True, encoding="utf-8", errors="replace",
+                cwd=project_root,
+            )
+
+            if result.returncode != 0:
+                console.print(f"[red]❌ Jupytext failed with return code {result.returncode}[/red]")
+                if result.stderr:
+                    console.print(f"[red]Error: {result.stderr.strip()}[/red]")
+                return False
+
+            if apply_tier and not _write_student_notebook(output_file, notebook_file, console, release_tier=tier):
+                return False
 
         validation = validate_notebook_integrity(notebook_file)
         if not validation["valid"]:
@@ -205,7 +281,11 @@ def convert_py_to_notebook(module_path: Path, venv_path: Path, console) -> bool:
         return True
 
     except FileNotFoundError:
-        console.print("[red]❌ Jupytext not found. Install with: pip install jupytext[/red]")
+        console.print(
+            f"[red]❌ Jupytext not found at '{jupytext_path}' and not on PATH.[/red]\n"
+            f"[dim]It may still be installed inside your venv ({venv_bin_dir}) — "
+            f"activate your virtual environment, or run: tito setup[/dim]"
+        )
         return False
     except Exception as e:
         console.print(f"[red]❌ Conversion error: {e}[/red]")
@@ -245,6 +325,13 @@ def add_autogenerated_warnings(console) -> None:
     for py_file in tinytorch_path.rglob("*.py"):
         if py_file.name == "__init__.py":
             continue
+        # tinytorch/extensions/ and tinytorch/models/ are hand-written and
+        # tracked in git, not exported from src/; stamping them "DO NOT EDIT"
+        # told contributors the opposite (models/transformer.py pointed at a
+        # src/XX_transformer path that never existed).
+        parts = py_file.relative_to(tinytorch_path).parts
+        if "extensions" in parts or "models" in parts:
+            continue
         try:
             content = py_file.read_text(encoding="utf-8")
             if "╔═══════════════════════════════════════════════════════════════════════════════╗" in content:
@@ -266,7 +353,7 @@ def add_autogenerated_warnings(console) -> None:
 # ║  ANY CHANGES MADE HERE WILL BE LOST when modules are re-exported!            ║
 # ║                                                                               ║
 # ║  ✅ TO EDIT: {source_file:<54} ║
-# ║  ✅ TO EXPORT: Run 'tito module complete <module_name>'                      ║
+# ║  ✅ TO EXPORT: Run 'tito dev export' (src/) or 'tito module complete XX'     ║
 # ║                                                                               ║
 # ║  🛡️ STUDENT PROTECTION: This file contains optimized implementations.        ║
 # ║     Editing it directly may break module functionality and training.         ║

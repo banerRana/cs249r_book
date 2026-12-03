@@ -18,9 +18,12 @@ from rich.tree import Tree
 from rich.columns import Columns
 from rich.cells import cell_len
 import sys
+import os
 import json
 import time
+import signal
 import subprocess
+import importlib
 import yaml
 from datetime import datetime
 from pathlib import Path
@@ -28,6 +31,7 @@ from pathlib import Path
 from .base import BaseCommand
 from ..core.console import print_ascii_logo
 from ..core.console import get_console
+from ..core import milestone_tracker
 
 
 # Name aliases for milestone IDs (allows `tito milestone run perceptron`)
@@ -37,11 +41,31 @@ MILESTONE_ALIASES = {
     "mlp": "03",
     "cnn": "04",
     "transformer": "05",
+    "tinygpt": "05",
+    "gpt": "05",
+    "shakespeare": "05",
+    "code": "05",
+    "tinypy": "05",
+    "tinycopilot": "05",
+    "copilot": "05",
     "mlperf": "06",
     "olympics": "06",
+    "serving": "06",
+    "kernels": "07",
+    "triton": "07",
+    "metal": "07",
+    "extensions": "07",
+    "accelerators": "07",
 }
 
 # Milestone-to-script mapping for tito milestone run command
+#
+# required_modules rule (audited 2026-09 against cProfile traces of each part):
+# list every module whose code the part actually runs, plus each of those
+# modules' own declared prerequisites (the "**Prerequisites**" line in its
+# Module Dependencies section). A module that neither runs nor is such a
+# prerequisite is not listed, so it cannot gate the unlock. The top-level list
+# is the union of the per-part lists.
 MILESTONE_SCRIPTS = {
     "01": {
         "id": "01",
@@ -49,6 +73,7 @@ MILESTONE_SCRIPTS = {
         "year": 1958,
         "title": "Frank Rosenblatt's First Neural Network",
         "script": "milestones/01_1958_perceptron/01_rosenblatt_forward.py",
+        "required_parts": [1],
         "required_modules": [1, 2, 3],  # Tensor, Activations, Layers (forward pass only)
         "description": "Build the first neural network (forward pass)",
         "historical_context": "Rosenblatt's perceptron proved machines could learn",
@@ -60,6 +85,7 @@ MILESTONE_SCRIPTS = {
         "year": 1969,
         "title": "The Problem That Stalled AI",
         "script": "milestones/02_1969_xor/01_xor_crisis.py",
+        "required_parts": [1],
         "required_modules": [1, 2, 3],  # Just forward pass: Tensor, Activations, Layers
         "description": "Single-layer perceptron CANNOT solve XOR (75% max)",
         "historical_context": "Minsky & Papert proved limits of single-layer networks",
@@ -70,21 +96,26 @@ MILESTONE_SCRIPTS = {
         "name": "MLP Revival (1986)",
         "year": 1986,
         "title": "Backpropagation Breakthrough",
+        # Both parts are the milestone: XOR shows hidden layers are sufficient,
+        # TinyDigits shows the same MLP learns real data.
+        "required_parts": [1, 2],
         "scripts": [
             {
                 "name": "XOR Solved",
                 "script": "milestones/02_1969_xor/02_xor_solved.py",
                 "description": "Hidden layers + backprop SOLVE the impossible XOR problem!",
-                "required_modules": [1, 2, 3, 4, 5, 6, 7, 8]  # Full training: Tensor through Training
+                # Runs 01-04, 06, 07 (manual loop, no DataLoader or Trainer).
+                "required_modules": [1, 2, 3, 4, 6, 7]
             },
             {
                 "name": "TinyDigits",
                 "script": "milestones/03_1986_mlp/01_rumelhart_tinydigits.py",
                 "description": "Scale up to real data - handwritten digit recognition",
-                "required_modules": [1, 2, 3, 4, 5, 6, 7, 8]  # Full training infrastructure
+                # Runs 01-07 (YOUR DataLoader, manual loop; no Trainer).
+                "required_modules": [1, 2, 3, 4, 5, 6, 7]
             }
         ],
-        "required_modules": [1, 2, 3, 4, 5, 6, 7, 8],  # Full training for XOR Solved
+        "required_modules": [1, 2, 3, 4, 5, 6, 7],  # Union of both parts
         "description": "Solve XOR with hidden layers, then train on real data",
         "historical_context": "Rumelhart, Hinton & Williams (Nature, 1986) ended the AI Winter",
         "emoji": "🎓"
@@ -94,22 +125,27 @@ MILESTONE_SCRIPTS = {
         "name": "CNN Revolution (1998)",
         "year": 1998,
         "title": "LeNet - Computer Vision Breakthrough",
-        "default_part": 1,  # TinyDigits (no download required) is the default
+        # Part 1 (TinyDigits, offline) is the milestone. Part 2 (CIFAR-10) is an
+        # optional extension: it needs a large download, so it is recorded per
+        # part when run but never required for completion.
+        "required_parts": [1],
         "scripts": [
             {
                 "name": "TinyDigits",
                 "script": "milestones/04_1998_cnn/01_lecun_tinydigits.py",
-                "description": "Prove CNNs > MLPs on synthetic 8x8 digits (works offline)",
-                "required_modules": [1, 2, 3, 4, 5, 6, 7, 8, 9]  # Full training + Convolutions
+                "description": "Train a LeNet-style CNN on 8x8 handwritten digits (works offline)",
+                # Runs 01-07 and 09 (manual loop; no Trainer).
+                "required_modules": [1, 2, 3, 4, 5, 6, 7, 9]
             },
             {
                 "name": "CIFAR-10",
                 "script": "milestones/04_1998_cnn/02_lecun_cifar10.py",
                 "description": "Scale to natural images with YOUR DataLoader (requires download)",
-                "required_modules": [1, 2, 3, 4, 5, 6, 7, 8, 9]  # Full training + Convolutions
+                # Imports 01-05, 07, 09 (+06 via autograd); no Trainer.
+                "required_modules": [1, 2, 3, 4, 5, 6, 7, 9]
             }
         ],
-        "required_modules": [1, 2, 3, 4, 5, 6, 7, 8, 9],  # Full training + Convolutions
+        "required_modules": [1, 2, 3, 4, 5, 6, 7, 9],  # Union of both parts
         "description": "Build LeNet for digit recognition, then scale to natural images",
         "historical_context": "Yann LeCun's convolutional networks revolutionized computer vision",
         "emoji": "👁️"
@@ -118,38 +154,287 @@ MILESTONE_SCRIPTS = {
         "id": "05",
         "name": "Transformer Era (2017)",
         "year": 2017,
-        "title": "Attention is All You Need",
-        "script": "milestones/05_2017_transformer/01_vaswani_attention.py",
-        "required_modules": [1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13],  # Full training + Embeddings, Attention, Transformers
-        "description": "Prove attention works with sequence reversal",
-        "historical_context": "Vaswani et al. revolutionized NLP",
+        "title": "TinyGPT: Autoregressive Language Modeling (ChatGPT Foundation)",
+        # Parts 1-2 are the milestone: train an autoregressive transformer
+        # (TinyGPT) and prove attention routes information (sequence tasks).
+        # Parts 3-4 (TinyCopilot, Conversational Q&A) are optional extensions:
+        # they reuse the same modules on new corpora and teach no new mechanism,
+        # so they are recorded per part when run but never required.
+        "required_parts": [1, 2],
+        "scripts": [
+            {
+                "name": "TinyGPT (Shakespeare)",
+                "script": "milestones/05_2017_transformer/01_tinygpt_shakespeare.py",
+                "description": "Train TinyGPT from scratch on Shakespeare and generate text",
+                "required_modules": [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13]
+            },
+            {
+                "name": "Sequence Routing",
+                "script": "milestones/05_2017_transformer/02_vaswani_attention.py",
+                "description": "Prove attention mechanism on sequence reversal and copying",
+                # Runs 01-07 and 11-13 (no Trainer, no tokenizer).
+                "required_modules": [1, 2, 3, 4, 5, 6, 7, 11, 12, 13]
+            },
+            {
+                "name": "TinyCopilot",
+                "script": "milestones/05_2017_transformer/03_tinycopilot.py",
+                "description": "Train TinyCopilot on Python code to complete functions and syntax",
+                "required_modules": [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13]
+            },
+            {
+                "name": "Conversational Q&A",
+                "script": "milestones/05_2017_transformer/04_tinygpt_chat.py",
+                "description": "Train conversational TinyGPT on TinyTorch Q&A and analyze overfitting",
+                # Measured 2026-09 as running 01-08 and 11-13 only: Module 10 is
+                # listed because this part is being switched to the student's
+                # Module 10 tokenizer. Drop 10 if that switch does not land.
+                "required_modules": [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13]
+            }
+        ],
+        "required_modules": [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13],  # TinyGPT training requirements
+        "description": "Train TinyGPT from scratch on Shakespeare, TinyCopilot code generation, and concept Q&A",
+        "historical_context": "Vaswani et al. (2017) and the Generative LLM revolution (2020-2022) proved transformers and emergent autoregressive scaling",
         "emoji": "🤖"
     },
     "06": {
         "id": "06",
-        "name": "MLPerf Benchmarks (2018)",
+        "name": "MLPerf to Generative Serving (2018)",
         "year": 2018,
-        "title": "The Optimization Olympics",
+        "title": "MLPerf to ChatGPT Serving (The Optimization Olympics)",
+        # Both parts are the milestone: compression (Part 1) and generation
+        # speedup via KV caching (Part 2) cover different optimization modules.
+        "required_parts": [1, 2],
         "scripts": [
             {
                 "name": "Model Compression",
                 "script": "milestones/06_2018_mlperf/01_optimization_olympics.py",
                 "description": "Profiling + Quantization + Pruning on MLP",
-                "required_modules": [1, 2, 3, 4, 5, 6, 7, 8, 14, 15, 16, 17, 18, 19]  # Full training + Optimization tier
+                # Runs 01-04, 06, 07, 09, 11-19 (the GPT candidates need 11-13;
+                # Module 17 kernels need 09). No DataLoader or Trainer.
+                "required_modules": [1, 2, 3, 4, 6, 7, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19]
             },
             {
                 "name": "Generation Speedup",
                 "script": "milestones/06_2018_mlperf/02_generation_speedup.py",
-                "description": "KV Caching for 10x faster Transformer",
-                "required_modules": [1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 14, 18]  # Full training + Embeddings + Attention + Profiler + Memoization (18)
+                "description": "Verify cached GPT outputs and measure inference speed",
+                # Runs 01-03, 06, 11-13, 18; plus 04 (prerequisite of 06) and
+                # 14 (prerequisite of 18).
+                "required_modules": [1, 2, 3, 4, 6, 11, 12, 13, 14, 18]
             }
         ],
-        "required_modules": [1, 2, 3, 4, 5, 6, 7, 8, 14, 15, 16, 17, 18, 19],  # Full training + Optimization tier
-        "description": "Compress and accelerate your neural network",
-        "historical_context": "MLPerf standardized ML benchmarks",
+        "required_modules": [1, 2, 3, 4, 6, 7, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19],  # Union of both parts
+        "description": "Compress and accelerate TinyGPT across the MLPerf Pareto frontier",
+        "historical_context": "MLPerf standardized ML benchmarks (2018), paving the way for ChatGPT-scale production serving (2022)",
         "emoji": "🏆"
+    },
+    "07": {
+        "id": "07",
+        "name": "Custom Kernels (2024)",
+        "year": 2024,
+        "title": "Your Kernels vs. Native Silicon: C++ SIMD, Apple Metal & Triton",
+        "script": "milestones/07_2024_kernels/01_custom_kernels.py",
+        "required_parts": [1],
+        # Only Module 17's code runs; 01, 06, 09, 14 are its declared
+        # prerequisites (Module Dependencies), which its export depends on.
+        "required_modules": [1, 6, 9, 14, 17],
+        "description": "Verify YOUR Module 17 kernels on ragged shapes, then time them against bundled C++ SIMD, Metal, and Triton kernels",
+        "historical_context": "Modern AI systems rely on custom GPU shaders to bypass framework overhead (2024)",
+        "emoji": "⚡"
     }
 }
+
+# "What makes this special" bullets for the achievement panel, tailored to
+# what each milestone's required_modules actually cover. Previously every
+# milestone showed the same 3 lines including "Every gradient: YOUR
+# autograd", which was wrong for 01 and 02 (forward-pass only, no autograd
+# module required at all).
+MILESTONE_ACHIEVEMENT_HIGHLIGHTS = {
+    "01": [
+        "Every line of code: YOUR implementations",
+        "Every tensor operation: YOUR Tensor class",
+        "Every forward pass: YOUR Layers (no autograd needed yet)",
+    ],
+    "02": [
+        "Every line of code: YOUR implementations",
+        "Every tensor operation: YOUR Tensor class",
+        "The exact limitation Minsky & Papert proved in 1969",
+    ],
+    "03": [
+        "Every line of code: YOUR implementations",
+        "Every tensor operation: YOUR Tensor class",
+        "Every gradient: YOUR autograd",
+    ],
+    "04": [
+        "Every line of code: YOUR implementations",
+        "Every convolution forward: YOUR Conv2d",
+        "Every training step: YOUR optimizer and loss",
+    ],
+    "05": [
+        "Every line of code: YOUR implementations",
+        "Every attention score: YOUR Causal MultiHeadAttention",
+        "Every token generated: YOUR autoregressive loop (ChatGPT foundation)",
+    ],
+    "06": [
+        "Every line of code: YOUR implementations",
+        "Every candidate measured: YOUR quantization and compression",
+        "Every gate: YOUR quantizer, pruner, and KV cache checked against measured results",
+    ],
+    "07": [
+        "Every line of code: YOUR implementations",
+        "Every tiled matmul: YOUR blocked loop order, ragged tiles included",
+        "Every convolution lowering: YOUR im2col and col2im",
+        "Native C++/Metal/Triton kernels: bundled reference points, timed against yours",
+    ],
+}
+
+
+MODULE_EXPORT_CHECKS = {
+    1: [("tinytorch", "Tensor"), ("tinytorch.core.tensor", "Tensor")],
+    2: [("tinytorch", "ReLU"), ("tinytorch.core.activations", "ReLU")],
+    3: [("tinytorch", "Linear"), ("tinytorch.core.layers", "Linear")],
+    4: [("tinytorch", "CrossEntropyLoss"), ("tinytorch.core.losses", "CrossEntropyLoss")],
+    5: [("tinytorch", "DataLoader"), ("tinytorch.core.dataloader", "DataLoader")],
+    6: [("tinytorch", "no_grad"), ("tinytorch.core.autograd", "no_grad")],
+    7: [("tinytorch", "SGD"), ("tinytorch.core.optimizers", "SGD")],
+    8: [("tinytorch", "Trainer"), ("tinytorch.core.training", "Trainer")],
+    9: [("tinytorch", "Conv2d"), ("tinytorch.core.spatial", "Conv2d")],
+    10: [("tinytorch", "CharTokenizer"), ("tinytorch.core.tokenization", "CharTokenizer")],
+    11: [("tinytorch", "Embedding"), ("tinytorch.core.embeddings", "Embedding")],
+    12: [("tinytorch", "MultiHeadAttention"), ("tinytorch.core.attention", "MultiHeadAttention")],
+    13: [("tinytorch", "TransformerBlock"), ("tinytorch.core.transformers", "TransformerBlock")],
+    14: [("tinytorch", "Profiler"), ("tinytorch.perf.profiling", "Profiler")],
+    15: [("tinytorch", "Quantizer"), ("tinytorch.perf.quantization", "Quantizer")],
+    16: [("tinytorch", "Compressor"), ("tinytorch.perf.compression", "Compressor")],
+    17: [("tinytorch", "vectorized_matmul"), ("tinytorch.perf.acceleration", "vectorized_matmul")],
+    18: [("tinytorch", "KVCache"), ("tinytorch.perf.memoization", "KVCache")],
+    19: [("tinytorch.perf.benchmarking", "Benchmark")],
+    20: [("tinytorch", "olympics")],
+}
+
+
+def _tito_dir() -> Path:
+    """Student state lives in .tito/ under the directory tito runs from."""
+    return Path(".tito")
+
+
+def _module_progress_to_int(module_value):
+    """Normalize module progress entries like 1, "01", or "01_tensor" to int."""
+    if isinstance(module_value, int):
+        return module_value
+    if not isinstance(module_value, str):
+        return None
+    prefix = module_value.split("_", 1)[0]
+    try:
+        return int(prefix)
+    except ValueError:
+        return None
+
+
+def _load_completed_module_numbers() -> set:
+    """Read completed module numbers from the canonical .tito progress file."""
+    progress_file = Path(".tito") / "progress.json"
+    completed = set()
+    if not progress_file.exists():
+        return completed
+
+    try:
+        with open(progress_file, 'r', encoding='utf-8') as f:
+            progress_data = json.load(f)
+    except (json.JSONDecodeError, IOError):
+        return completed
+
+    for module_value in progress_data.get("completed_modules", []):
+        module_num = _module_progress_to_int(module_value)
+        if module_num is not None:
+            completed.add(module_num)
+    return completed
+
+
+def _required_modules_for(milestone: dict) -> list[int]:
+    """Return all modules required by a milestone as sorted ints."""
+    required = set()
+    for module_value in milestone.get("required_modules", []):
+        module_num = _module_progress_to_int(module_value)
+        if module_num is not None:
+            required.add(module_num)
+    for script in milestone.get("scripts", []):
+        for module_value in script.get("required_modules", []):
+            module_num = _module_progress_to_int(module_value)
+            if module_num is not None:
+                required.add(module_num)
+    return sorted(required)
+
+
+def _validate_required_exports(required_modules: list[int]) -> list[str]:
+    """Return missing or silently failed exports for the required modules."""
+    failures = []
+
+    for module_num in required_modules:
+        for module_path, symbol_name in MODULE_EXPORT_CHECKS.get(module_num, []):
+            try:
+                module = importlib.import_module(module_path)
+            except ImportError as exc:
+                failures.append(f"{module_path}.{symbol_name}: import failed ({exc})")
+                continue
+
+            value = getattr(module, symbol_name, None)
+            if value is None:
+                failures.append(f"{module_path}.{symbol_name}: exported as None")
+
+    return failures
+
+
+def _warn_on_stale_exports(console, project_root, required_modules: list[int]) -> dict:
+    """Warn (never fail) when a required module's notebook changed after export.
+
+    The export check above only proves each symbol exists; it cannot tell
+    whether the package holds the student's latest notebook code.
+    """
+    from .module.workflow import stale_export_report
+
+    try:
+        report = stale_export_report(Path(project_root), required_modules)
+    except Exception:
+        return {"stale": [], "unrecorded": []}
+    for num in report["stale"]:
+        console.print(
+            f"  [bold yellow]⚠ Module {num} changed since you last exported; run "
+            f"`tito module complete {num}` (or export) so the milestone runs your latest code[/bold yellow]"
+        )
+    if report["unrecorded"]:
+        nums = ", ".join(report["unrecorded"])
+        console.print(
+            f"  [dim]• No export record for module(s) {nums}, so tito can't tell whether the "
+            f"package matches your notebook. Re-run `tito module complete NN` to record it.[/dim]"
+        )
+    return report
+
+
+
+# Exit codes of a milestone script stopped by Ctrl-C: killed by SIGINT (POSIX),
+# the shell convention 128 + SIGINT, and STATUS_CONTROL_C_EXIT (Windows).
+INTERRUPTED_EXIT_CODES = (-signal.SIGINT, 130, 0xC000013A)
+
+
+def run_milestone_script(script_file) -> int:
+    """Run one milestone script and return its exit code.
+
+    Ctrl-C belongs to the script while it runs. The script decides whether it
+    was interrupted mid-run (it then dies of SIGINT, see INTERRUPTED_EXIT_CODES)
+    or the student left the post-pass try-it prompt (it exits 0 and the pass
+    records). tito used to catch the same Ctrl-C itself and drop an earned
+    pass (2026-09-29). A Python handler, unlike SIG_IGN, is not inherited by
+    the child process, so the script still receives the default behavior.
+    """
+    previous_handler = signal.signal(signal.SIGINT, lambda signum, frame: None)
+    try:
+        return subprocess.run(
+            [sys.executable, str(script_file)],
+            capture_output=False,
+            text=True, encoding="utf-8", errors="replace",
+        ).returncode
+    finally:
+        signal.signal(signal.SIGINT, previous_handler)
 
 
 class MilestoneSystem:
@@ -170,7 +455,7 @@ class MilestoneSystem:
         # Try to load main milestones.yml first
         if config_path.exists():
             try:
-                with open(config_path, 'r') as f:
+                with open(config_path, 'r', encoding='utf-8') as f:
                     config = yaml.safe_load(f)
 
                 # Convert to expected format
@@ -191,7 +476,7 @@ class MilestoneSystem:
         for era_path in era_paths:
             if era_path.exists():
                 try:
-                    with open(era_path, 'r') as f:
+                    with open(era_path, 'r', encoding='utf-8') as f:
                         era_config = yaml.safe_load(f)
 
                     if 'milestone' in era_config:
@@ -216,22 +501,28 @@ class MilestoneSystem:
             "milestones": {},
             "overall_progress": 0,
             "total_unlocked": 0,
+            "total_completed": 0,
             "next_milestone": None
         }
 
         total_milestones = len(self.MILESTONES)
         unlocked_count = 0
+        completed_count = 0
 
         for milestone_id, milestone in self.MILESTONES.items():
             # Check if all required modules are complete (no more checkpoint dependencies)
-            required_modules = milestone.get("required_modules", [])
+            required_modules = _required_modules_for(milestone)
             required_complete = all(
                 self._is_module_completed(f"{mod:02d}")
                 for mod in required_modules
             )
 
-            # Check if milestone is unlocked
+            # Check if milestone is unlocked (ready to run, not the same as actually
+            # run and achieved; see is_completed below)
             is_unlocked = milestone_id in milestone_data.get("unlocked_milestones", [])
+
+            # Check if the milestone has actually been run and passed
+            is_completed = milestone_id in milestone_data.get("completed_milestones", [])
 
             # Check if trigger module is completed (if trigger_module exists)
             trigger_module = milestone.get("trigger_module", "")
@@ -247,25 +538,29 @@ class MilestoneSystem:
                 "title": milestone["title"],
                 "emoji": milestone.get("emoji", "🎯"),
                 "trigger_module": trigger_module,
-                "required_modules": milestone.get("required_modules", []),
+                "required_modules": required_modules,
                 "victory_condition": milestone.get("victory_condition", milestone.get("description", "")),
-                "capability": milestone.get("capability", ""),
-                "real_world_impact": milestone.get("real_world_impact", ""),
+                "capability": milestone.get("capability", milestone.get("description", "")),
+                "real_world_impact": milestone.get("real_world_impact", milestone.get("historical_context", "")),
                 "required_complete": required_complete,
                 "trigger_complete": trigger_complete,
                 "is_unlocked": is_unlocked,
+                "is_completed": is_completed,
                 "can_unlock": required_complete and trigger_complete and not is_unlocked,
                 "unlock_date": milestone_data.get("unlock_dates", {}).get(milestone_id)
             }
 
             status["milestones"][milestone_id] = milestone_status
 
+            if is_completed:
+                completed_count += 1
             if is_unlocked:
                 unlocked_count += 1
             elif milestone_status["can_unlock"] and not status["next_milestone"]:
                 status["next_milestone"] = milestone_id
 
         status["total_unlocked"] = unlocked_count
+        status["total_completed"] = completed_count
         status["overall_progress"] = (unlocked_count / total_milestones) * 100 if total_milestones > 0 else 0
 
         return status
@@ -279,9 +574,18 @@ class MilestoneSystem:
             "celebration_needed": False
         }
 
-        # Find milestone triggered by this module
+        completed_num = _module_progress_to_int(completed_module)
+
+        # Find milestones made runnable by this completed module.
         for milestone_id, milestone in self.MILESTONES.items():
-            if milestone["trigger_module"] == completed_module:
+            trigger_module = milestone.get("trigger_module")
+            if trigger_module:
+                should_check = trigger_module == completed_module
+            else:
+                required_modules = _required_modules_for(milestone)
+                should_check = bool(required_modules) and completed_num == max(required_modules)
+
+            if should_check:
                 status = self.get_milestone_status()
                 milestone_status = status["milestones"][milestone_id]
 
@@ -335,7 +639,7 @@ class MilestoneSystem:
             "milestone_id": milestone_id,
             "milestone_name": milestone["name"],
             "title": milestone.get("title", ""),
-            "capability": milestone.get("capability", ""),
+            "capability": milestone.get("capability", milestone.get("description", "")),
             "victory_condition": milestone.get("victory_condition", "")
         }
 
@@ -356,46 +660,24 @@ class MilestoneSystem:
         progress_file = Path(".tito") / "progress.json"
         if progress_file.exists():
             try:
-                with open(progress_file, 'r') as f:
+                with open(progress_file, 'r', encoding='utf-8') as f:
                     progress_data = json.load(f)
-                    return module_name in progress_data.get("completed_modules", [])
+                    module_num = _module_progress_to_int(module_name)
+                    completed_nums = {
+                        _module_progress_to_int(mod)
+                        for mod in progress_data.get("completed_modules", [])
+                    }
+                    return module_num in completed_nums
             except (json.JSONDecodeError, IOError):
                 pass
         return False
 
     def _get_milestone_progress_data(self) -> dict:
-        """Get or create milestone progress data."""
-        progress_dir = Path(".tito")
-        progress_file = progress_dir / "milestones.json"
-
-        progress_dir.mkdir(exist_ok=True)
-
-        if progress_file.exists():
-            try:
-                with open(progress_file, 'r') as f:
-                    return json.load(f)
-            except (json.JSONDecodeError, IOError):
-                pass
-
-        return {
-            "unlocked_milestones": [],
-            "unlock_dates": {},
-            "total_unlocked": 0,
-            "achievements": []
-        }
+        """Read the milestone ledger (normalized; see tito/core/milestone_tracker.py)."""
+        return milestone_tracker.load(_tito_dir())
 
     def _save_milestone_progress_data(self, milestone_data: dict) -> None:
-        """Save milestone progress data."""
-        progress_dir = Path(".tito")
-        progress_file = progress_dir / "milestones.json"
-
-        progress_dir.mkdir(exist_ok=True)
-
-        try:
-            with open(progress_file, 'w') as f:
-                json.dump(milestone_data, f, indent=2)
-        except IOError:
-            pass
+        milestone_tracker.save(_tito_dir(), milestone_data)
 
 
 class MilestoneCommand(BaseCommand):
@@ -432,17 +714,28 @@ class MilestoneCommand(BaseCommand):
         )
         run_parser.add_argument(
             'milestone_id',
-            help='Milestone ID (01-06) or name (perceptron, xor, mlp, cnn, transformer, mlperf)'
+            help='Milestone ID (01-07) or name (perceptron, xor, mlp, cnn, transformer, mlperf, tinygpt, kernels)'
         )
         run_parser.add_argument(
             '--part',
             type=int,
-            help='Run only a specific part (for multi-part milestones)'
+            help='Run and record only this part (the milestone completes once every required part has passed)'
+        )
+        run_parser.add_argument(
+            '--all',
+            action='store_true',
+            help='Run every part, including optional extensions'
         )
         run_parser.add_argument(
             '--skip-checks',
             action='store_true',
-            help='Skip prerequisite checks (not recommended)'
+            help='Skip prerequisite checks and run as a demo; nothing is recorded'
+        )
+        run_parser.add_argument(
+            '--non-interactive', '-y', '--yes',
+            dest='non_interactive',
+            action='store_true',
+            help='Run non-interactively without prompting'
         )
 
         # Info subcommand (NEW)
@@ -452,7 +745,7 @@ class MilestoneCommand(BaseCommand):
         )
         info_parser.add_argument(
             'milestone_id',
-            help='Milestone ID (01-06) or name (perceptron, xor, mlp, cnn, transformer, mlperf)'
+            help='Milestone ID (01-07) or name (perceptron, xor, mlp, cnn, transformer, mlperf, tinygpt, kernels)'
         )
 
         # Status subcommand
@@ -485,7 +778,7 @@ class MilestoneCommand(BaseCommand):
         test_parser.add_argument(
             'milestone_id',
             nargs='?',
-            help='Milestone ID to test (1-5), or test next available'
+            help='Milestone ID to test (1-6), or test next available'
         )
 
         # Demo subcommand
@@ -495,7 +788,7 @@ class MilestoneCommand(BaseCommand):
         )
         demo_parser.add_argument(
             'milestone_id',
-            help='Milestone ID to demonstrate (1-5)'
+            help='Milestone ID to demonstrate (1-6)'
         )
 
     def run(self, args: Namespace) -> int:
@@ -515,9 +808,9 @@ class MilestoneCommand(BaseCommand):
                 "  • [bold]demo[/bold]       - Run capability demonstration\n\n"
                 "[dim]Examples:[/dim]\n"
                 "[dim]  tito milestone list[/dim]\n"
-                "[dim]  tito milestone run 02           # Run all parts[/dim]\n"
-                "[dim]  tito milestone run 02 --part 1  # Run Part 1 only[/dim]\n"
-                "[dim]  tito milestone run 02 --part 2  # Run Part 2 only[/dim]\n"
+                "[dim]  tito milestone run 03           # Run every required part[/dim]\n"
+                "[dim]  tito milestone run 03 --part 1  # Run Part 1 only[/dim]\n"
+                "[dim]  tito milestone run 03 --part 2  # Run Part 2 only[/dim]\n"
                 "[dim]  tito milestone info 03[/dim]\n"
                 "[dim]  tito milestone status --detailed[/dim]",
                 title="🏆 Milestone System",
@@ -554,12 +847,19 @@ class MilestoneCommand(BaseCommand):
         milestone_system = MilestoneSystem(self.config)
         status = milestone_system.get_milestone_status()
 
-        # Show header with overall progress
+        # Show header with overall progress. Note: status['overall_progress']
+        # is unlock-based (it also drives the timeline progress bar elsewhere,
+        # where that's the correct meaning), so it isn't used here: showing
+        # it next to "Milestones Achieved" would be contradictory (e.g. "0/6
+        # achieved" beside "100%"). This header's percentage is achievement-
+        # based instead, to actually match the achieved count shown above it.
         total_milestones = len(milestone_system.MILESTONES)
+        achievement_progress = (status['total_completed'] / total_milestones) * 100 if total_milestones > 0 else 0
         console.print(Panel(
             f"[bold cyan]🎮 TinyTorch Milestone Progress[/bold cyan]\n\n"
             f"[bold]Capabilities Unlocked:[/bold] {status['total_unlocked']}/{total_milestones} milestones\n"
-            f"[bold]Overall Progress:[/bold] {status['overall_progress']:.0f}%\n\n"
+            f"[bold]Milestones Achieved:[/bold] {status['total_completed']}/{total_milestones} milestones\n"
+            f"[bold]Overall Progress:[/bold] {achievement_progress:.0f}%\n\n"
             f"[dim]Transform from student to ML Systems Engineer![/dim]",
             title="🚀 Your Epic Journey",
             border_style="bright_blue"
@@ -577,19 +877,27 @@ class MilestoneCommand(BaseCommand):
                 f"[bold cyan]🎯 Next Achievement[/bold cyan]\n\n"
                 f"[bold yellow]{next_milestone['emoji']} {next_milestone['title']}[/bold yellow]\n"
                 f"[dim]{next_milestone['victory_condition']}[/dim]\n\n"
-                f"[green]Ready to unlock![/green] Complete: {next_milestone['trigger_module']}\n"
-                f"[dim]tito module complete {next_milestone['trigger_module']}[/dim]",
+                f"[green]Ready to run![/green]\n"
+                f"[dim]tito milestone run {next_milestone['id']}[/dim]",
                 title="Next Milestone",
                 border_style="bright_green"
             ))
-        elif status["total_unlocked"] == 5:
+        elif status["total_completed"] == total_milestones:
             console.print(Panel(
                 f"[bold green]🏆 QUEST COMPLETE! 🏆[/bold green]\n\n"
-                f"[green]You've unlocked all 5 epic milestones![/green]\n"
+                f"[green]You've achieved all {total_milestones} epic milestones![/green]\n"
                 f"[bold white]You are now an ML Systems Engineer![/bold white]\n\n"
                 f"[cyan]Share your achievement and inspire others![/cyan]",
                 title="🌟 FULL MASTERY ACHIEVED",
                 border_style="bright_green"
+            ))
+        elif status["total_unlocked"] == total_milestones:
+            console.print(Panel(
+                f"[bold yellow]⚡ All milestones unlocked![/bold yellow]\n\n"
+                f"[yellow]Every milestone is ready to run.[/yellow]\n"
+                f"[dim]Run each with tito milestone run <id> to actually achieve it.[/dim]",
+                title="🔓 All Milestones Ready",
+                border_style="bright_yellow"
             ))
 
         return 0
@@ -599,7 +907,11 @@ class MilestoneCommand(BaseCommand):
         console = self.console
 
         # Status indicator
-        if milestone["is_unlocked"]:
+        if milestone["is_completed"]:
+            status_icon = "✅"
+            status_color = "bold green"
+            status_text = "ACHIEVED"
+        elif milestone["is_unlocked"]:
             status_icon = "🔓"
             status_color = "green"
             status_text = "UNLOCKED"
@@ -610,7 +922,10 @@ class MilestoneCommand(BaseCommand):
         elif milestone["required_complete"] and not milestone["trigger_complete"]:
             status_icon = "🔒"
             status_color = "cyan"
-            status_text = f"COMPLETE: {milestone['trigger_module']}"
+            if milestone["trigger_module"]:
+                status_text = f"COMPLETE: {milestone['trigger_module']}"
+            else:
+                status_text = "READY"
         else:
             status_icon = "🔒"
             status_color = "dim"
@@ -625,14 +940,19 @@ class MilestoneCommand(BaseCommand):
         # Add detailed information if requested
         if detailed:
             req_status = "✅" if milestone["required_complete"] else "❌"
-            trigger_status = "✅" if milestone["trigger_complete"] else "❌"
+            if milestone["trigger_module"]:
+                trigger_status = "✅" if milestone["trigger_complete"] else "❌"
+                trigger_text = milestone["trigger_module"]
+            else:
+                trigger_status = "•"
+                trigger_text = "N/A"
 
             required_modules_str = ', '.join(f"{m:02d}" for m in milestone.get('required_modules', []))
 
             milestone_content += (
                 f"\n\n[bold]Requirements:[/bold]\n"
                 f"  {req_status} Modules: {required_modules_str}\n"
-                f"  {trigger_status} Trigger: {milestone.get('trigger_module', 'N/A')}\n"
+                f"  {trigger_status} Trigger: {trigger_text}\n"
                 f"[bold]Capability:[/bold] {milestone['capability']}\n"
                 f"[bold]Impact:[/bold] {milestone['real_world_impact']}"
             )
@@ -735,7 +1055,13 @@ class MilestoneCommand(BaseCommand):
             branch.add(f"[dim]{milestone['capability']}[/dim]")
 
             # Add trigger module info
-            if milestone["trigger_complete"]:
+            if not milestone["trigger_module"]:
+                required_modules_str = ', '.join(f"{m:02d}" for m in milestone.get('required_modules', []))
+                if milestone["required_complete"]:
+                    branch.add(f"[green]✅ Prerequisites complete: {required_modules_str}[/green]")
+                else:
+                    branch.add(f"[dim]🎯 Complete modules: {required_modules_str}[/dim]")
+            elif milestone["trigger_complete"]:
                 branch.add(f"[green]✅ {milestone['trigger_module']} completed[/green]")
             else:
                 branch.add(f"[dim]🎯 Complete: {milestone['trigger_module']}[/dim]")
@@ -770,7 +1096,7 @@ class MilestoneCommand(BaseCommand):
         if milestone_id not in milestone_system.MILESTONES:
             console.print(Panel(
                 f"[red]Invalid milestone ID: {milestone_id}[/red]\n\n"
-                f"Valid milestone IDs: 1, 2, 3, 4, 5",
+                f"Valid milestone IDs: 1, 2, 3, 4, 5, 6",
                 title="Invalid Milestone",
                 border_style="red"
             ))
@@ -781,7 +1107,7 @@ class MilestoneCommand(BaseCommand):
         console.print(Panel(
             f"[bold cyan]🧪 Testing Milestone {milestone_id}[/bold cyan]\n\n"
             f"[bold]{milestone['emoji']} {milestone['title']}[/bold]\n"
-            f"[dim]{milestone['victory_condition']}[/dim]",
+            f"[dim]{milestone.get('victory_condition', milestone.get('description', ''))}[/dim]",
             title="Milestone Test",
             border_style="bright_cyan"
         ))
@@ -796,8 +1122,8 @@ class MilestoneCommand(BaseCommand):
                 f"[bold green]✅ Milestone Test Passed![/bold green]\n\n"
                 f"[green]All requirements met for {result['milestone_name']}[/green]\n"
                 f"[cyan]Capability: {result['capability']}[/cyan]\n\n"
-                f"[bold yellow]Complete the trigger module to unlock:[/bold yellow]\n"
-                f"[dim]tito module complete {milestone['trigger_module']}[/dim]",
+                f"[bold yellow]Run the milestone:[/bold yellow]\n"
+                f"[dim]tito milestone run {milestone_id}[/dim]",
                 title="🎉 Ready to Unlock!",
                 border_style="green"
             ))
@@ -810,6 +1136,7 @@ class MilestoneCommand(BaseCommand):
                 title="Requirements Missing",
                 border_style="yellow"
             ))
+            return 1  # 2026-09-29: returned 0 even when requirements were missing
 
         return 0
 
@@ -823,7 +1150,7 @@ class MilestoneCommand(BaseCommand):
         if milestone_id not in milestone_system.MILESTONES:
             console.print(Panel(
                 f"[red]Invalid milestone ID: {milestone_id}[/red]\n\n"
-                f"Valid milestone IDs: 1, 2, 3, 4, 5",
+                f"Valid milestone IDs: 1, 2, 3, 4, 5, 6",
                 title="Invalid Milestone",
                 border_style="red"
             ))
@@ -838,7 +1165,7 @@ class MilestoneCommand(BaseCommand):
             console.print(Panel(
                 f"[yellow]Milestone {milestone_id} not yet unlocked.[/yellow]\n\n"
                 f"[bold]{milestone['emoji']} {milestone['title']}[/bold]\n"
-                f"[dim]{milestone['victory_condition']}[/dim]\n\n"
+                f"[dim]{milestone.get('victory_condition', milestone.get('description', ''))}[/dim]\n\n"
                 f"[cyan]Complete the requirements first:[/cyan]\n"
                 f"[dim]tito milestone test {milestone_id}[/dim]",
                 title="Milestone Locked",
@@ -847,11 +1174,21 @@ class MilestoneCommand(BaseCommand):
             return 0
 
         # Check if demo file exists
-        demo_path = Path("capabilities") / milestone["demo_file"]
+        demo_file = milestone.get("demo_file")
+        if not demo_file:
+            console.print(Panel(
+                f"[yellow]Demo not available for Milestone {milestone_id}[/yellow]\n\n"
+                f"Use [dim]tito milestone run {milestone_id}[/dim] to run the milestone script.",
+                title="Demo Unavailable",
+                border_style="yellow"
+            ))
+            return 0
+
+        demo_path = Path("capabilities") / demo_file
         if not demo_path.exists():
             console.print(Panel(
                 f"[yellow]Demo not available for Milestone {milestone_id}[/yellow]\n\n"
-                f"Demo file not found: {milestone['demo_file']}\n"
+                f"Demo file not found: {demo_file}\n"
                 f"[dim]This demo may be coming in a future update.[/dim]",
                 title="Demo Unavailable",
                 border_style="yellow"
@@ -863,8 +1200,8 @@ class MilestoneCommand(BaseCommand):
             f"[bold cyan]🎬 Launching Milestone {milestone_id} Demo[/bold cyan]\n\n"
             f"[bold]{milestone['emoji']} {milestone['title']}[/bold]\n"
             f"[yellow]Watch your capability in action![/yellow]\n\n"
-            f"[cyan]Demonstrating: {milestone['capability']}[/cyan]\n"
-            f"[dim]Running: {milestone['demo_file']}[/dim]",
+            f"[cyan]Demonstrating: {milestone.get('capability', milestone.get('description', ''))}[/cyan]\n"
+            f"[dim]Running: {demo_file}[/dim]",
             title="Capability Demo",
             border_style="bright_cyan"
         ))
@@ -873,14 +1210,14 @@ class MilestoneCommand(BaseCommand):
             result = subprocess.run(
                 [sys.executable, str(demo_path)],
                 capture_output=False,
-                text=True
+                text=True, encoding="utf-8", errors="replace"
             )
 
             if result.returncode == 0:
                 console.print(Panel(
                     f"[bold green]✅ Demo completed successfully![/bold green]\n\n"
                     f"[yellow]You've seen your {milestone['title']} capability in action![/yellow]\n"
-                    f"[cyan]Real-world impact: {milestone['real_world_impact']}[/cyan]",
+                    f"[cyan]Real-world impact: {milestone.get('real_world_impact', milestone.get('historical_context', ''))}[/cyan]",
                     title="🎉 Demo Complete",
                     border_style="green"
                 ))
@@ -890,7 +1227,7 @@ class MilestoneCommand(BaseCommand):
         except Exception as e:
             console.print(Panel(
                 f"[red]❌ Error running demo: {e}[/red]\n\n"
-                f"[dim]You can manually run: python capabilities/{milestone['demo_file']}[/dim]",
+                f"[dim]You can manually run: python capabilities/{demo_file}[/dim]",
                 title="Demo Error",
                 border_style="red"
             ))
@@ -902,45 +1239,28 @@ class MilestoneCommand(BaseCommand):
         """Handle milestone list command - show available milestones."""
         console = self.console
 
+        min_year = min(m["year"] for m in MILESTONE_SCRIPTS.values())
+        max_year = max(m["year"] for m in MILESTONE_SCRIPTS.values())
         console.print(Panel(
             "[bold cyan]🏆 TinyTorch Milestones[/bold cyan]\n\n"
-            "[dim]Recreate ML history from 1957 to 2018[/dim]",
+            f"[dim]Recreate ML history from {min_year} to {max_year}[/dim]",
             title="Available Milestones",
             border_style="bright_cyan"
         ))
 
-        # Check module completion status
-        # Module workflow saves to progress.json in project root
-        progress_file = Path("progress.json")
-        completed_modules_raw = []
-        if progress_file.exists():
-            try:
-                with open(progress_file, 'r') as f:
-                    progress_data = json.load(f)
-                    completed_modules_raw = progress_data.get("completed_modules", [])
-            except (json.JSONDecodeError, IOError):
-                pass
-
-        # Convert completed modules to integers for comparison
-        # Handles both "01" and "01_tensor" formats
-        completed_module_nums = set()
-        for mod in completed_modules_raw:
-            try:
-                # Extract number from formats like "01" or "01_tensor"
-                num_str = mod.split("_")[0] if "_" in mod else mod
-                completed_module_nums.add(int(num_str))
-            except (ValueError, IndexError):
-                pass
+        # Check module completion status from the canonical module progress file.
+        completed_module_nums = _load_completed_module_numbers()
 
         # Check milestone completion
         milestone_progress = self._get_milestone_progress_data()
-        completed_milestones = milestone_progress.get("completed_milestones", [])
+        completed_milestones = milestone_tracker.completed_ids(milestone_progress)
 
         for milestone_id in sorted(MILESTONE_SCRIPTS.keys()):
             milestone = MILESTONE_SCRIPTS[milestone_id]
+            required_modules = _required_modules_for(milestone)
 
             # Check if prerequisites met (required_modules contains integers)
-            prereqs_met = all(mod in completed_module_nums for mod in milestone["required_modules"])
+            prereqs_met = all(mod in completed_module_nums for mod in required_modules)
             is_complete = milestone_id in completed_milestones
 
             # Status indicator
@@ -968,10 +1288,16 @@ class MilestoneCommand(BaseCommand):
                     f"[dim]Historical: {milestone['historical_context']}[/dim]\n\n"
                 )
 
+                if not is_complete and milestone_tracker.passed_parts(milestone_progress, milestone_id):
+                    missing_parts = milestone_tracker.missing_required_parts(milestone_progress, milestone_id)
+                    milestone_display += (
+                        "[yellow]Required parts still missing a pass: "
+                        + ", ".join(f"Part {p}" for p in missing_parts) + "[/yellow]\n"
+                    )
                 if prereqs_met and not is_complete:
                     milestone_display += f"[bold yellow]▶ Run now:[/bold yellow] [cyan]tito milestone run {milestone_id}[/cyan]\n"
                 elif not prereqs_met:
-                    missing = [f"{m:02d}" for m in milestone["required_modules"] if m not in completed_module_nums]
+                    missing = [f"{m:02d}" for m in required_modules if m not in completed_module_nums]
                     milestone_display += f"[dim]Required: Complete modules {', '.join(missing)}[/dim]\n"
 
                 console.print(Panel(
@@ -984,6 +1310,8 @@ class MilestoneCommand(BaseCommand):
 
     def _handle_run_command(self, args: Namespace) -> int:
         """Handle milestone run command - run a milestone with checks."""
+        if getattr(args, 'non_interactive', False):
+            os.environ["TINYTORCH_NON_INTERACTIVE"] = "1"
         console = self.console
         milestone_id = args.milestone_id
 
@@ -1005,48 +1333,95 @@ class MilestoneCommand(BaseCommand):
 
         milestone = MILESTONE_SCRIPTS[milestone_id]
 
-        # Handle both single script and multiple scripts
-        # Also track which script configs we're running (for per-part requirements)
-        scripts_to_run = []
-        script_configs = []  # Store full config for each script (includes required_modules)
+        # Decide which parts to run. Completion is recorded per part (see
+        # tito/core/milestone_tracker.py), so the default must run every
+        # REQUIRED part: running only Part 1 used to record the whole
+        # milestone (2026-09-29 audit, B1). `--part N` runs and records only N.
+        n_parts = milestone_tracker.part_count(milestone)
+        req_parts = milestone_tracker.required_parts(milestone)
+        run_all = getattr(args, "all", False)
 
         if "scripts" in milestone:
             all_script_configs = milestone["scripts"]
-            all_scripts = [(s["name"], s["script"], s.get("description", "")) for s in all_script_configs]
-
-            # Handle --part flag for multipart milestones
-            if args.part is not None:
-                if args.part < 1 or args.part > len(all_scripts):
-                    console.print(Panel(
-                        f"[red]Invalid part number: {args.part}[/red]\n\n"
-                        f"Milestone {milestone_id} has {len(all_scripts)} parts.\n"
-                        f"Valid parts: 1-{len(all_scripts)}\n\n"
-                        f"[dim]Available parts:[/dim]\n" +
-                        "\n".join(f"  Part {i+1}: {s[0]} - {s[2]}" for i, s in enumerate(all_scripts)),
-                        title="Invalid Part",
-                        border_style="red"
-                    ))
-                    return 1
-                scripts_to_run = [all_scripts[args.part - 1]]
-                script_configs = [all_script_configs[args.part - 1]]
-                console.print(f"[dim]Running Part {args.part} of {len(all_scripts)}[/dim]\n")
-            else:
-                # Check if milestone has a default_part (e.g., TinyDigits for CNN milestone)
-                # This allows multi-part milestones to have a "no-download" default
-                default_part = milestone.get("default_part")
-                if default_part is not None and 1 <= default_part <= len(all_scripts):
-                    scripts_to_run = [all_scripts[default_part - 1]]
-                    script_configs = [all_script_configs[default_part - 1]]
-                    console.print(f"[dim]Running Part {default_part} (default). Use --part N for other parts.[/dim]\n")
-                else:
-                    scripts_to_run = all_scripts
-                    script_configs = all_script_configs
         else:
-            if args.part is not None:
-                console.print(f"[yellow]⚠️ Milestone {milestone_id} has only one part, ignoring --part flag[/yellow]\n")
-            scripts_to_run = [("Main", milestone["script"], milestone.get("description", ""))]
-            script_configs = [milestone]  # Single script uses milestone-level config
+            all_script_configs = [dict(milestone, name="Main")]  # milestone-level config
 
+        if args.part is not None:
+            if run_all:
+                console.print("[yellow]Notice: Both --part and --all specified; prioritizing --part[/yellow]\n")
+            if n_parts == 1:
+                console.print(f"[yellow]Notice: Milestone {milestone_id} has only one part, ignoring --part flag[/yellow]\n")
+                selected_parts = [1]
+            elif args.part < 1 or args.part > n_parts:
+                console.print(Panel(
+                    f"[red]Invalid part number: {args.part}[/red]\n\n"
+                    f"Milestone {milestone_id} has {n_parts} parts.\n"
+                    f"Valid parts: 1-{n_parts}\n\n"
+                    f"[dim]Available parts:[/dim]\n" +
+                    "\n".join(f"  Part {i+1}: {s['name']} - {s.get('description', '')}"
+                              for i, s in enumerate(all_script_configs)),
+                    title="Invalid Part",
+                    border_style="red"
+                ))
+                return 1
+            else:
+                selected_parts = [args.part]
+                role = "required" if args.part in req_parts else "optional extension"
+                console.print(f"[dim]Running Part {args.part} of {n_parts} ({role}); only this part is recorded[/dim]\n")
+        elif run_all:
+            if n_parts == 1:
+                console.print(f"[yellow]Notice: Milestone {milestone_id} has only one part, ignoring --all flag[/yellow]\n")
+            selected_parts = list(range(1, n_parts + 1))
+            if n_parts > 1:
+                console.print(f"[bold cyan]Running all {n_parts} parts sequentially[/bold cyan]\n")
+        else:
+            selected_parts = list(req_parts)
+            is_interactive = (
+                sys.stdin.isatty()
+                and sys.stdout.isatty()
+                and os.environ.get("TINYTORCH_NON_INTERACTIVE") != "1"
+                and os.environ.get("CI") != "true"
+            )
+            req_text = ", ".join(str(p) for p in req_parts)
+
+            if is_interactive and n_parts > 1:
+                menu_lines = []
+                for i, s in enumerate(all_script_configs):
+                    tag = " (required)" if (i + 1) in req_parts else " (optional)"
+                    menu_lines.append(f"  [{i+1}] {s['name']}: {s.get('description', '')}{tag}")
+                menu_lines.append("  [A] Run all parts sequentially")
+                console.print(Panel(
+                    f"[bold cyan]Milestone {milestone_id} Parts Menu:[/bold cyan]\n\n"
+                    + "\n".join(menu_lines)
+                    + f"\n\n[dim]Press Enter to run the required parts ({req_text})[/dim]",
+                    title="Choose Part to Run",
+                    border_style="cyan"
+                ))
+                try:
+                    prompt_text = f"[bold yellow]Select part (1 to {n_parts}, A for all, or Enter for required parts {req_text}): [/bold yellow]"
+                    user_choice = console.input(prompt_text).strip()
+                    if user_choice.lower() in ("a", "all"):
+                        selected_parts = list(range(1, n_parts + 1))
+                    elif user_choice.isdigit() and 1 <= int(user_choice) <= n_parts:
+                        selected_parts = [int(user_choice)]
+                    elif user_choice != "":
+                        console.print(f"[yellow]Invalid selection '{user_choice}'; running the required parts ({req_text})[/yellow]\n")
+                except (EOFError, KeyboardInterrupt):
+                    pass
+            elif n_parts > 1:
+                parts_overview = "\n".join(
+                    f"  {'▶' if i+1 in selected_parts else ' '} Part {i+1}: {s['name']}"
+                    f" ({'required' if i+1 in req_parts else 'optional'})"
+                    for i, s in enumerate(all_script_configs)
+                )
+                console.print(
+                    f"[dim]Milestone {milestone_id} has {n_parts} parts:[/dim]\n"
+                    f"[dim]{parts_overview}[/dim]\n"
+                    f"[dim]Running the required parts ({req_text}). Use --part N for one part or --all for every part.[/dim]\n"
+                )
+
+        script_configs = [all_script_configs[p - 1] for p in selected_parts]
+        scripts_to_run = [(c["name"], c["script"], c.get("description", "")) for c in script_configs]
         # Check if all scripts exist
         for script_name, script_file, _ in scripts_to_run:
             script_path = Path(script_file)
@@ -1061,7 +1436,9 @@ class MilestoneCommand(BaseCommand):
                 return 1
 
         # Check prerequisites and validate exports/tests (unless skipped)
-        if not args.skip_checks:
+        if args.skip_checks:
+            console.print("[yellow]⚠️ --skip-checks: running as a demo. Results will NOT be recorded.[/yellow]\n")
+        else:
             console.print(f"\n[bold cyan]🔍 Checking prerequisites for Milestone {milestone_id}...[/bold cyan]\n")
 
             # Check module completion status using module workflow
@@ -1081,8 +1458,12 @@ class MilestoneCommand(BaseCommand):
 
             completed_modules = progress_data.get('completed_modules', [])
 
-            # Convert completed to set of integers
-            completed_set = {int(m) if isinstance(m, str) else m for m in completed_modules}
+            # Convert completed to set of integers. Handles "01" and "01_tensor".
+            completed_set = {
+                module_num
+                for module_num in (_module_progress_to_int(m) for m in completed_modules)
+                if module_num is not None
+            }
             missing_modules = [m for m in required_modules if m not in completed_set]
 
             if missing_modules:
@@ -1105,35 +1486,29 @@ class MilestoneCommand(BaseCommand):
             # Test imports work
             console.print("[bold cyan]🧪 Testing YOUR implementations...[/bold cyan]\n")
 
-            # Try importing key components (basic check)
-            try:
-                import sys as _sys
-                _sys.path.insert(0, str(Path.cwd()))
+            sys.path.insert(0, str(Path.cwd()))
 
-                if 1 in milestone["required_modules"]:
-                    from tinytorch import Tensor
-                    console.print("  [green]✓[/green] Tensor import successful")
-
-                if 2 in milestone["required_modules"]:
-                    from tinytorch import ReLU
-                    console.print("  [green]✓[/green] Activations import successful")
-
-                if 3 in milestone["required_modules"]:
-                    from tinytorch import Linear
-                    console.print("  [green]✓[/green] Layers import successful")
-
-                console.print(f"\n[green]✅ YOUR Tiny🔥Torch is ready![/green]\n")
-
-            except ImportError as e:
+            export_failures = _validate_required_exports(required_modules)
+            if export_failures:
                 console.print(Panel(
-                    f"[red]Import Error![/red]\n\n"
-                    f"[yellow]Error: {e}[/yellow]\n\n"
+                    f"[red]Import Test Failed![/red]\n\n"
+                    f"[yellow]Missing or invalid exports:[/yellow]\n"
+                    + "\n".join(f"  • {failure}" for failure in export_failures[:8])
+                    + ("\n  • ..." if len(export_failures) > 8 else "")
+                    + "\n\n"
                     f"[dim]Your modules may not be exported correctly.[/dim]\n"
                     f"[dim]Try re-exporting: tito module complete XX[/dim]",
                     title="Import Test Failed",
                     border_style="red"
                 ))
                 return 1
+
+            for module_num in required_modules:
+                console.print(f"  [green]✓[/green] Module {module_num:02d} exports available")
+
+            _warn_on_stale_exports(console, module_workflow.config.project_root, required_modules)
+
+            console.print(f"\n[green]✅ YOUR Tiny🔥Torch is ready![/green]\n")
 
         # Show milestone banner
         scripts_info = ""
@@ -1144,12 +1519,14 @@ class MilestoneCommand(BaseCommand):
         else:
             scripts_info = f"[bold]📂 Running:[/bold] {scripts_to_run[0][1]}"
 
-        WIDTH = 48
-
         line1_text = f"  {milestone['emoji']} Milestone {milestone_id}: {milestone['name']}"
+        line2_text = f"  {milestone['title']}"
+        # The box grows to fit the longest title (Milestone 06's overflowed a
+        # fixed 48 columns, 2026-09-29).
+        WIDTH = max(48, cell_len(line1_text) + 2, cell_len(line2_text) + 2)
+
         line1 = f"[bold magenta]║[/bold magenta]{line1_text}{' ' * (WIDTH - cell_len(line1_text))}[bold magenta]║[/bold magenta]"
 
-        line2_text = f"  {milestone['title']}"
         line2 = f"[bold magenta]║[/bold magenta]{line2_text}{' ' * (WIDTH - cell_len(line2_text))}[bold magenta]║[/bold magenta]"
 
         console.print(Panel(
@@ -1168,19 +1545,20 @@ class MilestoneCommand(BaseCommand):
             padding=(1, 2)
         ))
 
-        # Only prompt if in interactive terminal
-        import sys
-        if sys.stdin.isatty() and sys.stdout.isatty():
+        # Only prompt if in interactive terminal and not non-interactive mode
+        if sys.stdin.isatty() and sys.stdout.isatty() and os.environ.get("TINYTORCH_NON_INTERACTIVE") != "1" and os.environ.get("CI") != "true":
             try:
                 console.input("\n[yellow]Press Enter to begin...[/yellow] ")
             except EOFError:
                 pass
 
-        # Run all milestone scripts
-        all_passed = True
-        for part_idx, (script_name, script_file, script_desc) in enumerate(scripts_to_run):
-            if len(scripts_to_run) > 1:
-                console.print(f"\n[bold cyan]━━━ Part {part_idx + 1}/{len(scripts_to_run)}: {script_name} ━━━[/bold cyan]")
+        # Run the selected parts, recording each part's outcome as it finishes.
+        tito_dir = _tito_dir()
+        part_outcomes = []  # (part_no, name, passed)
+        interrupted = False
+        for idx, (part_no, (script_name, script_file, script_desc)) in enumerate(zip(selected_parts, scripts_to_run)):
+            if len(scripts_to_run) > 1 or n_parts > 1:
+                console.print(f"\n[bold cyan]━━━ Part {part_no}/{n_parts}: {script_name} ━━━[/bold cyan]")
                 if script_desc:
                     console.print(f"[dim]{script_desc}[/dim]\n")
             else:
@@ -1189,55 +1567,80 @@ class MilestoneCommand(BaseCommand):
             console.print("━" * 80 + "\n")
 
             try:
-                result = subprocess.run(
-                    [sys.executable, script_file],
-                    capture_output=False,
-                    text=True
-                )
-
-                console.print("\n" + "━" * 80)
-
-                if result.returncode != 0:
-                    all_passed = False
-                    console.print(f"[yellow]⚠️ Part {script_name} completed with errors[/yellow]")
-                    if len(scripts_to_run) > 1:
-                        # Ask if they want to continue (only in interactive mode)
-                        if sys.stdin.isatty() and sys.stdout.isatty():
-                            try:
-                                cont = input("\n[yellow]Continue to next part? (y/n): [/yellow] ")
-                                if cont.lower() != 'y':
-                                    return result.returncode
-                            except EOFError:
-                                return result.returncode
-                        else:
-                            # Non-interactive: stop on first failure
-                            return result.returncode
-
-            except KeyboardInterrupt:
-                console.print(f"\n\n[yellow]⚠️ Milestone interrupted by user[/yellow]")
-                return 130
+                returncode = run_milestone_script(script_file)
             except Exception as e:
                 console.print(f"[red]Error running {script_name}: {e}[/red]")
-                all_passed = False
+                returncode = 1
+            if returncode in INTERRUPTED_EXIT_CODES:
+                console.print(f"\n\n[yellow]⚠️ Milestone interrupted by user (Part {part_no} not recorded)[/yellow]")
+                interrupted = True
+                break
 
-        if all_passed:
-            # Success! Mark milestone as complete
-            self._mark_milestone_complete(milestone_id)
+            console.print("\n" + "━" * 80)
+            passed = returncode == 0
+            part_outcomes.append((part_no, script_name, passed))
+            if not args.skip_checks:
+                milestone_tracker.record_part_result(tito_dir, milestone_id, part_no, passed)
 
+            if not passed:
+                console.print(f"[yellow]⚠️ Part {part_no} ({script_name}) failed (exit code {returncode})[/yellow]")
+                if idx < len(scripts_to_run) - 1:
+                    # Ask to continue only in an interactive terminal; otherwise stop.
+                    if sys.stdin.isatty() and sys.stdout.isatty() and os.environ.get("TINYTORCH_NON_INTERACTIVE") != "1":
+                        try:
+                            cont = console.input("\n[yellow]Continue to next part? (y/n): [/yellow] ")
+                        except EOFError:
+                            cont = "n"
+                        if cont.strip().lower() != "y":
+                            break
+                    else:
+                        break
+
+        all_passed = (not interrupted) and len(part_outcomes) == len(scripts_to_run) \
+            and all(ok for _, _, ok in part_outcomes)
+
+        if args.skip_checks:
+            console.print(Panel(
+                "[yellow]--skip-checks ran this milestone as a demo. Nothing was recorded:[/yellow]\n"
+                "[yellow]no part result and no milestone completion.[/yellow]\n\n"
+                f"[dim]Run without --skip-checks to record progress: tito milestone run {milestone_id}[/dim]",
+                title="Not Recorded",
+                border_style="yellow"
+            ))
+            if interrupted:
+                return 130
+            return 0 if all_passed else 1
+
+        if interrupted:
+            return 130
+
+        ledger = milestone_tracker.load(tito_dir)
+        missing = milestone_tracker.missing_required_parts(ledger, milestone_id)
+
+        if all_passed and not missing:
             parts_text = ""
-            if len(scripts_to_run) > 1:
-                parts_text = f"\n\n[bold]All {len(scripts_to_run)} parts completed:[/bold]\n" + "\n".join(
-                    f"  ✅ {name}" for name, _, _ in scripts_to_run
+            if n_parts > 1:
+                passed_now = {p for p, _, ok in part_outcomes if ok}
+                parts_text = "\n\n[bold]Required parts passed:[/bold]\n" + "\n".join(
+                    f"  ✅ Part {p}: {milestone_tracker.part_name(milestone, p)}"
+                    + ("" if p in passed_now else " [dim](earlier run)[/dim]")
+                    for p in req_parts
                 )
+
+            default_highlights = [
+                "Every line of code: YOUR implementations",
+                "Every tensor operation: YOUR Tensor class",
+                "Every gradient: YOUR autograd",
+            ]
+            highlights = MILESTONE_ACHIEVEMENT_HIGHLIGHTS.get(milestone_id, default_highlights)
+            highlights_text = "\n".join(f"• {line}" for line in highlights)
 
             console.print(Panel(
                 f"[bold green]🏆 MILESTONE ACHIEVED![/bold green]\n\n"
                 f"[green]You completed Milestone {milestone_id}: {milestone['name']}[/green]\n"
                 f"[yellow]{milestone['title']}[/yellow]{parts_text}\n\n"
                 f"[bold]What makes this special:[/bold]\n"
-                f"• Every line of code: YOUR implementations\n"
-                f"• Every tensor operation: YOUR Tensor class\n"
-                f"• Every gradient: YOUR autograd\n\n"
+                f"{highlights_text}\n\n"
                 f"[cyan]Achievement saved locally![/cyan]",
                 title="✨ Achievement Unlocked ✨",
                 border_style="bright_green",
@@ -1252,34 +1655,41 @@ class MilestoneCommand(BaseCommand):
             if next_id in MILESTONE_SCRIPTS:
                 next_milestone = MILESTONE_SCRIPTS[next_id]
                 console.print(f"\n[bold yellow]🎯 What's Next:[/bold yellow]")
-                console.print(f"[dim]Milestone {next_id}: {next_milestone['name']} ({next_milestone['year']})[/dim]")
-
-                # Get completed modules for checking next milestone
-                progress_file = Path(".tito") / "progress.json"
-                completed_modules = []
-                if progress_file.exists():
-                    try:
-                        with open(progress_file, 'r') as f:
-                            progress_data = json.load(f)
-                            for mod in progress_data.get("completed_modules", []):
-                                try:
-                                    completed_modules.append(int(mod.split("_")[0]))
-                                except (ValueError, IndexError):
-                                    pass
-                    except (json.JSONDecodeError, IOError):
-                        pass
-
-                # Check if unlocked
-                missing = [m for m in next_milestone["required_modules"] if m not in completed_modules]
-                if missing:
-                    console.print(f"[dim]Unlock by completing modules: {', '.join(f'{m:02d}' for m in missing[:3])}[/dim]")
+                console.print(f"[dim]Milestone {next_id}: {next_milestone['name']}[/dim]")
+                completed_modules = _load_completed_module_numbers()
+                missing_mods = [m for m in next_milestone["required_modules"] if m not in completed_modules]
+                if missing_mods:
+                    console.print(f"[dim]Unlock by completing modules: {', '.join(f'{m:02d}' for m in missing_mods[:3])}[/dim]")
                 else:
                     console.print(f"[green]Ready to run: tito milestone run {next_id}[/green]")
-
             return 0
+
+        # Not complete: say exactly which parts ran, which passed, and what is missing.
+        lines = []
+        for p, name, ok in part_outcomes:
+            mark = "[green]✅ passed[/green]" if ok else "[red]❌ failed[/red]"
+            lines.append(f"  Part {p}: {name}: {mark} (recorded)")
+        for p in selected_parts[len(part_outcomes):]:
+            lines.append(f"  Part {p}: {milestone_tracker.part_name(milestone, p)}: [dim]not run[/dim]")
+        if missing:
+            missing_text = ", ".join(f"Part {p} ({milestone_tracker.part_name(milestone, p)})" for p in missing)
+            status_line = (
+                f"[bold yellow]Milestone {milestone_id} is NOT complete.[/bold yellow]\n"
+                f"[yellow]Required parts still missing a pass: {missing_text}[/yellow]"
+            )
+            if len(missing) == 1:
+                hint = f"tito milestone run {milestone_id} --part {missing[0]}" if n_parts > 1 else f"tito milestone run {milestone_id}"
+            else:
+                hint = f"tito milestone run {milestone_id}"
+            status_line += f"\n\n[dim]Next: {hint}[/dim]"
         else:
-            console.print(f"[yellow]⚠️ Milestone completed with errors[/yellow]")
-            return 1
+            status_line = f"[green]Milestone {milestone_id} stays complete from earlier runs.[/green]"
+        console.print(Panel(
+            "\n".join(lines) + "\n\n" + status_line,
+            title=f"Milestone {milestone_id} Parts",
+            border_style="yellow" if missing or not all_passed else "green"
+        ))
+        return 0 if all_passed else 1
 
     def _handle_info_command(self, args: Namespace) -> int:
         """Handle milestone info command - show detailed information."""
@@ -1304,21 +1714,13 @@ class MilestoneCommand(BaseCommand):
         milestone = MILESTONE_SCRIPTS[milestone_id]
 
         # Check status
-        progress_file = Path(".tito") / "progress.json"
-        completed_modules = []
-        if progress_file.exists():
-            try:
-                with open(progress_file, 'r') as f:
-                    progress_data = json.load(f)
-                    completed_modules = progress_data.get("completed_modules", [])
-            except:
-                pass
+        completed_module_nums = _load_completed_module_numbers()
 
-        prereqs_met = all(f"{m:02d}" in completed_modules for m in milestone["required_modules"])
+        prereqs_met = all(m in completed_module_nums for m in milestone["required_modules"])
 
         # Display detailed info
         info_text = (
-            f"[bold cyan]{milestone['emoji']} {milestone['name']} ({milestone['year']})[/bold cyan]\n\n"
+            f"[bold cyan]{milestone['emoji']} {milestone['name']}[/bold cyan]\n\n"
             f"[bold]{milestone['title']}[/bold]\n\n"
             f"[yellow]📚 Historical Context:[/yellow]\n"
             f"{milestone['historical_context']}\n\n"
@@ -1329,7 +1731,7 @@ class MilestoneCommand(BaseCommand):
 
         for mod in milestone["required_modules"]:
             mod_str = f"{mod:02d}"
-            if mod_str in completed_modules:
+            if mod in completed_module_nums:
                 info_text += f"  [green]✓[/green] Module {mod_str}\n"
             else:
                 info_text += f"  [red]✗[/red] Module {mod_str}\n"
@@ -1345,7 +1747,7 @@ class MilestoneCommand(BaseCommand):
         if prereqs_met:
             info_text += f"\n[bold green]✅ Ready to run![/bold green]\n[cyan]tito milestone run {milestone_id}[/cyan]"
         else:
-            missing = [m for m in milestone["required_modules"] if m not in completed_modules]
+            missing = [m for m in milestone["required_modules"] if m not in completed_module_nums]
             info_text += f"\n[bold yellow]🔒 Locked[/bold yellow]\nComplete modules: {', '.join(f'{m:02d}' for m in missing)}"
 
         console.print(Panel(
@@ -1357,107 +1759,27 @@ class MilestoneCommand(BaseCommand):
 
         return 0
 
-    def _mark_milestone_complete(self, milestone_id: str) -> None:
-        """Mark a milestone as complete in progress tracking."""
-        progress = self._get_milestone_progress_data()
-
-        # Add to completed_milestones
-        if milestone_id not in progress.get("completed_milestones", []):
-            if "completed_milestones" not in progress:
-                progress["completed_milestones"] = []
-            progress["completed_milestones"].append(milestone_id)
-            progress["completion_dates"] = progress.get("completion_dates", {})
-            progress["completion_dates"][milestone_id] = datetime.now().isoformat()
-
-        # Also add to unlocked_milestones (for status display)
-        if milestone_id not in progress.get("unlocked_milestones", []):
-            if "unlocked_milestones" not in progress:
-                progress["unlocked_milestones"] = []
-            progress["unlocked_milestones"].append(milestone_id)
-            progress["unlock_dates"] = progress.get("unlock_dates", {})
-            progress["unlock_dates"][milestone_id] = datetime.now().isoformat()
-            progress["total_unlocked"] = len(progress["unlocked_milestones"])
-
-        self._save_milestone_progress_data(progress)
-
     def _get_milestone_progress_data(self) -> dict:
-        """Get or create milestone progress data."""
-        progress_dir = Path(".tito")
-        progress_file = progress_dir / "milestones.json"
-
-        progress_dir.mkdir(exist_ok=True)
-
-        if progress_file.exists():
-            try:
-                with open(progress_file, 'r') as f:
-                    return json.load(f)
-            except (json.JSONDecodeError, IOError):
-                pass
-
-        return {
-            "completed_milestones": [],
-            "completion_dates": {},
-            "unlocked_milestones": [],
-            "unlock_dates": {},
-            "total_unlocked": 0,
-            "achievements": []
-        }
-
-    def _save_milestone_progress_data(self, milestone_data: dict) -> None:
-        """Save milestone progress data."""
-        progress_dir = Path(".tito")
-        progress_file = progress_dir / "milestones.json"
-
-        progress_dir.mkdir(exist_ok=True)
-
-        try:
-            with open(progress_file, 'w') as f:
-                json.dump(milestone_data, f, indent=2)
-        except IOError:
-            pass
+        """Read the milestone ledger (normalized; see tito/core/milestone_tracker.py)."""
+        return milestone_tracker.load(_tito_dir())
 
     def _offer_progress_sync(self, milestone_id: str, milestone_name: str) -> None:
+        """Offer to sync progress after milestone completion.
+
+        Delegates to the shared :func:`auto_sync_after_completion` helper so the
+        CI / interactivity / logged-in rules match the module-completion path.
+        Crucially, this no longer skips the sync on a non-TTY shell (Git Bash /
+        IDE terminals): that silent skip left progress unsynced (#1849).
         """
-        Offer to sync progress after milestone completion.
-        Uses the centralized SubmissionHandler for all progress syncing.
-        """
-        from ..core import auth
-        from ..core.submission import SubmissionHandler
-        from rich.prompt import Confirm
+        from ..core.submission import auto_sync_after_completion
 
-        console = self.console
-
-        # Check if user is logged in
-        if auth.is_logged_in():
-            console.print()
-            # Only prompt in interactive terminal (skip in CI/pipes)
-            import sys
-            if sys.stdin.isatty() and sys.stdout.isatty():
-                try:
-                    should_sync = Confirm.ask(
-                        f"[cyan]Would you like to sync this achievement to your profile?[/cyan]",
-                        default=True
-                    )
-                except EOFError:
-                    # Non-interactive mode - skip sync prompt
-                    should_sync = False
-            else:
-                # Non-interactive mode (CI, pipes, etc.) - skip sync
-                should_sync = False
-
-            if should_sync:
-                try:
-                    # Use the centralized SubmissionHandler
-                    handler = SubmissionHandler(self.config, console)
-
-                    # Sync progress (includes modules and milestones)
-                    # The handler reads from both progress.json and .tito/milestones.json
-                    handler.sync_progress()
-
-                    console.print(f"[green]✅ Milestone {milestone_id} synced to your profile![/green]")
-                except Exception as e:
-                    console.print(f"[yellow]⚠️ Could not sync: {e}[/yellow]")
-                    console.print("[dim]Your progress is saved locally and will sync next time.[/dim]")
-        else:
-            console.print()
-            console.print("[dim]💡 Run 'tito login' to sync your achievements to the leaderboard![/dim]")
+        self.console.print()
+        try:
+            auto_sync_after_completion(
+                self.config,
+                self.console,
+                prompt="Sync this achievement to your profile?",
+            )
+        except Exception as e:
+            self.console.print(f"[yellow]⚠️ Could not sync: {e}[/yellow]")
+            self.console.print("[dim]Your progress is saved locally and will sync next time.[/dim]")

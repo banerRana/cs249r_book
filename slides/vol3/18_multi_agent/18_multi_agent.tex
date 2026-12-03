@@ -1,0 +1,984 @@
+% =============================================================================
+% Lecture 18: Multi-Agent Coordination
+% Agentic Machine Learning Systems (Volume III), Chapter 18
+% =============================================================================
+% Thesis: splitting a task adds boundaries one agent did not have, so
+% delegation earns its place only when it delivers more accepted tasks per unit
+% of cost, or sooner in a way the objective values, than a capable single
+% controller with the same budget.
+% Hook and synthesis: Anthropic's multi-agent research system (War Story 18.1;
+% Hadfield et al. 2025): about 15 times the tokens of chat, 90.2 percent better
+% on an internal evaluation. Running case: the repair agent's authentication
+% migration, migration_task_01, split between worker_interface_01 and
+% worker_caller_01 (MA §18.1 to §18.9).
+%
+% Build: make deck V=3 D=18_multi_agent   (figures: images/make_figs.py)
+% Plan:  lecture_map.yml in this folder.
+% =============================================================================
+
+\documentclass[aspectratio=169, 12pt]{beamer}
+\usepackage{../../assets/beamerthememlsys}
+\mlsyssetup{
+  volume={Volume III},
+  chapter={Chapter 18},
+  chaptertitle={Multi-Agent Coordination},
+  layer=scale,
+  logo={../../assets/img/logo-mlsysbook.png},
+  instlogo={../../assets/img/logo-harvard.png},
+  dividerstack,
+}
+\usepackage[T1]{fontenc}
+\usepackage[scaled=0.9]{helvet}
+\usepackage{courier}
+% Code and real tool output: Inconsolata is narrower than Courier.
+\usepackage[varqu,scaled=0.95]{zi4}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage{booktabs,amsmath}
+\usetikzlibrary{arrows.meta,positioning}
+\graphicspath{{images/}}
+\setcounter{mlsystotalsections}{5}
+
+\title{Multi-Agent Coordination}
+\author{Vijay Janapa Reddi}
+\institute{Harvard University}
+\date{}
+
+% A large answer choice for predict and concept-question slides
+\newcommand{\choice}[2]{\textbf{\textcolor{mlsysaccent}{#1}}\enspace #2}
+% A choice that is highlighted from overlay #1 on (the answer)
+\newcommand{\answerat}[3]{\alt<#1->{\colorbox{mlsysaccent!15}{\choice{#2}{#3}}}{\choice{#2}{#3}}}
+% A goal or takeaway line with its thumbnail
+\newcommand{\thumbline}[2]{%
+  \begin{minipage}[c]{2.6cm}\centering\includegraphics[width=2.5cm,height=0.95cm,keepaspectratio]{#1}\end{minipage}%
+  \hspace{0.3cm}\begin{minipage}[c]{0.74\textwidth}\small\raggedright #2\end{minipage}}
+% An identifier from the running case, in code type
+% A goal line with a larger thumbnail
+\newcommand{\thumblineL}[2]{\begin{minipage}[c]{3.6cm}\centering\includegraphics[width=3.5cm,height=1.0cm,keepaspectratio]{#1}\end{minipage}\hspace{0.4cm}\begin{minipage}[c]{0.66\textwidth}\normalsize\raggedright #2\end{minipage}}
+\newcommand{\op}[1]{\texttt{#1}}
+% An exact excerpt of real tool output, a config, code, or a document
+\newenvironment{logblock}[1][7.2]{\par\ttfamily\fontsize{#1}{\dimexpr #1pt*6/5\relax}\selectfont\raggedright\setlength{\parskip}{0pt}}{\par}
+% Code indentation of n spaces in the current monospace font
+\newcommand{\ind}[1]{\hspace*{#1\fontcharwd\font`0}}
+% Golden-thread tag: one line on the goals slide naming the H·S·A term this lecture acts on
+\newcommand{\hsathread}[1]{{\scriptsize\textbf{\textcolor{mlsysaccent}{H·S·A thread:}} #1\par}}
+% Colors used in the figures, for text beside them
+\definecolor{figviolet}{HTML}{7E317B}
+\definecolor{figred}{HTML}{CB202D}
+\definecolor{figgreen}{HTML}{008F45}
+\definecolor{figorange}{HTML}{E67817}
+
+\begin{document}
+
+% =============================================================================
+% TITLE AND HOOK
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Part V, concluding with Lecture 17's reinforcement learning from verifiable rewards, trained a single agent from its own verified rollouts. Today opens Part VI by asking whether splitting a task across several agents beats giving one equally funded controller the same budget, judged by cost per accepted task or by meeting a deadline.
+
+  \notecue{Teach}{Read the thesis aloud once. The full deck takes 71 minutes. Skipping the four Optional slides (universal scalability law, group-chat broadcast code, shared-write collisions, open questions) leaves a 64.5-minute Core path that trims toward a 50-minute class.}
+
+  \notecue{Next}{On Slide 2, Anthropic's multi-agent research system tests when spending 15 times more tokens can pay.}
+}
+\mlsystitle{Multi-Agent Coordination}{Splitting a task adds boundaries one agent did not have, so delegation pays only when it beats one equally funded controller on cost per accepted task or on a deadline.}{cover_multi_agent_blueprint.png}
+
+\begin{frame}{Predict: did 15 times the tokens pay?}
+  \mlsysactivity{Predict}{3 min}
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.0cm,keepaspectratio]{research_arch.png}\\[0.1cm]
+      \begin{logblock}[7]
+        In our data, agents typically use about 4\texttimes{} more tokens than chat interactions, and multi-agent systems use about 15\texttimes{} more tokens than chats.
+      \end{logblock}
+    \end{column}
+    \begin{column}{0.41\textwidth}
+      \small The multi-agent system scored \textbf{90.2\%} higher than one agent on the team's own evaluation.\\[0.2cm]
+      Per accepted task, is it cheaper?\\[0.15cm]
+      \choice{A}{yes, always}\\[0.05cm]
+      \choice{B}{no, never}\\[0.05cm]
+      \answerat{2}{C}{only on tasks one agent usually fails}\\[0.15cm]
+      \uncover<2->{\footnotesize Break-even needs one agent to succeed at most \textbf{26.7\%} of the time.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Hadfield et al., ``How we built our multi-agent research system,'' Anthropic Engineering, 13 June 2025 (figure and excerpt). Multi-Agent Coordination, War Story 18.1 and Napkin Math 18.6.}
+  \note{%
+    \mlsysnotemeta{3.5 min}{Core}%
+    Recall from Lecture 0's preview that Anthropic's multi-agent research system (Hadfield et al., June 2025; War Story 18.1) uses a lead agent to plan queries, spawn parallel search subagents with isolated contexts, and synthesize a report. Its excerpt reports about 4$\times$ chat tokens for one agent and 15$\times$ for multi-agent, with a 90.2 percent gain on an internal research evaluation. Predict whether delegation is cheaper per accepted task (A, B, or C).
+
+    \notecue{Check}{The answer is C. Delegation spends $15/4 = 3.75$ times the tokens per attempt, so lowering Lecture 1's cost per accepted task needs $3.75\times$ acceptance. Acceptance cannot exceed 100 percent, capping break-even at $1/3.75 = 26.7\%$ single-agent success (Napkin Math 18.6). Option A is tempting, yet even a 1.902$\times$ acceptance multiple costs 1.97$\times$ per acceptance. Option B fails because delegation can win below 26.7 percent when acceptance rises over $3.75\times$.}
+
+    \notecue{Watch for}{The 90.2 percent gain is an internal rubric score from one system, not an acceptance-rate ratio.}
+
+    \notecue{Teach}{Give one minute to vote on A, B, or C before revealing C.}
+
+    \notecue{Next}{Slide 3 recalls Lecture 17's false-reward base-rate math and maps multi-agent risk onto the H·S·A axes (horizon, state, authority).}
+  }
+\end{frame}
+
+\begin{frame}{Recall: how many rewarded rollouts were failures?}
+  \mlsysactivity{Retrieval}{1.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+      {\Large\bfseries Question of the day}\\[0.2cm]
+      {\normalsize 8,192 sampled attempts (rollouts), 10\% truly pass. The verifier accepts every pass and 2.5\% of failures. What share of rewards go to failures?}\\[0.25cm]
+      \uncover<2->{\small \textbf{\textcolor{mlsysaccent}{18.4\%}}: 184.32 false accepts against 819.20 true ones.\\[0.08cm]
+      A small error rate becomes a large share when passes are rare.}
+    \end{column}
+    \begin{column}{0.40\textwidth}
+      \centering\safeimg[width=\textwidth,height=1.3cm,keepaspectratio]{thumb_recall_bars.pdf}\\[0.25cm]
+      \safeimg[width=0.4\textwidth,height=1.7cm,keepaspectratio]{hsa_locator_hsa.pdf}\\[0.02cm]
+      {\footnotesize All three exposures lit: horizon, state, authority}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Reinforcement Learning from Verifiable Rewards, Napkin Math 17.1 (\S17.3; illustrative). Locator: Multi-Agent Coordination, \S18.1. Derived.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    Just as base rates govern delegation break-even, they govern noisy verifiers. Work Lecture 17's Napkin Math 17.1 from memory before reading the answer. Across 8,192 rollouts with a 10 percent true pass rate and a 2.5 percent verifier false-acceptance rate, find what share of rewards go to failures. Imperfect verifiers return in Segment 4, where correlated errors prevent majority voting from eliminating false approvals. On the H·S·A locator, all three axes are lit because every child multiplies horizon, state, and authority across new boundaries.
+
+    \notecue{Check}{The answer is 18.4 percent. The 10 percent true passes yield 819.2 true accepts, while 2.5 percent of the remaining failures yield 184.32 false accepts. Dividing gives $184.32/1{,}003.52 = 18.4\%$ of rewards going to failures. A tempting answer is 2.5 percent, because the error rate looks small, yet it becomes a large share when valid cases are scarce.}
+
+    \notecue{Teach}{Give 45 seconds of closed-notes retrieval before revealing 18.4 percent.}
+
+    \notecue{Next}{Next, Slide 4 states the driving question, previews the five segment goals, and introduces the authentication migration case.}
+  }
+\end{frame}
+
+\begin{frame}{When does splitting a task across agents pay?}
+  \thumblineL{thumb_screen.pdf}{Find the useful worker count.}\\[0.12cm]
+  \thumblineL{thumb_structures_step3.pdf}{Bound a delegation tree before it runs.}\\[0.12cm]
+  \thumblineL{thumb_merge_step3.pdf}{Publish only a checked candidate.}\\[0.12cm]
+  \thumblineL{thumb_floor_step2.pdf}{Price what correlated reviewers certify.}\\[0.12cm]
+  \thumblineL{thumb_cancel_step3.pdf}{Bound in-flight work, authority, and spend.}\\[0.08cm]
+  \hsathread{multiplies all three exposures}
+  \note{%
+    \mlsysnotemeta{1 min}{Core}%
+    Because delegation multiplies all three H·S·A exposures, today's driving question asks when splitting a task across agents actually pays. Five segment goals answer it in order. First, size useful worker counts from the serial fraction and overhead. Second, separate dependencies, messages, and ownership. Third, check merged candidates. Fourth, price correlated reviewers, and fifth, bound in-flight work, authority, and budgets. Today's running case scales Lecture 1's repair agent to an authentication migration (migration\_task\_01) affecting both an interface and its callers, tempting a split between worker\_interface\_01 and worker\_caller\_01.
+
+    \notecue{Next}{Next, Slide 5 opens Segment 1 to test whether migration\_task\_01 justifies a split.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: SPLITTING
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Before splitting migration\_task\_01, Segment 1 answers what delegation adds beyond a capable single controller, models the coordination tax (handoff overhead) per added worker, and derives when splitting can pay.
+
+  \notecue{Next}{Next, Slide 6 contrasts a capable parallel single controller with true multi-agent delegation.}
+}
+\mlsysdivider{What does a split add, and when can it pay?}{Multi-Agent Coordination, \S18.2 and \S18.9}
+\section{Splitting}
+
+\begin{frame}{A delegated worker owns a whole child trajectory}
+  \centering
+  \mlsyssteps[width=0.94\textwidth,height=5.4cm,keepaspectratio]{split_step}{2}
+  \mlsyscredit{Multi-Agent Coordination, \S18.2 and Table 1.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Delegation earns credit only against a capable single controller, not a fragile loop. On the left, one agent already executes parallel searches, tests, and Lecture 3's parallel majority-voting samples (often called self-consistency, drawing several candidate answers from one prompt, the cheapest and most correlated ensemble) while using retrieval, compaction, and scoped grants. Parallel tool calls inside one loop are not delegation. On the right, delegation gives each worker a full child trajectory with its own context, loop, task contract, and lifecycle, buying isolated working contexts, task-scoped authority, and independent multi-turn ownership at the cost of explicit red boundaries for inputs, grants, budgets, and receipts.
+
+    \notecue{Watch for}{If both children still load the full repository history, separate contexts duplicate prompt tokens instead of isolating state.}
+
+    \notecue{Next}{Next, Slide 7 introduces Amdahl's law plus coordination tax to bound multi-agent speedup.}
+  }
+\end{frame}
+
+\begin{frame}{The serial part caps speedup; overhead grows per worker}
+  \begin{columns}[c]
+    \begin{column}{0.26\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.0cm,keepaspectratio]{amdahl.jpg}\\[0.04cm]
+      {\footnotesize Gene Amdahl, 2008}
+    \end{column}
+    \begin{column}{0.71\textwidth}
+      \centering
+      {\large $\text{Speedup}(N)=\dfrac{1}{(1-p)+\dfrac{p}{N}+h(N)}$}\\[0.35cm]
+      \small\raggedright
+      $p$: the fraction of the work that divides among $N$ workers\\[0.08cm]
+      $h(N)$: \textbf{coordination tax}, the time spent on handoffs, as a fraction of the serial time\\[0.08cm]
+      With $h(N)=0$: \textbf{Amdahl's law}, capped at $1/(1-p)$\\[0.12cm]
+      \uncover<2->{\textcolor{mlsysaccent}{\textbf{Any gain needs $h(N) < p\,(1-1/N)$.}}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: Perry Kivolowitz, CC BY 3.0, Wikimedia Commons. Multi-Agent Coordination, equation 1 and Definition 18.1; Amdahl 1967.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Those explicit red boundaries add elapsed overhead alongside work that cannot parallelize. In 1967, computer architect Gene Amdahl argued in prose that serial housekeeping caps parallel speedup regardless of processor count. For agents, planning, integration, and final checks remain the serial fraction $(1-p)$, capping ideal speedup at $1/(1-p)$, or 5$\times$ at $p = 0.8$. Equation 1 (Definition 18.1) adds coordination tax $h(N)$, covering envelope preparation, context delivery, child scheduling, receipt collection, and result reconciliation, normalized to serial time. The highlighted inequality gives the break-even rule, showing that splitting beats the serial reference only when $h(N) < p(1 - 1/N)$.
+
+    \notecue{Watch for}{Equation 1 compares against a purely sequential partition. Because a capable single controller already overlaps tools, production choices must benchmark against that real controller.}
+
+    \notecue{Next}{Next, Slide 8 plots Napkin Math 18.1 to show how speedup peaks under linear overhead.}
+  }
+\end{frame}
+
+\begin{frame}{Six workers minimize elapsed time here, at 2.3 times}
+  \centering
+  \safeimg[width=0.92\textwidth,height=5.1cm,keepaspectratio]{screen.pdf}\\[0.05cm]
+  \small Overhead $h(N) = 0.02\,(N-1)$: eight workers take 0.440 of the serial time, six take 0.433.
+  \mlsyscredit{Multi-Agent Coordination, Napkin Math 18.1 (\S18.2.2; hypothetical workload). Derived.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    Evaluating Equation 1 on a concrete partition shows how quickly useful fleets peak. Napkin Math 18.1 plots speedup (the reciprocal of normalized elapsed time) for parallel fraction $p = 0.80$ and linear overhead $h(N) = 0.02(N-1)$ (per-worker slope $c = 0.02$). Four workers finish in 0.460 of serial time. Speedup peaks at 6 workers, near $\sqrt{p/c} = 6.3$, cutting elapsed time to 0.433 of serial time for a 2.3$\times$ speedup. Eight workers slow back to 0.440 as overhead outweighs shrinking parallel gains. Halving overhead to 0.01 moves the peak to 9 workers and lifts speedup only to 2.7$\times$. Only shrinking the serial fraction moves the 5$\times$ ceiling.
+
+    \notecue{Watch for}{Do not misread a flat peak around the optimum as harmless. Past the peak, every extra worker spends tokens while making completion slower.}
+
+    \notecue{Next}{Next, on Slide 9, estimate whether halving coordination overhead or halving serial work buys more speedup.}
+  }
+\end{frame}
+
+\begin{frame}{Estimate: halve the overhead or the serial work?}
+  \mlsysactivity{Estimate}{2.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.44\textwidth}
+      \begin{mlsyscard}{mlsysaccent}
+        \small\textbf{Given (Checkpoint 18.1)}\\[0.05cm]
+        $p = 0.9$, $c = 0.02$, $h(N) = c(N-1)$\\[0.03cm]
+        Optimum near $\sqrt{p/c}$; ceiling $1/(1-p)$\\[0.03cm]
+        Fund one: halve $c$, or halve $1-p$.
+      \end{mlsyscard}
+    \end{column}
+    \begin{column}{0.53\textwidth}
+      \small
+      $S(N) = \dfrac{1}{(1-p) + p/N + h(N)}$\\[0.14cm]
+      \uncover<2->{Now: $\sqrt{0.9/0.02} = 6.71 \Rightarrow N{=}7$: $1/(0.10 + 0.90/7 + 0.12) = \mathbf{2.87\times}$ (cap 10$\times$)\\[0.12cm]}
+      \uncover<3->{Halve $c$: $N{=}9$, \textbf{3.57}$\times$ (cap 10$\times$)\\[0.08cm]
+      Halve serial: $N{=}7$, \textbf{3.27}$\times$ (cap \textbf{20}$\times$)\\[0.14cm]
+      \textcolor{mlsysaccent}{\textbf{Halving $c$ wins now with 2 more workers; only the serial cut raises the ceiling.}}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Multi-Agent Coordination, Checkpoint 18.1 and Exercise 1 (hypothetical inputs). Derived.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Slide 8 separated the ceiling lever from the fleet-size lever. Checkpoint 18.1 (Exercise 1) compares both investments starting from $p = 0.90$ and slope $c = 0.02$ in $h(N) = c(N-1)$. Estimate the baseline worker count, speedup, and ceiling, then compare halving overhead against halving serial work.
+
+    \notecue{Check}{At baseline, $\sqrt{0.9/0.02} = 6.71$ puts the optimum at $N = 7$ and $2.87\times$ speedup under a 10$\times$ ceiling. Halving $c$ to 0.01 wins immediate speedup, reaching 3.57$\times$ at $N = 9$, though the ceiling remains 10$\times$ and two extra workers spend tokens. Choosing the 20$\times$ ceiling automatically is tempting, yet halving serial work to $p = 0.95$ reaches only 3.27$\times$ at $N = 7$. Only cutting serial work lifts the long-term ceiling.}
+
+    \notecue{Watch for}{Funding the right lever depends on deadline urgency and per-worker token cost as well as raw speedup.}
+
+    \notecue{Teach}{Give pairs two minutes with the given card to compute both optima and ceilings before revealing the numbers.}
+
+    \notecue{Next}{Slide 10 explains the pairwise mechanism behind Slide 8's declining curve through Gunther's universal scalability law.}
+  }
+\end{frame}
+
+\begin{frame}{Past its peak, each added worker lowers capacity}
+  \begin{columns}[c]
+    \begin{column}{0.62\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.7cm,keepaspectratio]{usl.pdf}
+    \end{column}
+    \begin{column}{0.36\textwidth}
+      \uncover<2->{\small\textbf{Universal scalability law:}\\[0.05cm]
+      $\dfrac{N}{1+\sigma(N-1)+\kappa N(N-1)}$\\[0.15cm]
+      $\sigma$: work that serializes\\
+      $\kappa$: pairwise reconciliation\\[0.15cm]
+      Repair: $\sigma = 0.20$, $\kappa = 0.02$\\
+      Research: $\sigma = 0.10$, $\kappa = 0.002$}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Multi-Agent Coordination, Theorem 18.1 and Lighthouse 18.1 (stylized coefficients); Gunther 2008. Derived.}
+  \note{%
+    \mlsysnotemeta{2 min}{Optional}%
+    In 2008, Neil Gunther derived the universal scalability law from queueing models (Theorem 18.1, Lighthouse 18.1), giving the mechanism behind Slide 8's declining curve. Dividing top and bottom by $N$ yields $1/[\sigma + (1-\sigma)/N + \kappa(N-1)]$, so pairwise coherency $\kappa$ across $N(N-1)$ ordered pairs generates linear overhead beside serial contention $\sigma$ (planning and the integration queue), bending capacity down past $\sqrt{(1-\sigma)/\kappa}$. The violet repair curve ($\sigma = 0.20, \kappa = 0.02$) matches that 6-worker, 2.3$\times$ peak and runs slower than one worker from $N = 41$ onward (0.981). The green research curve ($\sigma = 0.10, \kappa = 0.002$) peaks at 21 workers and 5.5$\times$, a 3.5$\times$ wider fan-out. Cutting coherency, such as landing the interface first, shifts the repair peak right.
+
+    \notecue{Watch for}{These coefficients are stylized. In practice, fit them across small counts (1, 2, 4) and treat extrapolation as a hypothesis.}
+
+    \notecue{Teach}{Cut this slide first in a 50-minute class. When skipping it, note that pairwise reconciliation bends capacity downward past a peak, and move straight to Slide 11.}
+
+    \notecue{Next}{Slide 11 turns from capacity to spend, applying the opening 15-times token ratio across single-agent success rates.}
+  }
+\end{frame}
+
+\begin{frame}{A 3.75 times token multiple pays only on hard tasks}
+  \begin{columns}[c]
+    \begin{column}{0.53\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.2cm,keepaspectratio]{breakeven.pdf}
+    \end{column}
+    \begin{column}{0.44\textwidth}
+      \small Cost per accepted task, delegated over single:\\[0.05cm]
+      {\normalsize $m \cdot \dfrac{p_{\text{single}}}{p_{\text{multi}}}$}, \quad $m = 15/4 = 3.75$\\[0.2cm]
+      \begin{logblock}[7]
+        For economic viability, multi-agent systems require tasks where the value of the task is high enough to pay for the increased performance.
+      \end{logblock}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Multi-Agent Coordination, Napkin Math 18.6 (\S18.9.2). Excerpt: Hadfield et al., Anthropic Engineering, 2025. Derived.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Elapsed speedup is only half the decision, because added workers also multiply token spend. Using Slide 2's 15-times ratio, Napkin Math 18.6 plots where delegated cost per accepted task equals a single agent's. Under token-proportional spend, delegated-to-single cost per accepted task equals $m \cdot p_{\text{single}}/p_{\text{multi}}$, with $m = 15/4 = 3.75$. Breaking even requires $p_{\text{multi}} = 3.75\,p_{\text{single}}$, hitting $p_{\text{multi}} = 100\%$ at $p_{\text{single}} = 26.7\%$. To the right of 26.7 percent, delegation cannot win on token cost. For example, a single agent already accepting 60 percent of migrations would demand 225 percent delegated acceptance. In that shaded region, delegation can be justified only by deadline or coverage value, matching Hadfield et al.'s quote. Lecture 19 generalizes this ratio across full task cohorts.
+
+    \notecue{Watch for}{The 4$\times$ and 15$\times$ multiples describe one reported research system. Measure your own workload's token ratio before sizing a fleet.}
+
+    \notecue{Next}{Slide 12 defines the matched single-controller benchmark required to validate any multi-agent split.}
+  }
+\end{frame}
+
+\begin{frame}{A matched baseline gives one controller the same budget}
+  \centering
+  \safeimg[width=0.92\textwidth,height=4.35cm,keepaspectratio]{matched.pdf}\\[0.06cm]
+  {\footnotesize Read accepted rate, elapsed time, and cost per accepted task together against a matched single controller.}\\[0.04cm]
+  {\footnotesize\textcolor{midgray}{Real baseline: Agentless (Xia et al., 2024) solved 27--32\% on SWE-bench Lite at \$0.34--\$0.70/issue.}}
+  \mlsyscredit{Multi-Agent Coordination, \S18.9.1 and \S18.9.2; Xia et al. 2024 (Agentless, arXiv 2407.01489).}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    A break-even curve still relies on real numbers from a fair trial. Extending Lecture 13's matched-budget evaluation gives one capable controller the same task sample, fixtures, evidence access, budget, and model and tool concurrency limits. Forcing it to run tools serially measures that handicap rather than delegation. Simple baselines set a high bar. Agentless (Xia et al., 2024) solved 27 to 32 percent on SWE-bench Lite for \$0.34 to \$0.70 per issue. Score integrated tasks end to end, keep timeouts and unknown verdicts in the denominator, and report running tasks as latency lower bounds, since median accepted latency hides slow failures. Segment 1 thus shows that serial work sets the ceiling, overhead sets fleet size, and a matched trial decides before the runtime coordinates any split.
+
+    \notecue{Watch for}{If the multi-agent system also upgrades prompts or models, isolate delegation with an ablation that changes only the split.}
+
+    \notecue{Next}{Slide 13 opens Segment 2 on the runtime structures needed once a split passes that screen.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: STRUCTURE
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Once a split earns its cost, Segment 2 answers which structures the runtime must keep separate, untangling the three graphs a split creates and placing spawning, restarts, and handoffs under runtime control.
+
+  \notecue{Next}{Slide 14 maps the authentication migration onto three separate graphs for dependencies, messages, and ownership.}
+}
+\mlsysdivider{Which structures must the runtime keep separate?}{Multi-Agent Coordination, \S18.3 and \S18.4}
+\section{Structure}
+
+\begin{frame}{Dependencies, messages, and ownership are three graphs}
+  \centering
+  \mlsyssteps[width=0.94\textwidth,height=5.4cm,keepaspectratio]{structures_step}{3}
+  \mlsyscredit{Multi-Agent Coordination, \S18.3 (S supervisor, I interface worker, C caller worker, T test container).}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Routing every worker through one supervisor does not erase dependencies between their edits or clarify who cleans up their containers. On the same nodes of migration\_task\_01, the runtime must keep three graphs separate. First, the dependency graph records causal precedence, where the caller patch depends on the interface change and tests depend on the caller patch. Second, the communication topology records message routes. Both workers message only supervisor S and never message each other, yet the dependency edge between them still holds. Third, the supervision tree records lifecycle ownership, where S owns both workers and caller C owns test container T.
+
+    \notecue{Watch for}{Treating the message graph as the dependency graph publishes caller patches against stale interfaces, while treating it as ownership leaks orphaned containers on cancel.}
+
+    \notecue{Next}{Slide 15 examines real group-chat framework code to contrast broadcast cost against hub-and-spoke supervision.}
+  }
+\end{frame}
+
+\begin{frame}{A group chat sends every message to every other agent}
+  \begin{columns}[c]
+    \begin{column}{0.52\textwidth}
+      \begin{mlsyscard}{midgray}
+      \begin{logblock}[9.5]
+        \# broadcast the message to all agents\\
+        \# except the speaker\\
+        for agent in groupchat.agents:\\
+        \ind{4}if agent != speaker:\\
+        \ind{8}\textcolor{figred}{\textbf{self.send(message, agent, ...)}}
+      \end{logblock}
+      \end{mlsyscard}
+      \vspace{-0.1cm}\centering
+      \begin{tikzpicture}[every node/.style={circle, draw=figred, fill=figred!10, line width=0.9pt, minimum size=0.3cm, inner sep=0pt}]
+        \foreach \i in {0,...,4} {\node (a\i) at ({90+72*\i}:0.62) {};}
+        \foreach \i in {0,...,4} {\foreach \j in {0,...,4} {\ifnum\i<\j \draw[figred, line width=0.8pt] (a\i) -- (a\j);\fi}}
+        \node[draw=none, fill=none, font=\footnotesize, text=figred] at (0,-0.95) {group chat: $N(N-1)$};
+        \begin{scope}[xshift=3.2cm]
+          \node[draw=mlsysaccent, fill=mlsysaccent!15, minimum size=0.4cm] (s) at (0,0) {};
+          \foreach \i in {0,...,4} {\node[draw=mlsysaccent, fill=mlsysaccent!8] (b\i) at ({90+72*\i}:0.62) {}; \draw[mlsysaccent, line width=0.8pt] (s) -- (b\i);}
+          \node[draw=none, fill=none, font=\footnotesize, text=mlsysaccent] at (0,-0.95) {supervisor: $2N$};
+        \end{scope}
+      \end{tikzpicture}
+    \end{column}
+    \begin{column}{0.45\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.8cm,keepaspectratio]{mesh.pdf}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{microsoft/autogen, branch 0.2 (commit c631b34), autogen/agentchat/groupchat.py, GroupChatManager.run\_chat, lines 1158 to 1165, excerpt. Delivery counts: Multi-Agent Coordination, \S18.3.1.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Optional}%
+    Keeping the communication topology explicit also exposes how message patterns drive token cost. In Microsoft's AutoGen 0.2, an open conversational framework coordinating role-playing agents, the groupchat.py loop broadcasts every speaker's message to all peers. When each of $N$ agents speaks once per round, group chat sends $N(N-1)$ deliveries against $2N$ for a supervisor sending one envelope and collecting one receipt per worker. At $N = 8$, that is 56 deliveries versus 16, or $(N-1)/2$ times more. Because each agent appends received messages to its prompt, ingested tokens scale as $N^{2}$ per round and compound further via Lecture 2's append-only resend. Reserve group chat for cases where every agent needs every message.
+
+    \notecue{Watch for}{Message count is not token count. Verbose receipts or polling can still exhaust a supervisor's context.}
+
+    \notecue{Teach}{In a 50-minute class, skip this slide. Note that group-chat broadcasts scale as $N(N-1)$ against $2N$ for a supervisor, then move straight to Slide 16.}
+
+    \notecue{Next}{Slide 16 turns to the dependency graph, diagnosing which node speeds up a 4-slot schedule.}
+  }
+\end{frame}
+
+\begin{frame}{Diagnose: which node should the team speed up?}
+  \mlsysactivity{Diagnose}{2.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.62\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=4.6cm,keepaspectratio]{gantt_step}{2}
+    \end{column}
+    \begin{column}{0.35\textwidth}
+      \small Completion time $\ge \max\!\left(\dfrac{W}{N},\ L\right)$\\[0.05cm]
+      $W$: total slot work, 275 s\\
+      $L$: longest dependency chain\\[0.15cm]
+      Drop v6 entirely, or cut v5 by 20 s?\\[0.1cm]
+      \uncover<2->{\textbf{v5}: 174.5 to \textbf{154.5} s.\\ v6: no change; 26.5 s of slack.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Multi-Agent Coordination, Napkin Math 18.2 and Checkpoint 18.1 (illustrative durations). Derived.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    The dependency graph bounds completion on $N$ interchangeable slots from below by $\max(W/N, L)$, the larger of work per slot and Lecture 14's critical path (longest chain). In Napkin Math 18.2 (Checkpoint 18.1), 7 nodes totaling $W = 275\text{ s}$ on 4 slots give a 68.75 s work bound. After $v_1$, $v_5$ waits on $v_2$ and $v_3$ while $v_6$ follows $v_4$, before $v_7$ integrates. At most 3 slots run together, leaving the fourth idle so a fifth buys nothing; critical path $v_1 \to (v_2\text{ or }v_3) \to v_5 \to v_7 = 174.5\text{ s}$ dominates at 1.58$\times$ over serial. Drop $v_6$ or cut $v_5$ by 20 s?
+
+    \notecue{Check}{Cut $v_5$ by 20 s to reach 154.5 s on critical path $L$. Dropping $v_6$ is tempting, yet saves 0 s because $v_4 \to v_6$ holds 26.5 s of slack; cutting $v_2$ alone buys nothing while $v_3$ ties it.}
+
+    \notecue{Watch for}{This bound assumes fixed durations; Lecture 14 measures real critical paths from traces where queueing and retries push completion past both bounds.}
+
+    \notecue{Teach}{Give pairs two minutes to choose between $v_6$ and $v_5$ before revealing.}
+
+    \notecue{Next}{Slide 17 shows why dynamic fan-out needs runtime admission rather than prompt advice.}
+  }
+\end{frame}
+
+\begin{frame}{The runtime decides how many children may run}
+  \begin{columns}[c]
+    \begin{column}{0.44\textwidth}
+      \begin{logblock}[7.2]
+        Early agents made errors like spawning 50 subagents for simple queries, scouring the web endlessly for nonexistent sources, and distracting each other with excessive updates.
+      \end{logblock}
+      \vspace{0.2cm}
+      \small Their fix was a prompt rule: one agent for a simple fact, more for open-ended work.\\[0.15cm]
+      \textcolor{mlsysaccent}{\textbf{Only an admission check enforces the bound.}}
+    \end{column}
+    \begin{column}{0.53\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.0cm,keepaspectratio]{bounds.pdf}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Excerpt: Hadfield et al., Anthropic Engineering, 2025. Multi-Agent Coordination, War Story 18.1 and \S18.3.3.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Slide 16 analyzed a fixed dependency graph, yet open-ended agents often spawn children dynamically at runtime. In War Story 18.1, Hadfield et al. report that early research agents spawned 50 subagents on simple queries. Prompt heuristics helped, yet only runtime admission enforces hard bounds across four separate axes, namely breadth (children per parent), concurrent slots, delegation depth, and deadline. A shallow tree can still explode through breadth, and a concurrency cap still permits endless serial chains. Alongside those limits, Lecture 10's bounded-liability admission reserves each child's maximum spend atomically before launch so concurrent siblings cannot each claim the same remaining balance, which Slide 34 calculates.
+
+    \notecue{Next}{Slide 18 introduces Erlang-style supervision strategies and restart intensity limits for failing child workers.}
+  }
+\end{frame}
+
+\begin{frame}{A supervisor restarts children under a declared policy}
+  \begin{columns}[c]
+    \begin{column}{0.33\textwidth}
+      \centering\safeimg[width=\linewidth,height=2.7cm,keepaspectratio]{armstrong.jpg}\\[0.1cm]
+      {\footnotesize\raggedright Joe Armstrong, a designer of Erlang, 2009. Too many restarts in a period: the supervisor stops and escalates.\par}
+      \vspace{0.15cm}
+      \begin{logblock}[8.5]strategy => one\_for\_one,\\intensity => 1, period => 5\end{logblock}
+    \end{column}
+    \begin{column}{0.64\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.6cm,keepaspectratio]{blast.pdf}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Erlang/OTP 29 documentation, supervisor principles page (erlang.org/doc/system/sup\_princ.html), SupFlags excerpt. Photo: Yareeh, CC BY 2.0, Wikimedia Commons. Multi-Agent Coordination, \S18.3.4.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    Once the runtime admits children, the supervision tree governs recovery when one fails. Erlang and its Open Telecom Platform (OTP) grew from a 1981 telephone-switching research program at Ericsson, where Joe Armstrong formalized supervision trees so failing processes crash cleanly while a supervisor restores known-good state. The OTP 29 snippet sets strategy one\_for\_one, intensity 1, and period 5. Under one\_for\_one, only the failed child restarts, fitting independent web searches. Under one\_for\_all, coupled siblings restart together, fitting interface and caller workers when an interface revision invalidates caller progress. Exceeding intensity 1 in 5 seconds stops the group and escalates to the parent. For agents, restart from recorded inputs under a fresh budget reservation rather than inheriting a confused context.
+
+    \notecue{Next}{Slide 19 specifies typed task envelopes and runtime-verified receipts that replace prose handoffs.}
+  }
+\end{frame}
+
+\begin{frame}{An envelope scopes the child; a receipt separates claims}
+  \centering
+  \begin{tikzpicture}[font=\footnotesize, >=Stealth]
+    \node[draw=mlsysaccent, fill=mlsysaccent!10, rounded corners=3pt, minimum width=2.2cm, minimum height=0.72cm, line width=0.9pt] (sup) at (1.1,0) {\textbf{Supervisor}};
+    \node[draw=figorange, fill=figorange!12, rounded corners=3pt, minimum width=2.0cm, minimum height=0.72cm, line width=0.9pt] (wrk) at (6.0,0) {\textbf{Worker}};
+    \node[draw=figgreen, fill=figgreen!10, rounded corners=3pt, minimum width=2.2cm, minimum height=0.72cm, line width=0.9pt] (rt) at (10.9,0) {\textbf{Runtime}};
+    \draw[->, line width=1.1pt, mlsysaccent] (sup.east) -- node[above=1pt]{\textbf{Envelope}} node[below=1pt]{grant + reserve} (wrk.west);
+    \draw[->, line width=1.1pt, figgreen] (wrk.east) -- node[above=1pt]{\textbf{Receipt}} node[below=1pt]{\textcolor{figgreen}{evidence} \textbar{} \textcolor{figred}{claims}} (rt.west);
+  \end{tikzpicture}\par\vspace{0.18cm}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \begin{mlsyscard}{mlsysaccent}
+      \begin{logblock}[9]
+        "task\_id": "worker\_caller\_01",\\
+        "authority": \{"grant\_ref": ...\},\\
+        "budget": \{"reservation\_ref": ...\},\\
+        "completion": \{"required\_evidence": ...\}
+      \end{logblock}
+      \end{mlsyscard}\par\vspace{0.05cm}
+      {\footnotesize Runtime resolves refs; child cannot widen scope.}
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      \begin{mlsyscard}{figgreen}
+      \begin{logblock}[9]
+        \textcolor{figgreen}{"runtime": \{"candidate\_ref": ...,}\\
+        \ind{12}\textcolor{figgreen}{"check\_report\_ref": ...\}}
+      \end{logblock}
+      \end{mlsyscard}\par\vspace{0.06cm}
+      \begin{mlsyscard}{figred}
+      \begin{logblock}[9]
+        \textcolor{figred}{"worker\_claims": \{"summary":}\\
+        \ind{2}\textcolor{figred}{"Updated designated callers."\}}
+      \end{logblock}
+      \end{mlsyscard}\par\vspace{0.05cm}
+      {\footnotesize \textcolor{figgreen}{Green}: runtime evidence. \textcolor{figred}{Red}: unverified claim.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Multi-Agent Coordination, Listings 1 and 2 (\S18.4); fields and values elided (...).}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Graphs and supervision govern who runs, yet prose handoffs such as ``update the callers'' leave interface version, editable paths, budget, and acceptance criteria undefined. On the left, Listing 1 shows the typed envelope whose references the runtime resolves before dispatch, binding a pinned repository snapshot, an attenuated (narrowed) scratch grant withholding publication, an atomic reservation, a dispatch ID tied to Lecture 11's durable intent, and an 8,192-byte receipt cap. In Napkin Math 18.3, copying a 48,000-token slice to six children costs 288,000 tokens, whereas passing a 350-token reference plus 3,600 tokens of reads per child totals 23,700 tokens across all six, a 12.2$\times$ saving while each child reads under 47,650 tokens. On the right, Listing 2 splits the receipt into green runtime-written evidence (diff, observed dependencies, check report, spend) and red unverified worker\_claims, marking missing evidence as evidence\_unavailable. Segment 2 thus separates the three graphs, enforces runtime admission, and puts typed contracts on every handoff, leaving concurrent integration unchecked.
+
+    \notecue{Next}{Slide 20 opens Segment 3 on why two clean, conflict-free patches can still break the integrated build.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: MERGING
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  With typed envelopes in place, both migration workers finish their patches cleanly. Segment 3 examines why conflict-free textual merges still fail and how publication validates exact candidates.
+
+  \notecue{Next}{Next, on Slide 21, predict whether merging two disjoint-file edits is semantically safe.}
+}
+\mlsysdivider{Why can two clean patches still break the build?}{Multi-Agent Coordination, \S18.5}
+\section{Merging}
+
+\begin{frame}{Predict: is a conflict-free merge across files safe?}
+  \mlsysactivity{Predict}{2.5 min}
+  \centering
+  \mlsyssteps[width=0.94\textwidth,height=5.0cm,keepaspectratio]{merge_step}{3}\\[0.1cm]
+  \small Both workers start at \op{repo\_base\_01}. The interface lands first. The caller edits other files.
+  \mlsyscredit{Multi-Agent Coordination, \S18.5, figure 3, and Table 4 (simplified: foo stands for the interface).}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Follow the authentication migration merge across three stages. Both workers start from repo\_base\_01, where foo takes one argument, and the caller worker emits calls to foo(a). Next, the interface worker's patch lands as repo\_head\_02, changing foo to two arguments. Because the caller edits separate files, predict whether merging the caller's patch is safe.
+
+    \notecue{Check}{The answer is no. A tempting answer is yes, because disjoint files guarantee no line collisions during a three-way textual merge (combining two branches against their shared base file by file). That merge reports zero conflicts, yet it produces broken code calling a nonexistent function signature. Disjoint files prove only the absence of line collisions, never compatible behavior, refuting the fallacy that a clean merge implies compatible changes.}
+
+    \notecue{Watch for}{Version control emits no warning here. Only recorded dependencies and a check on the exact merged candidate catch the break.}
+
+    \notecue{Teach}{Give one minute to vote yes or no before revealing the merged result.}
+
+    \notecue{Next}{Slide 22 computes the birthday-bound collision rate showing why workers need isolated workspaces.}
+  }
+\end{frame}
+
+\begin{frame}{Shared writes pass even odds at five workers}
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.3cm,keepaspectratio]{birthday.pdf}
+    \end{column}
+    \begin{column}{0.41\textwidth}
+      \small $\Pr(\text{no shared write}) \approx \exp\!\left(-\dfrac{N(N-1)w^2}{2F}\right)$\\[0.1cm]
+      $F$ files, $w$ written by each of $N$ workers\\[0.2cm]
+      As in the birthday problem, pairs grow as $N^2$.\\[0.15cm]
+      \textcolor{mlsysaccent}{\textbf{Give every worker its own workspace.}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Multi-Agent Coordination, equation 4 (\S18.5.1; hypothetical repository, uniform writes). Exact products derived.}
+  \note{%
+    \mlsysnotemeta{2 min}{Optional}%
+    Slide 21 assumed separate branches, because sharing one directory fails even sooner. Equation 4 generalizes the birthday problem, where collisions arrive early as pair counts grow quadratically, to $N$ workers each writing $w = 10$ random files in a 1,000-file repository. Shared-write odds climb from 9.6 percent at $N = 2$ to 63.9 percent at $N = 5$, and 94.4 percent at $N = 8$. In Checkpoint 18.2, 2,000 files still pass even odds at $N = 6$, and real edits cluster on manifests and configs. One shared directory invites lost updates (silently overwritten edits), torn test reads (tests reading incoherent mid-edit state across files), and index lock contention (Git lock collisions), so isolate every worker.
+
+    \notecue{Watch for}{The flip side at $N = 2$ is that 90.4 percent of pairs touch disjoint files and merge cleanly, hiding Slide 21's semantic break.}
+
+    \notecue{Teach}{In a 50-minute class, skip this slide. Note that shared workspaces collide quickly as workers grow, and move straight to Slide 23.}
+
+    \notecue{Next}{Slide 23 sets out the four-step optimistic concurrency control protocol for validating and publishing merges.}
+  }
+\end{frame}
+
+\begin{frame}{Publication checks the exact candidate, then compares and swaps}
+  \begin{columns}[c]
+    \begin{column}{0.50\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{worktrees.pdf}\\[0.1cm]
+      \begin{logblock}[8.5]\centering git update-ref refs/heads/master\\{}<new-oid> <old-oid>\end{logblock}
+    \end{column}
+    \begin{column}{0.47\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=5.4cm,keepaspectratio]{gate_step}{4}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Git docs: git-worktree and git-update-ref; Multi-Agent Coordination, \S18.5.2, Listing 3 (Explore: OCC Worktrees on mlsysbook.ai).}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    To catch broken merges without locking the repository, guarded publication extends Lecture 10's optimistic concurrency control (OCC; Kung and Robinson, 1981), working privately, validating before changing shared state, and committing atomically. Git pairs linked worktrees (git-worktree, separate directories sharing one object store, or Lecture 8 copy-on-write workspaces) with Lecture 6's atomic compare-and-swap via git update-ref on new and expected old object IDs (commit hashes, shown as oid). Publication runs four stages. First, check receipt dependencies between base and current head, treating an empty record as unknown and revalidating. Second, build the exact merge candidate. Third, run sealed checks on that candidate hash under Lecture 13 grader isolation, since worker-branch passes prove nothing about the merge. Fourth, compare-and-swap only while head matches and the grant stays live; if head moved, revalidate from step one, and on timeout, query the log first. Non-mergeable assets such as live databases instead need exclusive leases with Lecture 11 fencing tokens. Segment 3 thus secures structural and dependency consistency, yet guarded publication does not establish semantic correctness.
+
+    \notecue{Next}{Slide 24 opens Segment 4 to ask what majority agreement among large language model (LLM) reviewers proves.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: REVIEWERS
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Publication checks guard the merge, yet teams often ask five reviewer agents to vote on correctness. Segment 4 measures what correlated agreement can and cannot prove.
+
+  \notecue{Next}{Slide 25 starts with why NASA flew four voting primary computers plus a fifth independently coded backup on the Space Shuttle.}
+}
+\mlsysdivider{What does agreement among reviewers prove?}{Multi-Agent Coordination, \S18.6}
+\section{Reviewers}
+
+\begin{frame}{The Shuttle's four computers voted; a fifth ran other code}
+  \begin{columns}[c]
+    \begin{column}{0.45\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.6cm,keepaspectratio]{shuttle_gpc.jpg}\\[0.04cm]
+      {\footnotesize Space Shuttle general purpose computer units}
+    \end{column}
+    \begin{column}{0.52\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{shuttle_vote.pdf}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: NASA, public domain, Wikimedia Commons. Spector and Gifford, ``The Space Shuttle Primary Computer System,'' CACM 27(9), 1984; Tomayko, \emph{Computers in Spaceflight}, NASA CR-182505, 1988, Box 4-5.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Majority voting earns its reputation from hardware faults that occur independently. NASA's Space Shuttle flew four identical primary computers running identical Primary Avionics Software System (PASS) code in lockstep and voting on outputs (Spector and Gifford, 1984), masking physical radiation or wear faults. Yet NASA refused to trust identical copies against software bugs, funding a fifth backup computer whose flight software was written independently by Rockwell, a separate team (Tomayko, 1988). The 1785 Condorcet jury theorem proves that when independent voters are each right more than half the time, majority accuracy approaches certainty as voters grow, and von Neumann's majority organs (redundant voting circuits) rely on the same independence. Software breaks that premise. Knight and Leveson (1986) found coincident bugs across 27 independently written programs far more often than independence allowed. Five reviewer agents from one model family reading the same patch mirror four identical computers, not independent verification.
+
+    \notecue{Next}{Slide 26 examines 2025 International Conference on Machine Learning (ICML) measurements showing how strongly different LLMs share the same mistakes.}
+  }
+\end{frame}
+
+\begin{frame}{Different language models often make the same mistake}
+  \begin{columns}[c]
+    \begin{column}{0.55\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.8cm,keepaspectratio]{kim.pdf}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \small 71 models on 14,042 multiple-choice questions.\\[0.15cm]
+      When two models both answer wrong, they pick the \textbf{same} wrong answer about 60\% of the time.\\[0.15cm]
+      Larger, more accurate models agree on errors more.
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Kim, Garg, Peng, and Garg, ``Correlated Errors in Large Language Models,'' ICML 2025, arXiv 2506.07962 (HELM leaderboard; random baseline 1 in 3).}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    The software finding raises an empirical question for agents, namely how strongly different language models share errors. Kim, Garg, Peng, and Garg (ICML 2025) measured that overlap across 71 language models on 14,042 multiple-choice questions from the HELM multi-model evaluation leaderboard. Whenever two models both answered a question wrong, random selection among three wrong choices predicts agreement one third of the time, yet measured agreement averaged about 60 percent. Same-provider and same-base models correlated even higher. Larger, more accurate models also agreed on errors more even across competing vendors, so a multi-vendor reviewer panel still yields far less error reduction than assuming independent reviewer errors promises.
+
+    \notecue{Watch for}{Benchmark error agreement is distinct from code-review false-approval correlation, which teams must measure on their own known-invalid candidates.}
+
+    \notecue{Next}{Slide 27 models how shared candidate difficulty puts a hard floor under majority-vote error rates.}
+  }
+\end{frame}
+
+\begin{frame}{Shared difficulty puts a floor under majority error}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=4.5cm,keepaspectratio]{floor_step}{2}\\[0.05cm]
+  \small Unanimous false approval (5): $0.2^5 = \mathbf{0.032\%}$ independent; \uncover<2->{\textbf{3.92\%} correlated ($\text{Beta}(0.3,1.2),\ \rho{=}0.40$).}
+  \mlsyscredit{Multi-Agent Coordination, Napkin Math 18.4 and figure 4 (\S18.6.1; beta-binomial model, illustrative). Derived.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    To see what shared error costs a voting panel, Napkin Math 18.4 models reviewers that each falsely approve 20 percent of known-invalid candidates. Under independent errors, a 5-reviewer majority drops false approval to 5.79 percent, 15 reviewers drop it to 0.42 percent, and 5 unanimous reviewers reach $0.2^{5} = 0.032\%$. The plot then models shared task difficulty by drawing each candidate's false-approval propensity from a $\text{Beta}(0.3, 1.2)$ prior (yielding a beta-binomial mixture with marginal rate 0.20 and pairwise correlation $\rho = 0.40$). Under that mixture, a 5-reviewer majority stalls at 16.68 percent, and 15 reviewers stay at 15.6 percent, tripling spend for one point because candidates whose propensity exceeds 0.5 set a 15.0 percent floor. Meanwhile, 5-unanimous leaps 122$\times$ to 3.92 percent as correlation pushes outcomes to extremes.
+
+    \notecue{Watch for}{Correlated errors break Lecture 1's Byzantine fault-tolerance assumption (tolerating arbitrary faults only while fewer than one-third fail) regardless of replica count.}
+
+    \notecue{Next}{On Slide 28, decide whether adding ten more reviewers or one protected integration test buys better evidence.}
+  }
+\end{frame}
+
+\begin{frame}{Vote: ten more reviewers, or one protected test?}
+  \mlsysactivity{Vote}{2.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.55\textwidth}
+      \small Five reviewers: 16.68\% majority false approval; the floor is 15.0\%.\\[0.2cm]
+      \choice{A}{add ten reviewers of the same kind}\\[0.08cm]
+      \answerat{2}{B}{add one protected integration test}\\[0.08cm]
+      \choice{C}{require unanimity instead of a majority}\\[0.25cm]
+      \uncover<2->{\footnotesize Ten more lower it about one point. Unanimity still fails 3.92\% of the time. A test that runs the merged caller against the new interface checks a fact no reviewer supplies.}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \uncover<3->{\footnotesize
+      \begin{tabular}{@{}P{2.2cm}P{3.4cm}@{}}\toprule
+        \textbf{Evidence} & \textbf{What it grants}\\\midrule
+        Reviewer approval & a signal; no authority\\[0.03cm]
+        Protected test & one property of one candidate hash\\[0.03cm]
+        Publication grant & permission to publish, from the control plane\\\bottomrule
+      \end{tabular}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Multi-Agent Coordination, Checkpoint 18.2, \S18.6.2, and Fallacy 3 (\S18.10). Derived.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Checkpoint 18.2 and Fallacy 3 test where to spend review budget when five correlated reviewers sit near a 15.0 percent floor (A, B, or C). The table separates three artifacts. Reviewer approval grants no authority, a protected test certifies one property of one candidate hash under Lecture 13 isolation, and the control plane (the authoritative runtime layer) holds publication authority.
+
+    \notecue{Check}{The answer is B, one protected integration test. Option A is tempting, yet ten more reviewers trim barely one point toward the 15.0 percent floor at 3$\times$ cost. Option C still fails 3.92 percent while rejecting good patches. Five reviewers assuming the old interface act as one observation, whereas a test supplies a fact they cannot fabricate. Segment 4's lesson is to buy a different check.}
+
+    \notecue{Watch for}{Tests remain bounded by coverage and stay valid only while protected from worker edits.}
+
+    \notecue{Teach}{Run peer instruction on A, B, and C. Vote, discuss one minute with a neighbor, and revote before revealing B and the table.}
+
+    \notecue{Next}{Slide 29 opens Segment 5 on bounding work that remains in flight across a delegation tree.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: IN FLIGHT
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Protected checks guard what merges, yet running children continue consuming resources until they finish or stop. Segment 5 answers what bounds work still in flight across a delegation tree, covering tail deadlines, credit queues, subtree cancellation, attenuated authority, and atomic budgets.
+
+  \notecue{Next}{On Slide 30, decide whether an 8-worker fan-out finishes on time when each worker hits its deadline 90 percent of the time.}
+}
+\mlsysdivider{What bounds the work still in flight?}{Multi-Agent Coordination, \S18.7 and \S18.8}
+\section{In flight}
+
+\begin{frame}{Vote: at 90\% on-time per worker, is the fan-out on time?}
+  \mlsysactivity{Vote}{2.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.50\textwidth}
+      \centering\uncover<2->{\safeimg[width=\textwidth,height=5.0cm,keepaspectratio]{barrier.pdf}}
+    \end{column}
+    \begin{column}{0.47\textwidth}
+      \small\textbf{Fan-out completion contract:} eight workers must finish by the deadline.\\[0.1cm]
+      \uncover<2->{All-results barrier: $0.9^{8}$ = \textbf{43.05\%}.\\
+      $k$-of-$N$ (any 6 of 8 interchangeable): \textbf{96.19\%}.\\[0.15cm]}
+      {\footnotesize\textbf{A real fan-out service (latency, ms)}}\\[0.03cm]
+      \footnotesize
+      \begin{tabular}{@{}lrr@{}}\toprule
+        & \textbf{median} & \textbf{99th}\\\midrule
+        one random leaf & 1 & 10\\
+        all leaves & 40 & 140\\\bottomrule
+      \end{tabular}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Dean and Barroso, ``The Tail at Scale,'' CACM 56(2), 2013, Table 1 (a Google service, measured at the root). Multi-Agent Coordination, Napkin Math 18.5. Derived.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Waiting for every child lets the slowest straggler set completion, mirroring Lecture 1's horizon compounding (Napkin Math 18.5). Decide true or false whether eight workers, each 90 percent on time, usually meet an all-results barrier. On a Google fan-out service, Dean and Barroso (2013, Table 1) measured 99th-percentile latency rising from 10 ms for one leaf to 140 ms for all leaves, while hedged requests (duplicates sent if still pending after 10 ms) cut 99.9th-percentile 1,000-key fetches from 1,800 to 74 ms for 2 percent extra load.
+
+    \notecue{Check}{The answer is false. True is tempting because 90 percent sounds reliable, yet the slowest worker sets completion. Multiplying gives $0.9^{8} = 43.05\%$, below even odds at 7 workers. A $k$-of-$N$ rule (any 6 of 8) recovers 96.19 percent only for interchangeable results, not our migration needing both interface and caller patches.}
+
+    \notecue{Watch for}{Hedging a mutating call retries before the first attempt settles, which Lecture 7's settlement-before-retry rule forbids unless both share one deduplicated operation ID.}
+
+    \notecue{Teach}{Take a true-or-false vote before revealing the plot.}
+
+    \notecue{Next}{Slide 31 introduces credit windows so fast producers cannot drown slow reviewers in stale work.}
+  }
+\end{frame}
+
+\begin{frame}{A credit window caps the queue and its staleness}
+  \begin{columns}[c]
+    \begin{column}{0.37\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.4cm,keepaspectratio]{kanban2.jpg}\\[0.04cm]
+      {\footnotesize A kanban board: each column holds at most its limit}
+    \end{column}
+    \begin{column}{0.60\textwidth}
+      \small Producer: 5 diffs/s. Reviewer: 500 tokens at 40 tokens/s, $\mu =$ \textbf{0.08}/s.\\[0.1cm]
+      \centering\safeimg[width=\textwidth,height=3.0cm,keepaspectratio]{credit.pdf}\\[0.05cm]
+      \raggedright\footnotesize Free + outstanding credits $= W$. Little's law: residence $\approx W/\mu$.
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Board: Dr Ian Mitchell, CC BY-SA 2.5, Wikimedia Commons. Multi-Agent Coordination, \S18.7.4 (hypothetical rates). Derived.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    Fan-out also creates rate mismatches between fast producers and slow model consumers. Consider a producer emitting 5 diffs per second while a reviewer writes 500-token critiques at 40 tokens per second, a service rate $\mu = 0.08$ diffs/s. Over ten unbounded minutes, 2,952 diffs pile up, waiting 10.2 hours while the repository changes underneath them, recreating the stale observations that Lecture 4's context invalidation guards against. Per-agent token caps do nothing because each diff is cheap. A credit window, mirroring factory kanban limits and Lecture 15's collection credits, holds free plus outstanding credits $= W$ and applies backpressure by pausing the producer when credits run out. By Lecture 5's Little's law, a saturated window of $W = 8$ bounds mean residence to $W/\mu = 8/0.08 = 100\text{ s}$, and staying under one minute takes $W = 4$.
+
+    \notecue{Watch for}{Cancellation, status, and settlement messages must bypass data credits so a full window never deadlocks control signals.}
+
+    \notecue{Next}{Slide 32 shows how generation counters cancel an entire subtree at admission while in-flight effects still settle.}
+  }
+\end{frame}
+
+\begin{frame}{Cancellation closes admission; admitted work must still settle}
+  \centering
+  \mlsyssteps[width=0.94\textwidth,height=5.7cm,keepaspectratio]{cancel_step}{3}
+  \mlsyscredit{Multi-Agent Coordination, \S18.7.1, \S18.8.2, and Tables 7 and 8.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    When a supervisor aborts a task or hits a deadline, subtree cancellation separates stopping new admissions from settling admitted effects. Initially, every grant binds to every ancestor's generation counter (migration task generation 7), while the interface worker's test job is already admitted at the gateway (the enforcement point mediating external calls). Canceling the task advances generation to 8. Because the gateway checks every ancestor's generation at admission, the caller's next call rejects immediately even before the worker hears of cancellation. The already-admitted test stays owned with its operation ID and reservation until settled, applying Lecture 10's settlement rule across trees and Lecture 12's cleanup graph under separate admin credentials. That refutes freeing reservations at cancel request, as Slide 36 shows when failed and canceled work costs \$6 of \$18.
+
+    \notecue{Watch for}{A partitioned remote gateway must fail closed (deny admissions) or declare a bounded stale-policy window, the maximum interval a cached policy may still admit a revoked grant.}
+
+    \notecue{Next}{Slide 33 enforces hop-by-hop authority attenuation and partitioned budgets across the delegation tree.}
+  }
+\end{frame}
+
+\begin{frame}{Each hop narrows authority; allowances are reserved}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=4.65cm,keepaspectratio]{atten_step}{2}\\[0.05cm]
+  \small Child grant $\subseteq$ parent grant. Permissions can be shared; money and tokens are partitioned.
+  \mlsyscredit{Multi-Agent Coordination, \S18.8.1 and Exercise 7 (allowances); Saltzer and Schroeder 1975; Birgisson et al. 2014.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Generation counters revoke a tree, while attenuated delegation bounds what active descendants may do at each hop. Extending Lecture 8's capability grants and least privilege (Saltzer and Schroeder, 1975), runtimes can enforce narrowing with Lecture 8's macaroons (Birgisson et al., 2014, chained-caveat tokens that let a holder append restrictions via a keyed hash chain it cannot unwind). Down the tree, permissions narrow from root (read, edit, publish) to caller (edit callers) to inspection child (read one file), while budgets partition because every dollar spends once; Slide 34 computes how the root allowance splits, and the inspection child draws from its caller's share. The runtime also blocks a Lecture 7 confused deputy, where a privileged runtime is steered to misuse authority for a lower-privilege requester. If the inspection child claims the root as parent to grab publication rights, the runtime resolves authority strictly from runtime-assigned lineage. Any worker needing publication escalates to the task owner bound to the exact candidate hash under Lecture 9 action-bound approval, rechecked against lineage at dispatch.
+
+    \notecue{Next}{On Slide 34, allocate a \$50 root budget across three concurrent children requesting \$20 each.}
+  }
+\end{frame}
+
+\begin{frame}{Estimate: three children each ask for \$20}
+  \mlsysactivity{Estimate}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.44\textwidth}
+      \begin{mlsyscard}{mlsysaccent}
+        \small\textbf{Given (Exercise 7)}\\[0.05cm]
+        Root remaining: \$50\\
+        Finalization reserve: \$5\\
+        Root's own open work: \$6\\
+        Three children ask \$20 each: ``less than \$50''
+      \end{mlsyscard}
+    \end{column}
+    \begin{column}{0.53\textwidth}
+      \small
+      \uncover<2->{Available to children: $50-5-6 = \mathbf{\$39}$\\[0.08cm]
+      Copied from the balance: \$60 of liability\\[0.08cm]}
+      \uncover<3->{Atomic reservation in order: first \textbf{admitted} (\$19 left); second and third \textbf{refused}\\[0.08cm]
+      \textcolor{mlsysaccent}{\textbf{All three fit at \$13 each.}}\par\vspace{0.14cm}
+      \begin{tikzpicture}[font=\footnotesize]
+        \fill[midgray!25, draw=midgray, line width=0.7pt] (0,0) rectangle (0.65,0.62);
+        \fill[figorange!25, draw=figorange, line width=0.7pt] (0.65,0) rectangle (1.43,0.62);
+        \fill[figgreen!20, draw=figgreen, line width=0.7pt] (1.43,0) rectangle (3.12,0.62);
+        \fill[figgreen!20, draw=figgreen, line width=0.7pt] (3.12,0) rectangle (4.81,0.62);
+        \fill[figgreen!20, draw=figgreen, line width=0.7pt] (4.81,0) rectangle (6.50,0.62);
+        \node at (0.325,0.31) {\$5};
+        \node at (1.04,0.31) {\$6};
+        \node[text=figgreen!80!black] at (2.275,0.31) {\textbf{\$13}};
+        \node[text=figgreen!80!black] at (3.965,0.31) {\textbf{\$13}};
+        \node[text=figgreen!80!black] at (5.655,0.31) {\textbf{\$13}};
+        \node[text=midgray] at (0.325,0.88) {res.};
+        \node[text=figorange!85!black] at (1.04,0.88) {root};
+        \node[text=figgreen!80!black] at (3.965,0.88) {\textbf{3 children = \$39 available}};
+      \end{tikzpicture}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Multi-Agent Coordination, Exercise 7(a) (remediation agent; hypothetical amounts). Derived.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Put that budget-partitioning rule to work on Lecture 1's remediation agent (Exercise 7(a)). The root holds \$50 remaining, with a \$5 finalization reserve and \$6 already reserved for root work, while three children request \$20 each. Find available child funds, how many children atomic dispatch admits, and the equal split fitting all three. Lecture 19 completes budget conservation across settlement.
+
+    \notecue{Check}{Available child funds are $\$50 - \$5 - \$6 = \$39$. Naively copying \$20 from the parent balance creates \$60 of liability against \$39. Atomic dispatch-order reservation admits child 1, leaving \$19, and refuses children 2 and 3. Splitting evenly fits all three at \$13 each, and any grandchild reserves from its parent's \$13. A tempting answer is \$16.67, which forgets to subtract the \$5 finalization reserve and \$6 open root liability first. Together, Segment 5 bounds in-flight work across deadlines, queues, cancellation, narrowed grants, and partitioned budgets.}
+
+    \notecue{Teach}{Give two minutes to compute available funds and admitted children before revealing the breakdown.}
+
+    \notecue{Next}{Slide 35 maps real multi-agent failure modes from 1,642 traces onto today's controls.}
+  }
+\end{frame}
+
+% =============================================================================
+% CLOSE
+% =============================================================================
+\begin{frame}{Retrieval: which control prevents each failure?}
+  \mlsysactivity{Retrieval}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.52\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.8cm,keepaspectratio]{mast.pdf}
+    \end{column}
+    \begin{column}{0.45\textwidth}
+      {\footnotesize\textcolor{figviolet}{\textbf{design}} \textcolor{figorange}{\textbf{misalignment}} \textcolor{figred}{\textbf{verification}}}\\[0.15cm]
+      \only<1|handout:0>{\small For three bars, name the control from today that would catch it.}%
+      \only<2->{\footnotesize
+      \begin{tabular}{@{}P{2.3cm}P{3.6cm}@{}}\toprule
+        \textbf{Failure} & \textbf{Control}\\\midrule
+        Disobey task spec & typed envelope\\[0.03cm]
+        Unaware of termination & completion contract, budgets\\[0.03cm]
+        No or incorrect verification & protected check of the exact candidate\\\bottomrule
+      \end{tabular}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Cemri et al., ``Why Do Multi-Agent LLM Systems Fail?'', NeurIPS 2025 Datasets and Benchmarks, arXiv 2503.13657v3, Figure 1 (7 of 14 failure modes; 1,642 traces, 7 frameworks).}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Now test how today's controls cover real field failures. Recall from Lecture 12 that the MAST multi-agent failure taxonomy (Cemri et al., NeurIPS 2025) analyzed 1,642 traces across seven open-source frameworks, grouping 14 failure modes into system design (44.2 percent), inter-agent misalignment (32.3 percent), and task verification (23.5 percent). They report that adding a verification step raised one framework's success by 15.6 percent. Match three multi-agent coordination bars to today's controls.
+
+    \notecue{Check}{Disobeying the task specification maps to typed envelopes, being unaware of termination maps to completion contracts and budgets, and missing or incorrect verification maps to protected merged-candidate checks. A tempting answer is tightening prompts, yet prompts cannot enforce scope, termination, or exact candidate verification. Step repetition (the top bar) is bounded by Lecture 12's loop detectors plus today's restart-intensity limits and budgets, while single-agent reasoning-action mismatch belongs to Lectures 15 through 17.}
+
+    \notecue{Watch for}{Labels combined human annotators and an LLM judge across those seven frameworks and benchmarks.}
+
+    \notecue{Teach}{Give 90 seconds closed-notes to match three bars to today's controls before revealing the table.}
+
+    \notecue{Next}{Slide 36 returns to the opening hook to price our migration cohort against a matched single controller.}
+  }
+\end{frame}
+
+\begin{frame}{Delegation bought deadline coverage at 1.5 times the cost}
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+      \footnotesize
+      \begin{tabular}{@{}lrr@{}}\toprule
+        \textbf{100 migrations, \$20 cap} & \textbf{Single} & \textbf{Delegated}\\\midrule
+        Accepted by 600 s & 80 & 80\\
+        Accepted by 300 s (need 75) & 70 & \textbf{78}\\
+        Total spend & \$12 & \$18\\
+        Failed and canceled spend & \$3 & \$6\\
+        Cost per accepted task & \$0.150 & \$0.225\\\bottomrule
+      \end{tabular}\\[0.2cm]
+      \small \$6 more buys 8 more on time: \textbf{\$0.75 each}.
+    \end{column}
+    \begin{column}{0.41\textwidth}
+      \centering\safeimg[width=\textwidth,height=2.5cm,keepaspectratio]{research_arch.png}\\[0.1cm]
+      \small\raggedright Research: breadth-first, few dependencies, 21 workers can pay.\\[0.05cm]
+      Repair: coupled changes; 6 at most, and only for a deadline.
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Multi-Agent Coordination, Napkin Math 18.1, Napkin Math 18.7, and Table 9 (illustrative cohort); Lighthouse 18.1. Figure: Hadfield et al., 2025. Derived.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Answering our driving question of when splitting pays, Napkin Math 18.7 returns to Slide 2's hook by pricing 100 migrations under a \$20 cap and matched concurrency. Both designs accept 80 by 600 s, yet only delegation clears the 75-accepted-by-300 s deadline, finishing 78 versus 70. Delegation spends \$18 against \$12, or \$0.225 versus \$0.150 per accepted task, a 1.5$\times$ multiple paying \$0.75 per extra on-time fix. Failed and canceled work accounted for \$6 of the \$18 delegated spend, a third of the bill. On the right, the contrast with Slide 2's research system shows how coupling governs fleet size. Because breadth-first research subagents search independent sources with little cross-worker reconciliation, wide fan-out can pay, whereas Slide 8's coupled code migration caps at 6 workers and pays only when deadlines value the \$0.75 premium. Measure single-agent acceptance first, because above 26.7 percent at 3.75$\times$ tokens, delegation cannot win on cost.
+
+    \notecue{Next}{Slide 37 recaps the five takeaways across the lecture.}
+  }
+\end{frame}
+
+\begin{frame}{Takeaways}
+  \thumbline{thumb_screen.pdf}{The serial fraction caps speedup and overhead sets the useful fleet; at 3.75 times the tokens, cost wins only below 26.7\% single-agent success.}\\[0.12cm]
+  \thumbline{thumb_structures_step3.pdf}{Dependencies, messages, and ownership are separate graphs; the runtime admits each child and scopes it with a typed envelope.}\\[0.12cm]
+  \thumbline{thumb_merge_step3.pdf}{A clean merge does not make the change valid, so revalidate, check the exact candidate, then compare and swap.}\\[0.12cm]
+  \thumbline{thumb_floor_step2.pdf}{Correlated reviewers hit a floor (15.0\% here); a different kind of check adds evidence that more reviewers cannot.}\\[0.12cm]
+  \thumbline{thumb_cancel_step3.pdf}{Cancellation closes admission; grants narrow per hop, allowances are reserved, and admitted work settles.}
+  \note{%
+    \mlsysnotemeta{1 min}{Core}%
+    Each takeaway closes one segment. First, serial fraction caps speedup, overhead sets useful fleet size, and 3.75$\times$ tokens pays on cost only below 26.7 percent single-agent success. Second, keep dependency, message, and ownership graphs separate under runtime admission and typed envelopes. Third, clean merges still break, so revalidate, test the exact candidate, and compare-and-swap. Fourth, correlated reviewers hit a 15.0 percent floor, so add an orthogonal (independent) check. Fifth, cancellation stops admission while narrowed grants, partitioned budgets, and settlement persist.
+
+    \notecue{Teach}{If short on time, prioritize lines 1 and 3.}
+
+    \notecue{Next}{Next, Slide 38 poses three open multi-agent questions on measuring correlation, channel cost, and single-agent scaling.}
+  }
+\end{frame}
+
+\begin{frame}{Open questions}
+  \begin{columns}[c]
+    \begin{column}{0.62\textwidth}
+      \small
+      \begin{itemize}\setlength{\itemsep}{0.12cm}
+        \item Reviewer correlation must be measured on known-invalid candidates. Where does a team get enough of them for its own code?
+        \item Agents can talk in shared chats or pass typed receipts. When is the richer channel worth its quadratic cost?
+        \item As models improve, does a single controller with parallel tools make most delegation unnecessary?
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.35\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.4cm,keepaspectratio]{shuttle_gpc.jpg}\\[0.04cm]
+      {\footnotesize NASA paid a second team for independent code}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: NASA, public domain, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{1 min}{Optional}%
+    Three open questions remain active problems. First, teams must generate enough known-invalid candidates to measure reviewer correlation on real codebases (Napkin Math 18.4). Second, designers must decide when quadratic group-chat richness justifies its $N(N-1)$ delivery cost over typed receipts. Third, as models strengthen, funding one controller with parallel tools may overtake delegation; Hadfield et al. observed that token spend explained 80 percent of variance on one browsing benchmark, raising the question of how much gain came from token budget versus multi-agent structure. The Shuttle photo reminds you that real independence takes deliberate investment.
+
+    \notecue{Teach}{In a 50-minute class, skip this slide. Note that measuring correlation and judging single-controller scaling remain open questions, then proceed directly to Slide 39.}
+
+    \notecue{Next}{Next, Slide 39 points to chapter readings, checkpoints, napkin-math problems, and foundational papers.}
+  }
+\end{frame}
+
+\begin{frame}{Read and explore}
+  \footnotesize
+  \begin{itemize}\setlength{\itemsep}{0.05cm}
+    \item \textbf{Read:} Multi-Agent Coordination, \S18.2 to \S18.10; Checkpoints 18.1 to 18.3; Napkin Math 18.1, 18.4, 18.6.
+    \item \textbf{Explore:} interactive \emph{OCC Worktrees} figure on mlsysbook.ai.
+    \item Hadfield et al., ``How we built our multi-agent research system,'' 2025: a production system and its token bill.
+    \item Knight and Leveson, ``An Experimental Evaluation of the Assumption of Independence in Multiversion Programming,'' 1986.
+    \item Gunther, the universal scalability law, 2008.
+    \item Dean and Barroso, ``The Tail at Scale,'' 2013: fan-out, stragglers, and hedged requests.
+    \item Cemri et al., ``Why Do Multi-Agent LLM Systems Fail?'', 2025: 1,642 failure traces.
+  \end{itemize}
+  \note{%
+    \mlsysnotemeta{0.5 min}{Core}%
+    Read Multi-Agent Coordination \S18.2 to \S18.10, work Checkpoints 18.1 to 18.3 and Napkin Math 18.1, 18.4, and 18.6, and explore the interactive OCC Worktrees figure on mlsysbook.ai. In that figure, OCC stands for Slide 23's optimistic concurrency control, letting you step through private-workspace validation and compare-and-swap. Five references back up the lecture. Hadfield et al. (2025) report production multi-agent token costs, Knight and Leveson (1986) break software independence, and Gunther (2008) separates contention from coherency. Dean and Barroso (2013) measure fan-out tails and hedging, and Cemri et al. (2025) catalog 1,642 failure traces.
+
+    \notecue{Next}{Next, Slide 40 bridges to Lecture 19 on generalizing cost per accepted task across every runtime lever.}
+  }
+\end{frame}
+
+\begin{frame}[c]
+  \begin{columns}[c]
+    \begin{column}{0.34\textwidth}
+      \centering\safeimg[width=\textwidth,height=1.6cm,keepaspectratio]{thumb_next_bars.pdf}
+    \end{column}
+    \begin{column}{0.62\textwidth}
+      {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} AGENT ECONOMICS}}\\[0.5cm]
+      {\Large\bfseries Why can a model with a tenth of the token price cost more per finished task?}
+    \end{column}
+  \end{columns}
+  \note{%
+    \mlsysnotemeta{0.5 min}{Core}%
+    Today priced one choice, whether to delegate, by charging failed and canceled work to accepted tasks.
+
+    \notecue{Next}{Lecture 19 (Agent Economics) makes that cohort account general across token tariffs, caching, compaction, retries, speedups, routing, capacity, and budgets, opening with why a model priced a tenth as much can cost more per finished repair.}
+  }
+\end{frame}
+
+\end{document}

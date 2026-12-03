@@ -2,8 +2,8 @@
 # HARDWARE KITS PDF CONFIGURATION
 # =============================================================================
 # Standalone PDF book configuration with custom cover page.
-# Usage: ln -sf config/_quarto-pdf.yml _quarto.yml && quarto render --to titlepage-pdf
-# Or:    make pdf
+# Usage: make pdf  (copies this file over _quarto.yml for the render and
+#        restores the website config afterwards)
 # =============================================================================
 
 project:
@@ -62,6 +62,17 @@ book:
         - contents/raspi/object_detection/object_detection.qmd
         - contents/raspi/llm/llm.qmd
         - contents/raspi/vlm/vlm.qmd
+
+    # Arduino UNO Q Labs
+    - part: "Arduino UNO Q"
+      chapters:
+        - contents/arduino/uno_q/uno_q.qmd
+        - contents/arduino/uno_q/setup/setup.qmd
+        - contents/arduino/uno_q/llm/llm.qmd
+        - contents/arduino/uno_q/vlm/vlm.qmd
+        - contents/arduino/uno_q/image_classification/image_classification.qmd
+        - contents/arduino/uno_q/object_detection/object_detection.qmd
+        - contents/arduino/uno_q/agentic_ai/agentic_ai.qmd
 
     # Shared Resources
     - part: "Shared Resources"

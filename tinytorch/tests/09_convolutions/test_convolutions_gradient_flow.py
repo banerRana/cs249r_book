@@ -2,8 +2,8 @@
 Test gradient flow through spatial operations (Conv2d, MaxPool2d).
 
 These tests ensure that:
-1. Conv2dBackward is properly attached to Conv2d outputs
-2. MaxPool2dBackward is properly attached to MaxPool2d outputs
+1. Conv2dFunction is properly attached to Conv2d outputs
+2. MaxPool2dFunction is properly attached to MaxPool2d outputs
 3. Gradients flow correctly to all parameters (weight, bias)
 4. Integration with autograd system works end-to-end
 
@@ -12,6 +12,7 @@ Prevents regression of gradient flow issues discovered in milestone testing.
 
 import pytest
 import numpy as np
+rng = np.random.default_rng(7)
 import sys
 from pathlib import Path
 
@@ -19,7 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from tinytorch.core.tensor import Tensor
-from tinytorch.core.autograd import enable_autograd
+import tinytorch.core.autograd  # completes every operation with its backward half
 from tinytorch.core.spatial import Conv2d, MaxPool2d
 
 
@@ -28,7 +29,7 @@ def test_conv2d_has_backward_function():
     print("Testing Conv2d _grad_fn attachment...")
 
     conv = Conv2d(1, 8, kernel_size=3)
-    x = Tensor(np.random.randn(2, 1, 8, 8), requires_grad=True)
+    x = Tensor(rng.standard_normal((2, 1, 8, 8)), requires_grad=True)
 
     # Forward pass
     output = conv(x)
@@ -36,10 +37,10 @@ def test_conv2d_has_backward_function():
     # Check _grad_fn is attached
     assert hasattr(output, '_grad_fn'), "Conv2d output should have _grad_fn"
     assert output._grad_fn is not None, "Conv2d output._grad_fn should not be None"
-    assert type(output._grad_fn).__name__ == "Conv2dBackward", \
-        f"Expected Conv2dBackward, got {type(output._grad_fn).__name__}"
+    assert type(output._grad_fn).__name__ == "Conv2dFunction", \
+        f"Expected Conv2dFunction, got {type(output._grad_fn).__name__}"
 
-    print("✅ Conv2d properly attaches Conv2dBackward")
+    print("✅ Conv2d properly attaches Conv2dFunction")
 
 
 def test_conv2d_weight_gradient_flow():
@@ -47,9 +48,8 @@ def test_conv2d_weight_gradient_flow():
     print("Testing Conv2d weight gradient flow...")
 
     conv = Conv2d(1, 8, kernel_size=3)
-    conv.weight.requires_grad = True
 
-    x = Tensor(np.random.randn(2, 1, 8, 8), requires_grad=True)
+    x = Tensor(rng.standard_normal((2, 1, 8, 8)), requires_grad=True)
 
     # Forward
     output = conv(x)
@@ -70,9 +70,8 @@ def test_conv2d_bias_gradient_flow():
     print("Testing Conv2d bias gradient flow...")
 
     conv = Conv2d(1, 8, kernel_size=3)
-    conv.bias.requires_grad = True
 
-    x = Tensor(np.random.randn(2, 1, 8, 8), requires_grad=True)
+    x = Tensor(rng.standard_normal((2, 1, 8, 8)), requires_grad=True)
 
     # Forward
     output = conv(x)
@@ -93,7 +92,7 @@ def test_conv2d_input_gradient_flow():
     print("Testing Conv2d input gradient flow...")
 
     conv = Conv2d(1, 8, kernel_size=3)
-    x = Tensor(np.random.randn(2, 1, 8, 8), requires_grad=True)
+    x = Tensor(rng.standard_normal((2, 1, 8, 8)), requires_grad=True)
 
     # Forward
     output = conv(x)
@@ -114,7 +113,7 @@ def test_maxpool2d_has_backward_function():
     print("Testing MaxPool2d _grad_fn attachment...")
 
     pool = MaxPool2d(2)
-    x = Tensor(np.random.randn(2, 8, 8, 8), requires_grad=True)
+    x = Tensor(rng.standard_normal((2, 8, 8, 8)), requires_grad=True)
 
     # Forward pass
     output = pool(x)
@@ -122,10 +121,10 @@ def test_maxpool2d_has_backward_function():
     # Check _grad_fn is attached
     assert hasattr(output, '_grad_fn'), "MaxPool2d output should have _grad_fn"
     assert output._grad_fn is not None, "MaxPool2d output._grad_fn should not be None"
-    assert type(output._grad_fn).__name__ == "MaxPool2dBackward", \
-        f"Expected MaxPool2dBackward, got {type(output._grad_fn).__name__}"
+    assert type(output._grad_fn).__name__ == "MaxPool2dFunction", \
+        f"Expected MaxPool2dFunction, got {type(output._grad_fn).__name__}"
 
-    print("✅ MaxPool2d properly attaches MaxPool2dBackward")
+    print("✅ MaxPool2d properly attaches MaxPool2dFunction")
 
 
 def test_maxpool2d_gradient_flow():
@@ -133,7 +132,7 @@ def test_maxpool2d_gradient_flow():
     print("Testing MaxPool2d gradient flow...")
 
     pool = MaxPool2d(2)
-    x = Tensor(np.random.randn(2, 8, 8, 8), requires_grad=True)
+    x = Tensor(rng.standard_normal((2, 8, 8, 8)), requires_grad=True)
 
     # Forward
     output = pool(x)
@@ -161,11 +160,9 @@ def test_conv2d_maxpool2d_chain():
     print("Testing Conv2d → MaxPool2d gradient chain...")
 
     conv = Conv2d(1, 8, kernel_size=3)
-    conv.weight.requires_grad = True
-    conv.bias.requires_grad = True
     pool = MaxPool2d(2)
 
-    x = Tensor(np.random.randn(2, 1, 8, 8), requires_grad=True)
+    x = Tensor(rng.standard_normal((2, 1, 8, 8)), requires_grad=True)
 
     # Forward
     conv_out = conv(x)
@@ -192,9 +189,8 @@ def test_conv2d_gradient_correctness():
     print("Testing Conv2d gradient correctness...")
 
     conv = Conv2d(1, 2, kernel_size=3, padding=0)
-    conv.weight.requires_grad = True
 
-    x = Tensor(np.random.randn(1, 1, 5, 5), requires_grad=True)
+    x = Tensor(rng.standard_normal((1, 1, 5, 5)), requires_grad=True)
 
     # Forward
     output = conv(x)
@@ -247,7 +243,7 @@ def test_data_bypass_detection():
 
     # This is a regression test to ensure we catch .data usage
     conv = Conv2d(1, 8, kernel_size=3)
-    x = Tensor(np.random.randn(2, 1, 8, 8), requires_grad=True)
+    x = Tensor(rng.standard_normal((2, 1, 8, 8)), requires_grad=True)
 
     # Correct way (should have _grad_fn)
     output_correct = conv(x)

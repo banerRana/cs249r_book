@@ -1,0 +1,10 @@
+---
+title: "Physical AI Systems"
+subtitle: "An ETH spring project seminar and hardware studio"
+---
+
+The Volume IV course syllabus now lives on the student-facing course website:
+
+**[Physical AI Systems: Course Syllabus](https://mlsysbook.ai/courses/physical-ai/eth-spring-2027/syllabus.html)**
+
+The [course homepage](https://mlsysbook.ai/courses/physical-ai/eth-spring-2027/) introduces the studio; the syllabus lists prerequisites and preparation for week 1.

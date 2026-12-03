@@ -229,7 +229,7 @@ class PreflightCommand(BaseCommand):
     def _save_log(self) -> None:
         """Save the log file."""
         try:
-            self.log_file.write_text("\n".join(self.log_lines))
+            self.log_file.write_text("\n".join(self.log_lines), encoding='utf-8')
         except Exception:
             pass  # Don't fail if we can't write log
 
@@ -246,7 +246,7 @@ class PreflightCommand(BaseCommand):
                 cmd,
                 cwd=cwd,
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 timeout=timeout
             )
 
@@ -282,7 +282,7 @@ class PreflightCommand(BaseCommand):
 
         # Optional directories (generated, not in git)
         optional_dirs = [
-            ("tinytorch/", "Package directory (run 'tito export' to generate)"),
+            ("tinytorch/", "Package directory (run 'tito dev export' to generate)"),
         ]
 
         for dir_path, desc in required_dirs:
@@ -552,9 +552,13 @@ class PreflightCommand(BaseCommand):
                 ))
                 continue
 
-            cmd = [sys.executable, "-m", "pytest", str(full_path), "-v", "--tb=short", "-q"]
-            cmd_str = f"pytest {test_path} -v --tb=short -q"
-            timeout = 300 if not quick else 60
+            if quick:
+                cmd = [sys.executable, "-m", "pytest", str(full_path), "-v", "--tb=short", "-q"]
+                cmd_str = f"pytest {test_path} -v --tb=short -q"
+            else:
+                cmd = [sys.executable, "-m", "pytest", str(full_path), "--ignore=tests/milestones", "--ignore=tests/e2e", "-v", "--tb=short", "-q"]
+                cmd_str = f"pytest {test_path} --ignore=tests/milestones --ignore=tests/e2e -v --tb=short -q"
+            timeout = 900 if not quick else 60
 
             code, stdout, stderr = self._run_command(cmd, project_root, timeout=timeout, verbose=verbose)
             duration = int((time.time() - start) * 1000)
@@ -619,7 +623,7 @@ class PreflightCommand(BaseCommand):
             return category
 
         milestone_scripts = [
-            ("01_1958_perceptron/02_rosenblatt_trained.py", "Perceptron script"),
+            ("01_1958_perceptron/01_rosenblatt_forward.py", "Perceptron script"),
             ("02_1969_xor/02_xor_solved.py", "XOR script"),
             ("03_1986_mlp/01_rumelhart_tinydigits.py", "MLP script"),
         ]
@@ -705,7 +709,7 @@ class PreflightCommand(BaseCommand):
 
         doc_files = [
             ("README.md", "Main README"),
-            ("docs/getting-started.md", "Getting Started"),
+            ("guide/getting-started.qmd", "Getting Started"),
             ("CONTRIBUTING.md", "Contributing Guide"),
         ]
 

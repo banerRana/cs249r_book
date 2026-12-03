@@ -1,9 +1,11 @@
 """
-Integration Tests for Module 14: KV Caching
+Integration Tests for Module 18: KV Caching
 Tests integration with transformer components and generation
 """
 
 import numpy as np
+rng = np.random.default_rng(7)
+import pytest
 import sys
 from pathlib import Path
 
@@ -14,14 +16,7 @@ from tinytorch.core.tensor import Tensor
 from tinytorch.core.layers import Linear
 from tinytorch.core.attention import MultiHeadAttention
 
-# Optional import - KV cache may not be implemented yet
-try:
-    from tinytorch.generation.kv_cache import KVCache, enable_kv_cache
-    HAS_KV_CACHE = True
-except ImportError:
-    HAS_KV_CACHE = False
-    KVCache = None
-    enable_kv_cache = None
+from tinytorch.perf.memoization import KVCache, enable_kv_cache
 
 
 class TestKVCacheIntegration:
@@ -29,9 +24,6 @@ class TestKVCacheIntegration:
 
     def test_cache_with_linear_projections(self):
         """Test that cache works with Linear layer projections (Q, K, V)."""
-        if not HAS_KV_CACHE:
-            assert True, "KV Cache module not implemented yet"
-            return
         print("\n🔬 Test: KV Cache with Linear Projections")
 
         # Setup: Small transformer config
@@ -44,7 +36,7 @@ class TestKVCacheIntegration:
         v_proj = Linear(embed_dim, embed_dim)
 
         # Create input
-        x = Tensor(np.random.randn(batch_size, seq_len, embed_dim))
+        x = Tensor(rng.standard_normal((batch_size, seq_len, embed_dim)))
 
         # Project to Q, K, V
         Q = q_proj.forward(x)
@@ -104,9 +96,6 @@ class TestKVCacheIntegration:
 
     def test_cache_with_multi_layer_transformer(self):
         """Test cache with multiple transformer layers."""
-        if not HAS_KV_CACHE:
-            assert True, "KV Cache module not implemented yet"
-            return
         print("\n🔬 Test: Multi-Layer Transformer Caching")
 
         batch_size, seq_len = 1, 5
@@ -125,8 +114,8 @@ class TestKVCacheIntegration:
         for pos in range(seq_len):
             for layer_idx in range(num_layers):
                 # Simulate K, V for current token at this layer
-                k = Tensor(np.random.randn(batch_size, num_heads, 1, head_dim))
-                v = Tensor(np.random.randn(batch_size, num_heads, 1, head_dim))
+                k = Tensor(rng.standard_normal((batch_size, num_heads, 1, head_dim)))
+                v = Tensor(rng.standard_normal((batch_size, num_heads, 1, head_dim)))
 
                 cache.update(layer_idx=layer_idx, key=k, value=v)
 
@@ -144,9 +133,6 @@ class TestKVCacheIntegration:
 
     def test_cache_reset_and_reuse(self):
         """Test cache can be reset and reused for multiple generations."""
-        if not HAS_KV_CACHE:
-            assert True, "KV Cache module not implemented yet"
-            return
         print("\n🔬 Test: Cache Reset and Reuse")
 
         batch_size, num_layers, num_heads, head_dim = 1, 2, 4, 16
@@ -194,9 +180,6 @@ class TestKVCacheIntegration:
 
     def test_cache_memory_tracking(self):
         """Test cache memory usage calculation."""
-        if not HAS_KV_CACHE:
-            assert True, "KV Cache module not implemented yet"
-            return
         print("\n🔬 Test: Cache Memory Tracking")
 
         configs = [
@@ -224,9 +207,6 @@ class TestKVCacheIntegration:
 
     def test_cache_with_batch_inference(self):
         """Test cache supports batch inference (multiple sequences)."""
-        if not HAS_KV_CACHE:
-            assert True, "KV Cache module not implemented yet"
-            return
         print("\n🔬 Test: Batch Inference")
 
         batch_size = 4  # Generate 4 sequences in parallel
@@ -238,8 +218,8 @@ class TestKVCacheIntegration:
         for pos in range(seq_len):
             for layer_idx in range(num_layers):
                 # Different K, V for each sequence in batch
-                k = Tensor(np.random.randn(batch_size, num_heads, 1, head_dim))
-                v = Tensor(np.random.randn(batch_size, num_heads, 1, head_dim))
+                k = Tensor(rng.standard_normal((batch_size, num_heads, 1, head_dim)))
+                v = Tensor(rng.standard_normal((batch_size, num_heads, 1, head_dim)))
                 cache.update(layer_idx, k, v)
             cache.advance()
 
@@ -258,9 +238,6 @@ class TestKVCacheIntegration:
 
     def test_cache_boundary_conditions(self):
         """Test cache handles boundary conditions correctly."""
-        if not HAS_KV_CACHE:
-            assert True, "KV Cache module not implemented yet"
-            return
         print("\n🔬 Test: Boundary Conditions")
 
         batch_size, max_seq_len = 1, 5
@@ -275,8 +252,8 @@ class TestKVCacheIntegration:
 
         # Test 2: Fill to maximum
         for pos in range(max_seq_len):
-            k = Tensor(np.random.randn(batch_size, num_heads, 1, head_dim))
-            v = Tensor(np.random.randn(batch_size, num_heads, 1, head_dim))
+            k = Tensor(rng.standard_normal((batch_size, num_heads, 1, head_dim)))
+            v = Tensor(rng.standard_normal((batch_size, num_heads, 1, head_dim)))
             cache.update(0, k, v)
             cache.advance()
 
@@ -286,8 +263,8 @@ class TestKVCacheIntegration:
 
         # Test 3: Overflow protection
         try:
-            k = Tensor(np.random.randn(batch_size, num_heads, 1, head_dim))
-            v = Tensor(np.random.randn(batch_size, num_heads, 1, head_dim))
+            k = Tensor(rng.standard_normal((batch_size, num_heads, 1, head_dim)))
+            v = Tensor(rng.standard_normal((batch_size, num_heads, 1, head_dim)))
             cache.update(0, k, v)
             assert False, "Should raise ValueError on overflow"
         except ValueError as e:
@@ -305,9 +282,6 @@ class TestKVCacheIntegration:
 
 def test_kv_cache_integration_with_attention():
     """Test KV cache integration with MultiHeadAttention."""
-    if not HAS_KV_CACHE:
-        assert True, "KV Cache module not implemented yet"
-        return
     print("\n" + "="*70)
     print("🧪 Integration Test: KV Cache with MultiHeadAttention")
     print("="*70)
@@ -319,7 +293,7 @@ def test_kv_cache_integration_with_attention():
     attn = MultiHeadAttention(embed_dim=embed_dim, num_heads=num_heads)
 
     # Create input sequence
-    x = Tensor(np.random.randn(batch_size, seq_len, embed_dim))
+    x = Tensor(rng.standard_normal((batch_size, seq_len, embed_dim)))
 
     # Standard attention (no cache)
     output_standard = attn.forward(x)
@@ -336,7 +310,7 @@ def test_kv_cache_integration_with_attention():
 
 if __name__ == "__main__":
     print("\n" + "="*70)
-    print("🔬 Module 14: KV Caching Integration Tests")
+    print("🔬 Module 18: KV Caching Integration Tests")
     print("="*70)
 
     # Run all tests

@@ -1,33 +1,33 @@
 # TinyTorch Course Dependencies
-# Compatible with Python 3.8-3.13
+# Compatible with Python 3.10-3.13 (see pyproject.toml requires-python)
 
 # ============================================================================
 # Core Dependencies (Required)
 # ============================================================================
 
 # Numerical computing - TinyTorch core requirement
-numpy>=1.24.0,<3.0.0
+numpy>=2.2.6,<3.0.0
 
 # Terminal UI - Used by tito CLI and milestone examples
-rich>=13.0.0
+rich>=15.0.0
 
 # Configuration files - Used by tito CLI
-PyYAML>=6.0
+PyYAML>=6.0.3
 
 # ============================================================================
 # Testing (Required for development)
 # ============================================================================
 
-pytest>=8.0.0
-pytest-cov>=4.0.0
+pytest>=9.1.1
+pytest-cov>=7.1.0
 
 # ============================================================================
-# Development Tools (Required for tito export)
+# Development Tools (Required for tito dev export)
 # ============================================================================
 
 # Jupytext - Convert .py files to .ipynb for nbdev
-jupytext>=1.16.0
-nbformat>=5.10.0
+jupytext>=1.19.3
+nbformat>=5.10.4
 
 # ============================================================================
 # Optional Dependencies (Uncomment if needed)
@@ -37,10 +37,10 @@ nbformat>=5.10.0
 # matplotlib>=3.9.0
 
 # Jupyter for interactive development
-jupyter>=1.1.0
-jupyterlab>=4.2.0
-ipykernel>=6.29.0
-nbdev>=2.3.0
+jupyter>=1.1.1
+jupyterlab>=4.6.4
+ipykernel>=7.2.0
+nbdev>=3.0.15,<3.0.16
 # Code quality tools
 # black>=24.0.0
 # mypy>=1.11.0

@@ -24,12 +24,12 @@ features from real-world photographs!
   Module 06 (Autograd)      : YOUR gradient computation
   Module 07 (Optimizers)    : YOUR Adam optimizer
   Module 08 (Training)      : YOUR training loops
-  Module 09 (Convolutions)  : YOUR Conv2D, MaxPool2D, Flatten
+  Module 09 (Convolutions)  : YOUR Conv2d, MaxPool2d, Flatten
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 🏗️ ARCHITECTURE (Modern Pattern with BatchNorm):
     ┌─────────────┐  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐
-    │ Input Image │  │   Conv2D    │  │ BatchNorm2D │  │   MaxPool   │  │   Conv2D    │  │ BatchNorm2D │  │   MaxPool   │  │   Linear    │  │   Linear    │
+    │ Input Image │  │   Conv2d    │  │ BatchNorm2d │  │   MaxPool   │  │   Conv2d    │  │ BatchNorm2d │  │   MaxPool   │  │   Linear    │  │   Linear    │
     │ 32×32×3 RGB │─▶│    3→32     │─▶│  Normalize  │─▶│     2×2     │─▶│    32→64    │─▶│  Normalize  │─▶│     2×2     │─▶│  2304→256   │─▶│   256→10    │
     │   Pixels    │  │   YOUR M9   │  │   YOUR M9   │  │   YOUR M9   │  │   YOUR M9   │  │   YOUR M9   │  │   YOUR M9   │  │   YOUR M4   │  │   YOUR M4   │
     └─────────────┘  └─────────────┘  └─────────────┘  └─────────────┘  └─────────────┘  └─────────────┘  └─────────────┘  └─────────────┘  └─────────────┘
@@ -71,7 +71,9 @@ CIFAR-10 contains 60,000 32×32 color images in 10 classes:
 📊 EXPECTED PERFORMANCE:
 - Dataset: 50,000 training images, 10,000 test images
 - Training time: 3-5 minutes (demonstration mode)
-- Expected accuracy: 70%+ (with YOUR CNN + BatchNorm + Augmentation!)
+- Expected accuracy: 70%+ (with YOUR CNN + BatchNorm + Augmentation!) after
+  full training. The default demo run (3 epochs of at most 100 batches) is
+  graded against a much lower floor: see MIN_TEST_ACCURACY below.
 - Parameters: ~600K (mostly in conv layers)
 - 🆕 BatchNorm: Stabilizes training, faster convergence
 - 🆕 Augmentation: Reduces overfitting, better generalization
@@ -80,18 +82,22 @@ CIFAR-10 contains 60,000 32×32 color images in 10 classes:
 import sys
 import os
 import numpy as np
+rng = np.random.default_rng(7)
 import argparse
 import time
 
 # Add project root to path
-project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.append(project_root)
+# The package and milestone utilities live in separate parent directories.
+milestones_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(milestones_root))
+sys.path.append(milestones_root)
 
 # Import TinyTorch components YOU BUILT!
-from tinytorch.core.tensor import Tensor              # Module 02: YOU built this!
-from tinytorch.core.layers import Linear             # Module 04: YOU built this!
-from tinytorch.core.activations import ReLU, Softmax  # Module 03: YOU built this!
+from tinytorch.core.tensor import Tensor              # Module 01: YOU built this!
+from tinytorch.core.layers import Linear             # Module 03: YOU built this!
+from tinytorch.core.activations import ReLU         # Module 02: YOU built this!
 from tinytorch.core.spatial import Conv2d, MaxPool2d, BatchNorm2d  # Module 09: YOU built this!
+from tinytorch.core.losses import CrossEntropyLoss    # Module 04: YOU built this!
 from tinytorch.core.optimizers import Adam            # Module 07: YOUR optimizer!
 from tinytorch.core.dataloader import DataLoader, Dataset  # Module 05: YOU built this!
 from tinytorch.core.dataloader import RandomHorizontalFlip, RandomCrop, Compose  # Module 05: Data Augmentation!
@@ -156,7 +162,123 @@ from data_manager import DatasetManager
 
 
 # =============================================================================
-# DATASET CLASS - Your Module 05 Enables This Pattern
+# 🎓 ZONE 1: STUDENT LEGO BRICKS (CIFAR-10 CNN Architecture)
+# =============================================================================
+# CNNs revolutionized vision by exploiting spatial structure. YOUR Conv2d uses
+# local connectivity + weight sharing to detect patterns with 100x fewer params.
+
+def flatten(x):
+    """Flatten spatial features for dense layers - YOUR implementation!
+
+    Uses Tensor.reshape, not Tensor(x.data.reshape(...)). Reading .data and
+    re-wrapping it builds a brand new leaf tensor, which cuts everything before
+    this point out of the graph: the forward pass looks identical, but no
+    gradient ever reaches conv1, bn1, conv2 or bn2 and those layers never learn.
+    """
+    batch_size = x.data.shape[0]
+    return x.reshape(batch_size, -1)
+
+
+class CIFARCNN:
+    """
+    Convolutional Neural Network for CIFAR-10 using YOUR Tiny🔥Torch!
+
+    This architecture demonstrates how spatial feature extraction enables
+    recognition of complex patterns in natural images.
+
+    Architecture: Conv → BatchNorm → ReLU → Pool (modern pattern)
+    This is more stable and trains faster than without BatchNorm!
+    """
+
+    def __init__(self):
+        print("🧠 Building CIFAR-10 CNN with YOUR Tiny🔥Torch modules...")
+
+        # Convolutional feature extractors - YOUR spatial modules!
+        self.conv1 = Conv2d(in_channels=3, out_channels=32, kernel_size=(3, 3))   # Module 09!
+        self.bn1 = BatchNorm2d(32)  # Module 09: YOUR BatchNorm! Stabilizes training
+        self.conv2 = Conv2d(in_channels=32, out_channels=64, kernel_size=(3, 3))  # Module 09!
+        self.bn2 = BatchNorm2d(64)  # Module 09: YOUR BatchNorm!
+        self.pool = MaxPool2d(kernel_size=2, stride=2)  # Module 09: YOUR pooling!
+
+        # Activation functions
+        self.relu = ReLU()  # Module 02: YOUR activation!
+
+        # Dense classification head
+        # After conv1(32→30)→pool(15)→conv2(13)→pool(6): 64*6*6 = 2304 features
+        self.fc1 = Linear(64 * 6 * 6, 256)  # Module 03: YOUR Linear!
+        self.fc2 = Linear(256, 10)          # Module 03: YOUR Linear!
+
+        # Training mode flag
+        self._training = True
+
+        # Calculate total parameters (including BatchNorm gamma/beta)
+        conv1_params = 3 * 3 * 3 * 32 + 32     # 3×3 kernels, 3→32 channels
+        bn1_params = 32 * 2                    # gamma + beta
+        conv2_params = 3 * 3 * 32 * 64 + 64    # 3×3 kernels, 32→64 channels
+        bn2_params = 64 * 2                    # gamma + beta
+        fc1_params = 64 * 6 * 6 * 256 + 256    # Flattened→256
+        fc2_params = 256 * 10 + 10             # 256→10 classes
+        self.total_params = conv1_params + bn1_params + conv2_params + bn2_params + fc1_params + fc2_params
+
+        print(f"   Conv1: 3→32 channels + BatchNorm (YOUR modules!)")
+        print(f"   Conv2: 32→64 channels + BatchNorm (YOUR modules!)")
+        print(f"   Dense: 2304→256→10 (YOUR Linear classification)")
+        print(f"   Total parameters: {self.total_params:,}")
+
+    def train(self):
+        """Set model to training mode."""
+        self._training = True
+        self.bn1.train()
+        self.bn2.train()
+        return self
+
+    def eval(self):
+        """Set model to evaluation mode."""
+        self._training = False
+        self.bn1.eval()
+        self.bn2.eval()
+        return self
+
+    def forward(self, x):
+        """Forward pass through YOUR CNN architecture."""
+        # First conv block: Conv → BatchNorm → ReLU → Pool (modern pattern)
+        x = self.conv1(x)           # Module 09: YOUR Conv2d!
+        x = self.bn1(x)             # Module 09: YOUR BatchNorm! Normalizes activations
+        x = self.relu(x)            # Module 02: YOUR ReLU!
+        x = self.pool(x)            # Module 09: YOUR MaxPool2d!
+
+        # Second conv block: Same modern pattern
+        x = self.conv2(x)           # Module 09: YOUR Conv2d!
+        x = self.bn2(x)             # Module 09: YOUR BatchNorm!
+        x = self.relu(x)            # Module 02: YOUR ReLU!
+        x = self.pool(x)            # Module 09: YOUR MaxPool2d!
+
+        # Flatten and classify
+        x = flatten(x)              # Module 09: YOUR spatial→dense bridge!
+        x = self.fc1(x)             # Module 03: YOUR Linear!
+        x = self.relu(x)            # Module 02: YOUR ReLU!
+        x = self.fc2(x)             # Module 03: YOUR classification!
+
+        return x
+
+    def __call__(self, x):
+        """Enable model(x) syntax."""
+        return self.forward(x)
+
+    def parameters(self):
+        """Get all trainable parameters from YOUR layers."""
+        return [
+            self.conv1.weight, self.conv1.bias,
+            self.bn1.gamma, self.bn1.beta,
+            self.conv2.weight, self.conv2.bias,
+            self.bn2.gamma, self.bn2.beta,
+            self.fc1.weight, self.fc1.bias,
+            self.fc2.weight, self.fc2.bias
+        ]
+
+
+# =============================================================================
+# 📊 ZONE 2: MILESTONE HARNESS & DATASET PIPELINE
 # =============================================================================
 # The Dataset abstraction YOU built defines a contract: __len__() and __getitem__().
 # This simple interface lets YOUR DataLoader handle any data source uniformly.
@@ -200,115 +322,6 @@ train_transforms = Compose([
     RandomHorizontalFlip(p=0.5),   # 50% chance to flip - cars/animals look similar flipped!
     RandomCrop(32, padding=4),      # Random crop with 4px padding - simulates translation
 ])
-
-
-# =============================================================================
-# CNN MODEL - Your Convolution Modules Power Feature Extraction
-# =============================================================================
-# CNNs revolutionized vision by exploiting spatial structure. YOUR Conv2d uses
-# local connectivity + weight sharing to detect patterns with 100x fewer params.
-
-def flatten(x):
-    """Flatten spatial features for dense layers - YOUR implementation!"""
-    batch_size = x.data.shape[0]
-    return Tensor(x.data.reshape(batch_size, -1))
-
-class CIFARCNN:
-    """
-    Convolutional Neural Network for CIFAR-10 using YOUR Tiny🔥Torch!
-
-    This architecture demonstrates how spatial feature extraction enables
-    recognition of complex patterns in natural images.
-
-    Architecture: Conv → BatchNorm → ReLU → Pool (modern pattern)
-    This is more stable and trains faster than without BatchNorm!
-    """
-
-    def __init__(self):
-        print("🧠 Building CIFAR-10 CNN with YOUR Tiny🔥Torch modules...")
-
-        # Convolutional feature extractors - YOUR spatial modules!
-        self.conv1 = Conv2d(in_channels=3, out_channels=32, kernel_size=(3, 3))   # Module 09!
-        self.bn1 = BatchNorm2d(32)  # Module 09: YOUR BatchNorm! Stabilizes training
-        self.conv2 = Conv2d(in_channels=32, out_channels=64, kernel_size=(3, 3))  # Module 09!
-        self.bn2 = BatchNorm2d(64)  # Module 09: YOUR BatchNorm!
-        self.pool = MaxPool2d(pool_size=(2, 2))  # Module 09: YOUR pooling!
-
-        # Activation functions
-        self.relu = ReLU()  # Module 03: YOUR activation!
-
-        # Dense classification head
-        # After conv1(32→30)→pool(15)→conv2(13)→pool(6): 64*6*6 = 2304 features
-        self.fc1 = Linear(64 * 6 * 6, 256)  # Module 04: YOUR Linear!
-        self.fc2 = Linear(256, 10)          # Module 04: YOUR Linear!
-
-        # Training mode flag
-        self._training = True
-
-        # Calculate total parameters (including BatchNorm gamma/beta)
-        conv1_params = 3 * 3 * 3 * 32 + 32     # 3×3 kernels, 3→32 channels
-        bn1_params = 32 * 2                    # gamma + beta
-        conv2_params = 3 * 3 * 32 * 64 + 64    # 3×3 kernels, 32→64 channels
-        bn2_params = 64 * 2                    # gamma + beta
-        fc1_params = 64 * 6 * 6 * 256 + 256    # Flattened→256
-        fc2_params = 256 * 10 + 10             # 256→10 classes
-        self.total_params = conv1_params + bn1_params + conv2_params + bn2_params + fc1_params + fc2_params
-
-        print(f"   Conv1: 3→32 channels + BatchNorm (YOUR modules!)")
-        print(f"   Conv2: 32→64 channels + BatchNorm (YOUR modules!)")
-        print(f"   Dense: 2304→256→10 (YOUR Linear classification)")
-        print(f"   Total parameters: {self.total_params:,}")
-
-    def train(self):
-        """Set model to training mode."""
-        self._training = True
-        self.bn1.train()
-        self.bn2.train()
-        return self
-
-    def eval(self):
-        """Set model to evaluation mode."""
-        self._training = False
-        self.bn1.eval()
-        self.bn2.eval()
-        return self
-
-    def forward(self, x):
-        """Forward pass through YOUR CNN architecture."""
-        # First conv block: Conv → BatchNorm → ReLU → Pool (modern pattern)
-        x = self.conv1(x)           # Module 09: YOUR Conv2D!
-        x = self.bn1(x)             # Module 09: YOUR BatchNorm! Normalizes activations
-        x = self.relu(x)            # Module 03: YOUR ReLU!
-        x = self.pool(x)            # Module 09: YOUR MaxPool2D!
-
-        # Second conv block: Same modern pattern
-        x = self.conv2(x)           # Module 09: YOUR Conv2D!
-        x = self.bn2(x)             # Module 09: YOUR BatchNorm!
-        x = self.relu(x)            # Module 03: YOUR ReLU!
-        x = self.pool(x)            # Module 09: YOUR MaxPool2D!
-
-        # Flatten and classify
-        x = flatten(x)              # Module 09: YOUR spatial→dense bridge!
-        x = self.fc1(x)             # Module 04: YOUR Linear!
-        x = self.relu(x)            # Module 03: YOUR ReLU!
-        x = self.fc2(x)             # Module 04: YOUR classification!
-
-        return x
-
-    def __call__(self, x):
-        """Enable model(x) syntax."""
-        return self.forward(x)
-
-    def parameters(self):
-        """Get all trainable parameters from YOUR layers."""
-        return [
-            self.conv1.weight, self.conv1.bias,
-            self.bn1.gamma, self.bn1.beta,
-            self.conv2.weight, self.conv2.bias,
-            self.bn2.gamma, self.bn2.beta,
-            self.fc1.weights, self.fc1.bias,
-            self.fc2.weights, self.fc2.bias
-        ]
 
 # =============================================================================
 # VISUALIZATIONS - Teaching Aids for Understanding
@@ -357,13 +370,13 @@ def visualize_dataloader(train_size, test_size, batch_size):
     print("              |")
     print("              v Fed to YOUR CNN one batch at a time")
     print("              |")
-    print(f"  Memory: Only {batch_size} images loaded at once (not {train_size:,}!)")
+    print(f"  Compute: Process {batch_size} images at a time; the dataset stays in memory.")
     print()
     print("  Why This Matters:")
-    mem_all = train_size * 32 * 32 * 3 / (1024 * 1024)
-    mem_batch = batch_size * 32 * 32 * 3 / (1024 * 1024)
-    print(f"    * Without batching: {train_size:,} x 32x32x3 = {mem_all:.1f} MB in memory")
-    print(f"    * With YOUR DataLoader: {batch_size} x 32x32x3 = {mem_batch:.2f} MB per batch")
+    mem_all = train_size * 32 * 32 * 3 * 4 / 1_000_000
+    mem_batch = batch_size * 32 * 32 * 3 * 4 / 1_000_000
+    print(f"    * Resident float32 dataset: {mem_all:.1f} MB ({train_size:,} images)")
+    print(f"    * Additional float32 batch: {mem_batch:.2f} MB ({batch_size} images)")
     print(f"    * Shuffling: Prevents model from memorizing order")
     print("=" * 70)
 
@@ -417,19 +430,20 @@ def train_cifar_cnn(model, train_loader, epochs=3, learning_rate=0.001):
     print(f"   YOUR DataLoader (Module 05) handles batching!")
     print(f"   YOUR BatchNorm (Module 09) uses batch statistics!")
     print(f"   YOUR Adam optimizer (Module 07)!")
+    print("   Demo limit: at most 100 training batches per epoch.")
 
     # Set model to training mode - BatchNorm uses batch statistics
     model.train()
 
     # YOUR optimizer
-    optimizer = Adam(model.parameters(), learning_rate=learning_rate)
+    optimizer = Adam(model.parameters(), lr=learning_rate)
+    criterion = CrossEntropyLoss()  # Module 04
 
     for epoch in range(epochs):
         print(f"\n   Epoch {epoch+1}/{epochs}:")
         epoch_loss = 0
         correct = 0
         total = 0
-        batch_count = 0
 
         # Use YOUR DataLoader to iterate through batches!
         for batch_idx, (batch_data, batch_labels) in enumerate(train_loader):
@@ -439,35 +453,27 @@ def train_cifar_cnn(model, train_loader, epochs=3, learning_rate=0.001):
             # Forward pass with YOUR CNN
             outputs = model(batch_data)  # YOUR spatial features!
 
-            # Manual cross-entropy loss
-            batch_size = len(batch_labels.data)
-            num_classes = 10
-            targets_one_hot = np.zeros((batch_size, num_classes))
-            for i in range(batch_size):
-                targets_one_hot[i, int(batch_labels.data[i])] = 1.0
-
-            # Cross-entropy: -sum(y * log(softmax(x)))
-            # Apply softmax first - handle nested data access
-            outputs_np = np.array(outputs.data.data if hasattr(outputs.data, 'data') else outputs.data)
-            exp_outputs = np.exp(outputs_np - np.max(outputs_np, axis=1, keepdims=True))
-            softmax_outputs = exp_outputs / np.sum(exp_outputs, axis=1, keepdims=True)
-
-            eps = 1e-8
-            loss_value = -np.mean(np.sum(targets_one_hot * np.log(softmax_outputs + eps), axis=1))
-            loss = Tensor([loss_value])
+            # YOUR loss from Module 04. It has to be this and not a NumPy
+            # calculation: a number computed outside the graph and re-wrapped in a
+            # fresh Tensor has no history, so backward() would reach nothing and
+            # the model would never learn while still printing a loss.
+            targets = Tensor(np.asarray(batch_labels.data, dtype=np.int64).flatten())
+            loss = criterion(outputs, targets)
+            loss_value = float(loss.data)
 
             # Backward pass with YOUR autograd
             optimizer.zero_grad()  # Module 07!
             loss.backward()        # Module 06: YOUR autodiff!
             optimizer.step()       # Module 07!
 
+            outputs_np = np.asarray(outputs.data)
+
             # Track accuracy
             predictions = np.argmax(outputs_np, axis=1)
             correct += np.sum(predictions == batch_labels.data.flatten())
             total += len(batch_labels.data)
 
-            epoch_loss += loss_value
-            batch_count += 1
+            epoch_loss += loss_value * batch_data.shape[0]
 
             # Progress
             if (batch_idx + 1) % 20 == 0:
@@ -477,7 +483,7 @@ def train_cifar_cnn(model, train_loader, epochs=3, learning_rate=0.001):
 
         # Epoch summary
         epoch_acc = 100 * correct / total
-        avg_loss = epoch_loss / max(1, batch_count)
+        avg_loss = epoch_loss / total
         print(f"   → Epoch Complete: Loss = {avg_loss:.4f}, "
               f"Accuracy = {epoch_acc:.1f}% (YOUR CNN + DataLoader!)")
 
@@ -509,7 +515,7 @@ def test_cifar_cnn(model, test_loader, class_names):
 
         outputs = model(batch_data)
 
-        outputs_np = np.array(outputs.data.data if hasattr(outputs.data, 'data') else outputs.data)
+        outputs_np = np.asarray(outputs.data)
         predictions = np.argmax(outputs_np, axis=1)
         batch_y = batch_labels.data.flatten()
         correct += np.sum(predictions == batch_y)
@@ -525,6 +531,7 @@ def test_cifar_cnn(model, test_loader, class_names):
     # Results
     accuracy = 100 * correct / total
     print(f"\n   📊 Overall Test Accuracy: {accuracy:.2f}%")
+    print(f"   Evaluated {total} examples (demo limit: 20 batches).")
 
     # Per-class performance
     print("\n   Per-Class Performance (YOUR CNN's understanding):")
@@ -545,8 +552,10 @@ def test_cifar_cnn(model, test_loader, class_names):
         print("\n   🎉 EXCELLENT! YOUR CNN mastered natural image recognition!")
     elif accuracy >= 50:
         print("\n   ✅ Good progress! YOUR CNN is learning visual features!")
+    elif accuracy >= MIN_TEST_ACCURACY:
+        print("\n   🔄 YOUR CNN is learning, above chance (demo mode trains briefly)")
     else:
-        print("\n   🔄 YOUR CNN is still learning... (normal for demo mode)")
+        print("\n   ⚠️  Close to chance (10%): see the pass check below")
 
     return accuracy
 
@@ -567,29 +576,22 @@ def analyze_cnn_systems(model, batch_size=32):
     print(f"   • Total parameters: {model.total_params:,}")
 
     print(f"\n   Computational Complexity:")
-    print(f"   • Conv1: 32×30×30×(3×3×3) = 777,600 ops")
-    print(f"   • Conv2: 64×13×13×(3×3×32) = 3,093,504 ops")
-    print(f"   • Dense: 2,304×256 + 256×10 = 592,384 ops")
-    print(f"   • Total: ~4.5M ops per image")
+    print(f"   • Conv1: 32×30×30×(3×3×3) = 777,600 MACs")
+    print(f"   • Conv2: 64×13×13×(3×3×32) = 3,115,008 MACs")
+    print(f"   • Dense: 2,304×256 + 256×10 = 592,384 MACs")
+    print(f"   • Total: ~4.5M multiply-accumulates per image (~9M FLOPs)")
 
-    # Memory profiling table - quantitative systems thinking
-    params_mem = model.total_params * 4 / 1024  # KB
-    activations_mem = 500  # Peak activations ~500KB per image
-    batch_mem = batch_size * 32 * 32 * 3 * 4 / 1024  # Input batch in KB
-    total_mem = params_mem + activations_mem + batch_mem
-
-    print(f"\n   🧮 MEMORY PROFILING - Where YOUR RAM Goes:")
-    print(f"   ┌────────────────────────┬──────────────┬─────────────┐")
-    print(f"   │ Component              │ Memory (KB)  │ Percentage  │")
-    print(f"   ├────────────────────────┼──────────────┼─────────────┤")
-    print(f"   │ Parameters (weights)   │ {params_mem:10.1f}   │ {100*params_mem/total_mem:5.1f}%      │")
-    print(f"   │ Activations (forward)  │ {activations_mem:10.1f}   │ {100*activations_mem/total_mem:5.1f}%      │")
-    print(f"   │ Batch data ({batch_size} imgs)   │ {batch_mem:10.1f}   │ {100*batch_mem/total_mem:5.1f}%      │")
-    print(f"   ├────────────────────────┼──────────────┼─────────────┤")
-    print(f"   │ TOTAL per batch        │ {total_mem:10.1f}   │ 100.0%      │")
-    print(f"   └────────────────────────┴──────────────┴─────────────┘")
-    print(f"\n   💡 KEY INSIGHT: Activations dominate! This is why gradient checkpointing")
-    print(f"      trades compute (recompute activations) for memory (don't store them).")
+    # Count specific float32 buffers; this is not an allocator measurement.
+    params_mem = sum(p.data.nbytes for p in model.parameters()) / 1000
+    batch_mem = batch_size * 32 * 32 * 3 * 4 / 1000
+    feature_mem = batch_size * 32 * 30 * 30 * 4 / 1000
+    print("\n   MEMORY ESTIMATES (KB, float32):")
+    print(f"   Parameters: {params_mem:.1f}")
+    print(f"   Input batch: {batch_mem:.1f}")
+    print(f"   One conv1 output: {feature_mem:.1f}")
+    print("   These are individual buffers, not peak training memory.")
+    print("   Training also keeps gradients, optimizer state, and saved activations.")
+    print("   Activation storage grows with batch size; parameter storage does not.")
 
     print(f"\n   🏛️ CNN Evolution:")
     print(f"   • 1989: LeCun's CNN for handwritten digits")
@@ -609,12 +611,100 @@ def analyze_cnn_systems(model, batch_size=32):
 # The main function ties everything together: data loading, model creation,
 # training, testing, and analysis. This is YOUR end-to-end ML pipeline.
 
+# Exit codes (also listed in --help):
+#   0  training run passed the gate below (or the --test-only smoke check ran;
+#      that mode trains nothing and reports no milestone result)
+#   1  training ran but did not pass the gate: a weight did not move, or test
+#      accuracy stayed below the floor
+#   2  CIFAR-10 is not available locally and was not downloaded. Every mode
+#      except --test-only trains on real CIFAR-10 images, including
+#      --quick-test, which subsets the data only after the ~170 MB download.
+EXIT_GATE_FAILED = 1
+EXIT_DATASET_UNAVAILABLE = 2
+
+# ---------------------------------------------------------------------------
+# Pass gate. 2026-09-29: this part used to print "SUCCESS" and exit 0 at any
+# accuracy; the 65%/50% thresholds in test_cifar_cnn only changed the message.
+#
+# NOT YET CALIBRATED ON THE FULL DATASET (2026-09-29). The floors are set from
+# first principles, not from measured runs:
+#   * Chance on CIFAR-10 is 10% (ten balanced classes). A network whose conv
+#     or backward pass is broken sits at 10-15%.
+#   * The default run is a demo, not the 70%+ figure in the docstring: 3
+#     epochs capped at 100 batches of 32, so 300 Adam steps over 9,600
+#     images, scored on the first 2,000 test images. That budget sits far
+#     from the 70%+ a fully trained LeNet reaches, so the floor has to sit
+#     far below it too.
+#   * 25% is 2.5x chance: clearly above a model that has not learned, while
+#     leaving wide room for a correct model on a short, unlucky run.
+#   * --quick-test trains on 1,000 images (about 96 steps) and scores 500, so
+#     it gets a lower floor: 20%, still 2x chance. The one recorded
+#     --quick-test run (guide/milestones/04_cnn.qmd) reached 37%.
+# Replace these with measured numbers once correct runs have been recorded.
+MIN_TEST_ACCURACY = 25.0
+MIN_TEST_ACCURACY_QUICK = 20.0
+
+# Every conv and linear weight must move from its initial value by at least
+# this fraction of its norm (||W_final - W_init|| / ||W_init||). Adam moves
+# each element by up to about lr (1e-3) per step, so a weight that receives a
+# gradient moves by several percent in even the ~96-step quick test; a weight
+# the graph never reaches moves by exactly 0. Biases are not gated: the conv
+# biases feed straight into BatchNorm, which subtracts the channel mean, so
+# their true gradient is zero in a correct network.
+MIN_WEIGHT_RELATIVE_CHANGE = 1e-3
+
+
+def gated_weights(model):
+    """(name, weight Tensor) for every conv and linear layer in CIFARCNN."""
+    return [(name, getattr(model, name).weight)
+            for name in ("conv1", "conv2", "fc1", "fc2")]
+
+
+def relative_change(before, after):
+    """||after - before|| / ||before||: how far a weight tensor moved."""
+    before = np.asarray(before, dtype=np.float64)
+    after = np.asarray(after, dtype=np.float64)
+    scale = np.linalg.norm(before)
+    if scale == 0:
+        scale = 1.0
+    return float(np.linalg.norm(after - before) / scale)
+
+
+def cifar_gate_failures(accuracy, weight_changes, min_accuracy=MIN_TEST_ACCURACY,
+                        min_relative_change=MIN_WEIGHT_RELATIVE_CHANGE):
+    """Return the reasons this run fails the milestone (empty list = pass).
+
+    accuracy: test accuracy in percent.
+    weight_changes: {layer name: relative_change(init, final)}.
+    """
+    failures = []
+    for name, rel in weight_changes.items():
+        if not np.isfinite(rel):
+            failures.append(f"{name}.weight became NaN/inf during training")
+        elif rel < min_relative_change:
+            failures.append(f"{name}.weight did not move ({rel:.2e} relative change): "
+                            "no gradient reached it")
+    if not np.isfinite(accuracy) or accuracy < min_accuracy:
+        failures.append(f"test accuracy {accuracy:.1f}% is below the {min_accuracy:.0f}% "
+                        "floor (chance is 10%)")
+    return failures
+
+
 def main():
     """Demonstrate CIFAR-10 CNN using YOUR Tiny🔥Torch!"""
 
-    parser = argparse.ArgumentParser(description='CIFAR-10 CNN')
+    parser = argparse.ArgumentParser(
+        description='CIFAR-10 CNN',
+        epilog=('Exit codes: 0 = passed (weights moved and test accuracy cleared '
+                f'{MIN_TEST_ACCURACY:.0f}%, or {MIN_TEST_ACCURACY_QUICK:.0f}% with '
+                '--quick-test), or --test-only smoke check ran; 1 = trained but did not '
+                'pass; 2 = CIFAR-10 not downloaded (needed by every mode except '
+                '--test-only, including --quick-test). '
+                'Set TINYTORCH_AUTO_DOWNLOAD=1 to download without a prompt.'),
+    )
     parser.add_argument('--test-only', action='store_true',
-                       help='Test architecture only')
+                       help='Smoke check only: one forward pass on synthetic data, '
+                            'no training, no milestone result')
     parser.add_argument('--epochs', type=int, default=3,
                        help='Training epochs (demo mode)')
     parser.add_argument('--batch-size', type=int, default=32,
@@ -622,13 +712,13 @@ def main():
     parser.add_argument('--visualize', action='store_true', default=True,
                        help='Show CNN visualization')
     parser.add_argument('--quick-test', action='store_true',
-                       help='Use small subset for testing')
+                       help='Train on a 1,000-image subset (still needs the full CIFAR-10 download)')
     args = parser.parse_args()
 
     print("🎯 CIFAR-10 CNN - Natural Image Recognition with YOUR Convolution Modules!")
     print("   Historical significance: CNNs revolutionized computer vision")
     print("   YOUR achievement: Spatial feature extraction on real photos")
-    print("   Components used: YOUR Conv2D + MaxPool2D + complete system")
+    print("   Components used: YOUR Conv2d + MaxPool2d + complete system")
 
     # Visualization
     if args.visualize:
@@ -638,11 +728,48 @@ def main():
     class_names = ['plane', 'car', 'bird', 'cat', 'deer',
                    'dog', 'frog', 'horse', 'ship', 'truck']
 
+    # Architecture checks use synthetic data and need no download.
+    if args.test_only:
+        model = CIFARCNN()
+        print("\n🧪 ARCHITECTURE TEST MODE")
+        # Create minimal test data for fast architecture validation
+        print("   Using minimal dataset for optimization testing framework...")
+        test_data_mini = rng.standard_normal((2, 3, 32, 32)).astype(np.float32)  # Just 2 samples
+        test_labels_mini = np.array([0, 1], dtype=np.int64)  # 2 labels
+
+        # Create minimal dataset and dataloader
+        mini_dataset = CIFARDataset(test_data_mini, test_labels_mini)
+        mini_loader = DataLoader(mini_dataset, batch_size=1, shuffle=False)  # Batch size 1
+
+        # Test with single sample from minimal DataLoader
+        for batch_data, batch_labels in mini_loader:
+            test_output = model(batch_data)
+            print(f"✅ Forward pass ran. Output shape: {test_output.data.shape}")
+            break
+        print("\n⚠️  SMOKE CHECK ONLY: shapes line up, nothing was trained.")
+        print("   This does not complete the milestone and records no result.")
+        print("   Run without --test-only to train on CIFAR-10 and be graded.")
+        return 0
+
     # Step 1: Load CIFAR-10
     print("\n📥 Loading CIFAR-10 dataset...")
     data_manager = DatasetManager()
 
-    (train_data, train_labels), (test_data, test_labels) = data_manager.get_cifar10()
+    try:
+        (train_data, train_labels), (test_data, test_labels) = data_manager.get_cifar10()
+    except (RuntimeError, OSError) as exc:
+        # 2026-09-28: a non-interactive --quick-test used to die here with a
+        # bare traceback, because the download prompt cannot be answered.
+        print(f"\n❌ CIFAR-10 is not available: {exc}")
+        print("   This part trains on real CIFAR-10 images (~170 MB download).")
+        print("   --quick-test only subsets the data after it is downloaded.")
+        print("   Options:")
+        print("     • Run in a terminal and answer the download prompt")
+        print("     • Set TINYTORCH_AUTO_DOWNLOAD=1 to download without asking")
+        print("     • Use --test-only for a download-free architecture check")
+        print("     • Run Part 1 (TinyDigits), which ships with TinyTorch")
+        print(f"   Exiting with code {EXIT_DATASET_UNAVAILABLE} (dataset unavailable).")
+        return EXIT_DATASET_UNAVAILABLE
     print(f"✅ Loaded {len(train_data)} training, {len(test_data)} test images")
 
     if args.quick_test:
@@ -672,26 +799,8 @@ def main():
     # Step 3: Build CNN
     model = CIFARCNN()
 
-    if args.test_only:
-        print("\n🧪 ARCHITECTURE TEST MODE")
-        # Create minimal test data for fast architecture validation
-        print("   Using minimal dataset for optimization testing framework...")
-        test_data_mini = np.random.randn(2, 3, 32, 32).astype(np.float32)  # Just 2 samples
-        test_labels_mini = np.array([0, 1], dtype=np.int64)  # 2 labels
-
-        # Create minimal dataset and dataloader
-        mini_dataset = CIFARDataset(test_data_mini, test_labels_mini)
-        mini_loader = DataLoader(mini_dataset, batch_size=1, shuffle=False)  # Batch size 1
-
-        # Test with single sample from minimal DataLoader
-        for batch_data, batch_labels in mini_loader:
-            test_output = model(batch_data)
-            print(f"✅ Forward pass successful! Shape: {test_output.data.shape}")
-            print("✅ YOUR CNN + DataLoader work together!")
-            break
-        return
-
     # Step 4: Train using YOUR DataLoader
+    initial_weights = {name: w.data.copy() for name, w in gated_weights(model)}
     start_time = time.time()
     model = train_cifar_cnn(model, train_loader, epochs=args.epochs)
     train_time = time.time() - start_time
@@ -703,12 +812,37 @@ def main():
     analyze_cnn_systems(model, batch_size=args.batch_size)
 
     print(f"\n⏱️  Training time: {train_time:.1f} seconds")
-    print(f"   Images/sec: {len(train_dataset) * args.epochs / train_time:.0f}")
+    processed_per_epoch = min(len(train_dataset), 100 * args.batch_size)
+    print(f"   Images/sec: {processed_per_epoch * args.epochs / train_time:.0f}")
+
+    # Step 6: The gate. Only a model whose weights moved and whose accuracy
+    # clears the floor earns the success message.
+    min_accuracy = MIN_TEST_ACCURACY_QUICK if args.quick_test else MIN_TEST_ACCURACY
+    weight_changes = {name: relative_change(initial_weights[name], w.data)
+                      for name, w in gated_weights(model)}
+    print("\n🔎 Did YOUR CNN learn?")
+    for name, rel in weight_changes.items():
+        print(f"   {name}.weight moved {rel:.1%} from init")
+    print(f"   Test accuracy {accuracy:.1f}% (floor {min_accuracy:.0f}%, chance 10%)")
+    failures = cifar_gate_failures(accuracy, weight_changes, min_accuracy=min_accuracy)
+    if failures:
+        print("\n❌ MILESTONE 04 PART 2 NOT PASSED")
+        for reason in failures:
+            print(f"   • {reason}")
+        print("\n   What to check:")
+        print("   • A weight that did not move means backward() never reached it.")
+        print("     Check YOUR Conv2dFunction / BatchNorm2d backward (Module 09) and")
+        print("     that flatten uses Tensor.reshape so the graph stays connected.")
+        print("   • Weights that moved but accuracy near 10% means the gradients are")
+        print("     wrong, not missing. Re-run Module 09's unit tests, which compare")
+        print("     YOUR conv gradients against numerical gradients.")
+        print("   • If everything above checks out, try more training: --epochs 5.")
+        return EXIT_GATE_FAILED
 
     print("\n✅ SUCCESS! CIFAR-10 CNN Milestone Complete!")
     print("\n🎓 What YOU Accomplished:")
-    print("   • YOUR Conv2D extracts spatial features from natural images")
-    print("   • YOUR MaxPool2D reduces dimensions while preserving information")
+    print("   • YOUR Conv2d extracts spatial features from natural images")
+    print("   • YOUR MaxPool2d reduces dimensions while preserving information")
     print("   • YOUR DataLoader efficiently batches and shuffles data")
     print("   • YOUR CNN achieves real accuracy on complex photos")
     print("   • YOUR complete ML system works end-to-end!")
@@ -717,6 +851,7 @@ def main():
     print("   • Continue to TinyGPT after Module 14 (Transformers)")
     print("   • YOUR spatial understanding scales to segmentation, detection, etc.")
     print(f"   • With {accuracy:.1f}% accuracy, YOUR computer vision works!")
+    return 0
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

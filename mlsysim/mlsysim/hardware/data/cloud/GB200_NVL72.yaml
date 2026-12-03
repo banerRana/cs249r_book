@@ -1,0 +1,28 @@
+__key__: GB200_NVL72
+name: NVIDIA GB200 NVL72
+release_year: 2024
+compute:
+  peak_flops: 180.0 PFLOPs / s
+  precision_flops:
+    fp16: 180.0 PFLOPs / s
+    bf16: 180.0 PFLOPs / s
+    fp8: 360.0 PFLOPs / s
+    fp4: 720.0 PFLOPs / s
+memory:
+  capacity: 13.5 TiB
+  bandwidth: 576.0 TB / s
+interconnect:
+  name: NVLink Switch (Bisection)
+  bandwidth: 130.0 TB / s
+tdp: 120 kW
+unit_cost: 3000000 dollar
+accelerator_count: 72
+dispatch_tax: 0.005 ms
+metadata:
+  provenance:
+    kind: datasheet
+    ref: NVIDIA GB200 NVL72 rack-scale system documentation
+    url: https://www.nvidia.com/en-us/data-center/gb200-nvl72/
+    verified: '2026-11-12'
+    notes: NVIDIA quotes structured-sparse rack peaks across 72 liquid-cooled B200 GPUs at 120 kW (360 PFLOPS FP16/BF16, 720 PFLOPS FP8, 1,440 PFLOPS FP4); dense rack peaks stored here are half (180, 360, 720 PFLOPS, or 2.5, 5.0, 10.0 PFLOPS per GPU).
+    id: prov:nvidia-gb200-nvl72-datasheet

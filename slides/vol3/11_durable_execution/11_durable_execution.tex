@@ -1,0 +1,833 @@
+% =============================================================================
+% Lecture 11: Durable Execution
+% Agentic Machine Learning Systems (Volume III), Chapter 11
+% =============================================================================
+% Thesis: to survive a crash without repeating an effect, the runtime records
+% what it is about to do before doing it and rebuilds control state from the
+% log without asking the model again.
+% Hook and synthesis: the chapter's worksheet crash (the repair agent's test
+% of r18 dispatched, then the worker dies), run for real for this lecture: a
+% Temporal workflow whose worker was killed with SIGKILL during the test, and
+% 30 restarts of the same task from its original prompt on a local model.
+%
+% Build: make deck V=3 D=11_durable_execution   (figures: images/make_figs.py)
+% Plan:  lecture_map.yml in this folder.
+% =============================================================================
+
+\documentclass[aspectratio=169, 12pt]{beamer}
+\usepackage{../../assets/beamerthememlsys}
+\mlsyssetup{
+  volume={Volume III},
+  chapter={Chapter 11},
+  chaptertitle={Durable Execution},
+  layer=runtime,
+  logo={../../assets/img/logo-mlsysbook.png},
+  instlogo={../../assets/img/logo-harvard.png},
+  dividerstack,
+}
+\usepackage[T1]{fontenc}
+\usepackage[scaled=0.9]{helvet}
+\usepackage{courier}
+% Code and real tool output: Inconsolata is narrower than Courier.
+\usepackage[varqu,scaled=0.95]{zi4}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage{booktabs,amsmath}
+\usetikzlibrary{arrows.meta,positioning}
+\graphicspath{{images/}}
+\setcounter{mlsystotalsections}{4}
+
+\title{Durable Execution}
+\author{Vijay Janapa Reddi}
+\institute{Harvard University}
+\date{}
+
+% A large answer choice for predict and concept-question slides
+\newcommand{\choice}[2]{\textbf{\textcolor{mlsysaccent}{#1}}\enspace #2}
+% A choice that is highlighted from overlay #1 on (the answer)
+\newcommand{\answerat}[3]{\alt<#1->{\colorbox{mlsysaccent!15}{\choice{#2}{#3}}}{\choice{#2}{#3}}}
+% A goal or takeaway line with its thumbnail
+\newcommand{\thumbline}[2]{%
+  \begin{minipage}[c]{2.6cm}\centering\includegraphics[width=2.5cm,height=0.95cm,keepaspectratio]{#1}\end{minipage}%
+  \hspace{0.3cm}\begin{minipage}[c]{0.74\textwidth}\small #2\end{minipage}}
+% One line of a worked example: shown from overlay #1 on
+\newcommand{\wstep}[2]{\uncover<#1->{#2}\\[0.2cm]}
+% A block of real code or output, set in type at the legibility floor
+\newcommand{\codeblock}[1]{%
+  \begin{mlsyscard}{midgray}\footnotesize\ttfamily\raggedright #1\end{mlsyscard}}
+% Indentation inside a code block
+\newcommand{\ind}[1]{\hspace*{#1em}}
+% Golden-thread tag: one line on the goals slide naming the H·S·A term this lecture acts on
+\newcommand{\hsathread}[1]{{\scriptsize\textbf{\textcolor{mlsysaccent}{H·S·A thread:}} #1\par}}
+
+\begin{document}
+
+% =============================================================================
+% TITLE AND HOOK
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Lecture 10 built an agent harness that kept the trajectory record inside one worker's memory. That design breaks the moment the worker crashes mid-task. To survive a crash without repeating an external effect, durable execution requires the runtime to record what it is about to do before doing it, then rebuild control state from the log without asking the model again. This lecture follows one mid-test worker crash to see what a replacement worker may rebuild, prove, reconcile, and replay.
+
+  \notecue{Teach}{Read the thesis aloud once. The full deck runs 70 minutes; skipping the four Optional slides (group commit, snapshot bytes, retention, and open questions) yields a 63.5-minute Core path that trims to a 50-minute class.}
+
+  \notecue{Next}{Slide 2 tests the simplest fallback when that worker dies, restarting a replacement from the original prompt.}
+}
+\mlsystitle{Durable Execution}{To survive a crash without repeating an effect, the runtime records what it is about to do before doing it and rebuilds control state from the log without asking the model again.}{cover_checkpointing_blueprint.png}
+
+\begin{frame}{Predict: what does a restart from the prompt do?}
+  \mlsysactivity{Predict}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.47\textwidth}
+      \small The repair agent dispatched the test of patch r18. Before the result arrived, its worker crashed.\\[0.25cm]
+      {\normalsize A new worker reruns the original prompt. What happens?}\\[0.2cm]
+      \choice{A}{it continues where the old worker stopped}\\[0.1cm]
+      \choice{B}{it waits for the test result}\\[0.1cm]
+      \answerat{2}{C}{a new path, maybe a second test}
+    \end{column}
+    \begin{column}{0.50\textwidth}
+      \centering
+      \uncover<2->{\safeimg[width=\textwidth,height=5.0cm,keepaspectratio]{restarts.pdf}\\[0.05cm]
+      {\footnotesize 30 restarts of the same task, temperature 0.8}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Measured 2026-10-19 for this lecture (images/data/resample.py): qwen2.5 7B Q4\_K\_M on Ollama, one laptop. Scenario: Durable Execution, \S11.1.}
+  \note{%
+    \mlsysnotemeta{3.5 min}{Core}%
+    What happens when a fresh worker tries that fallback after a crash? Here Lecture 1's repair agent dispatches an integration test of candidate patch r18, crashes before the result returns, and a replacement reruns the prompt. Predict whether A, B, or C happens.
+
+    \notecue{Check}{The answer is C. Across 30 measured restarts on a local model, qwen2.5 7B Q4\_K\_M, at temperature 0.8, the model chose 8 distinct first tool calls, with 16 reading a file, 9 searching code, and 5 running tests again. Each restart draws a new stochastic sample and can launch a duplicate test while the first still runs and bills. A tempting answer is A, assuming progress persisted, yet nothing outside the dead process kept it. Option B fails because only dead host DRAM knew a test was pending.}
+
+    \notecue{Watch for}{Setting temperature to zero does not reproduce a trajectory on a batched serving system, as Segment 4 demonstrates.}
+
+    \notecue{Teach}{Give one minute for a finger vote among A, B, and C before revealing C.}
+
+    \notecue{Next}{To design storage that survives the crash, Slide 3 recalls what control state the harness holds.}
+  }
+\end{frame}
+
+\begin{frame}{Recall: what does the harness keep?}
+  \mlsysactivity{Retrieval}{1.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+      {\Large\bfseries Question of the day}\\[0.3cm]
+      {\normalsize Where does the trajectory record live? What may close an operation that was sent?}\\[0.3cm]
+      \uncover<2->{\small The \textbf{\textcolor{mlsysaccent}{trajectory record}}: state, reservations, approvals, and the operation table, in the harness.\\[0.15cm]
+      Only \textbf{\textcolor{mlsysaccent}{evidence}} settles an operation; a timeout or a pause does not.}
+    \end{column}
+    \begin{column}{0.40\textwidth}
+      \centering\mlsysphoto[width=0.90\textwidth,height=1.9cm,keepaspectratio]{google-datacenter-dalles-substation.jpg}\\[0.03cm]
+      {\scriptsize\textcolor{midgray}{Power or worker loss wipes host DRAM.}\par}\vspace{0.18cm}
+      \raggedright\uncover<3->{\begin{mlsyscard}{mlsysaccent}\small\textbf{Today:} the record lives in one worker's memory. What survives when that worker dies?\end{mlsyscard}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: Visitor7, CC BY-SA 3.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    The opening crash forced a blind restart because harness state vanished with the worker. Before making it durable, recall from Lectures 7 and 10 where the trajectory record lives and what closes a sent operation. Lecture 10's runtime harness holds that trajectory record in memory, storing control state, budget reservations, held approvals, and the operation table. Under Lecture 7's settlement-before-retry rule and Lecture 10's settlement rule, only evidence closes an operation, never a timeout, a pause, or a trajectory's terminal state. Because this state sits in volatile host DRAM, worker or power loss wipes it clean.
+
+    \notecue{Check}{Which trajectory-record items did the opening crash erase? It erased all of them, including the pending test entry, its budget reservation, and the operation identity. A tempting assumption is that reservations or identities survived separately, yet the entire record lived inside the dead worker's memory.}
+
+    \notecue{Teach}{Give 45 seconds of silent recall before revealing the summary. This slide supplies the full prerequisite for anyone who missed Lectures 7 and 10.}
+
+    \notecue{Next}{Slide 4 situates durable execution on the runtime stack and the course's H·S·A exposure axes.}
+  }
+\end{frame}
+
+\begin{frame}{Durable execution closes the horizon and state exposures}
+  \begin{columns}[c]
+    \begin{column}{0.40\textwidth}
+      \centering\mlsyskitfig[width=\textwidth,height=5.4cm,keepaspectratio]{stack_runtime}
+    \end{column}
+    \begin{column}{0.18\textwidth}
+      \centering\safeimg[width=\textwidth,height=2.6cm,keepaspectratio]{hsa_locator_hs.pdf}\\[0.1cm]
+      {\footnotesize H: horizon, in turns\\ S: state carried}
+    \end{column}
+    \begin{column}{0.38\textwidth}
+      {\large\bfseries Why must an agent write down what it is about to do before it does it?}
+    \end{column}
+  \end{columns}
+  \note{%
+    \mlsysnotemeta{1 min}{Core}%
+    Protecting that trajectory record across crashes places durable execution second in Part IV, the runtime layer. On Lecture 1's H·S·A locator (Horizon, State, and Authority), two axes are lit. Horizon (H) is lit because multi-hour trajectories outlive individual workers, and State (S) is lit because carried control state must survive process death. Lecture 10's harness closed the horizon exposure across turns while keeping its record in one live worker's memory, whereas this lecture closes both exposures across worker crashes. Every segment answers one part of today's driving question, why an agent must write down what it is about to do before doing it.
+
+    \notecue{Teach}{Read the driving question aloud before moving to the learning goals.}
+
+    \notecue{Next}{Slide 5 maps that driving question onto four learning goals and the real measurements built for this lecture.}
+  }
+\end{frame}
+
+\begin{frame}{By the end of today you can}
+  \thumbline{thumb_log.pdf}{Rebuild a trajectory's control state by folding its log, without calling the model.}\\[0.2cm]
+  \thumbline{thumb_intent.pdf}{Order intent before dispatch, and say what each crash position proves.}\\[0.2cm]
+  \thumbline{thumb_cadence.pdf}{Choose a checkpoint stride, and resume under a new owner.}\\[0.2cm]
+  \thumbline{thumb_replay.pdf}{Replay a recorded run and locate the first point where two runs differ.}\\[0.25cm]
+  \hsathread{closes the horizon and state exposures}
+  \note{%
+    \mlsysnotemeta{1 min}{Core}%
+    Each of these four goals corresponds to one segment answering today's driving question, anchored on the chapter's crash worksheet. The repair agent holds candidate patch r18 and fixed workspace snapshot ws\_r18, dispatches operation test\_r18, and loses its worker before the result arrives. Each segment asks what surviving records prove about that test. Beyond the opening prompt restarts, three further empirical runs built for this lecture test these claims directly. The first runs the harness on Temporal, a production durable-execution workflow engine that logs activity histories so crashed workflows can replay, and kills its live worker with SIGKILL (the operating-system signal that terminates a process immediately without cleanup). The others time storage acknowledgments on a laptop SSD and measure cold-resume prefill latency (the cost to recompute attention state across the recovered prompt context when no cached prefix survives).
+
+    \notecue{Next}{Slide 6 opens Segment 1 to examine what a crash erases and how the trajectory log rebuilds state.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: THE LOG
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Segment 1 answers what a replacement worker can rebuild after the worksheet crash. It first separates what process death erases from what the model's context window holds, then defines the durable record that rebuilds control state deterministically without calling the model again.
+
+  \notecue{Next}{Slide 7 contrasts the erased trajectory record with the model's context window.}
+}
+\mlsysdivider{What can a replacement worker rebuild after a crash?}{Durable Execution, \S11.1 and \S11.2}
+\section{The Log}
+
+\begin{frame}{A crash erases the record; the context is only a transcript}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=5.6cm,keepaspectratio]{lost_step}{2}
+  \mlsyscredit{After Durable Execution, \S11.1 (the worksheet crash).}
+  \note{%
+    \mlsysnotemeta{3.5 min}{Core}%
+    Mid-trajectory crashes are not rare anomalies. Recall from Lecture 1 that the METR trend places frontier task horizons near 17 hours of expert time by 2026, so daily worker restarts, cloud spot preemptions (when a provider reclaims an interruptible machine), and rolling software updates occur routinely during a run. In host memory, Lecture 10's trajectory record sits separate from the model's curated context window. That record holds dispatched test\_r18, its \$0.50 reservation, capability grants, Lecture 10's control epoch, and a pending approval. When the worker dies, all of that state vanishes, and losing the dispatched test is the gravest loss because the remote job may still run and bill. Because the context window holds no reservations, meters, or in-flight entries, and Lecture 4's compaction summarizes earlier turns away, only durable storage can rebuild the record.
+
+    \notecue{Watch for}{Do not treat the chat transcript as agent state. It is a lossy input assembled for the model, whereas the runtime's record lives separately.}
+
+    \notecue{Next}{Slide 8 defines the append-only trajectory log and shows how folding rebuilds the record without calling the model.}
+  }
+\end{frame}
+
+\begin{frame}{The log is folded into the record, without calling the model}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=4.98cm,keepaspectratio]{fold_step}{3}\\[0.03cm]
+  \uncover<2->{\footnotesize $R_j = \mathrm{fold}(R_0,\ e_1, \dots, e_j)$:\enspace $R$ is the record, $e$ the logged events}
+  \mlsyscredit{After Durable Execution, \S11.2.1, def.~11.1 and fig.~1 (Explore: Trajectory Log Fold on mlsysbook.ai).}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    If durable storage must rebuild the erased record without re-prompting a stochastic model, it must record every decision and observation as it happens. Definition 11.1 defines that store as the trajectory log, an ordered sequence of typed events that is append-only, meaning entries are added only at the end. A deterministic reducer function rebuilds control state according to $R_j = \mathrm{fold}(R_0, e_1, \dots, e_j)$. Starting from initial state $R_0$, the reducer folds five durable events running from task start through the intent for test\_r18, with no result logged. It calls neither the model nor any tool, reusing the logged model reply because sampled outputs cannot be regenerated reliably. The rebuilt record preserves the admission and \$0.50 reservation while marking test\_r18 unresolved rather than inventing an outcome.
+
+    \notecue{Watch for}{Keep three artifacts separate. The log is append-only history, the record is its folded projection, and the context window is a lossy prompt view assembled from it.}
+
+    \notecue{Next}{Slide 9 tests this log-folding recovery on a live Temporal workflow whose worker is killed mid-test.}
+  }
+\end{frame}
+
+\begin{frame}{A real engine replayed the logged reply after the crash}
+  \begin{columns}[T]
+    \begin{column}{0.44\textwidth}
+      {\footnotesize\textbf{The harness}, as a workflow}\\[0.05cm]
+      \codeblock{proposal = await workflow.\\
+      \ind{1}execute\_activity(\\
+      \ind{2}call\_model, PROMPT, **OPTS)\\
+      test = await workflow.\\
+      \ind{1}execute\_activity(\\
+      \ind{2}run\_tests\_naive, snapshot,\\
+      \ind{2}**OPTS)}
+      {\footnotesize Model calls in the run: \textbf{1}. Test jobs launched: \textbf{2}.}
+    \end{column}
+    \begin{column}{0.53\textwidth}
+      {\footnotesize\textbf{Its event history} (excerpt)}\\[0.05cm]
+      \codeblock{\phantom{1}5 ActivityTaskScheduled call\_model\\
+      \phantom{1}7 ActivityTaskCompleted\\
+      \ind{2}\{"reply": "run\_tests(ws\_r18)"\}\\
+      11 ActivityTaskScheduled run\_tests\\
+      \alt<2->{\textcolor{RedLine}{\textbf{12 ActivityTaskStarted attempt 2}}}{12 ActivityTaskStarted attempt 2}\\
+      \ind{2}\alt<2->{\textcolor{RedLine}{\textbf{lastFailure: Heartbeat timeout}}}{lastFailure: Heartbeat timeout}\\
+      15 WorkflowTaskTimedOut}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Run 2026-10-19 for this lecture (images/data/crash\_run.py): Temporal Python SDK 1.34.0, local dev server 1.32.0; worker killed with SIGKILL during the test. History lightly shortened.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Does log folding avoid calling the model again in production software? To test the worksheet crash, the harness runs as a workflow on Temporal (Python SDK 1.34.0, a software development kit, and dev server 1.32.0), where both model and test calls are logged activities. One second into the test, the run kills the worker with SIGKILL and starts a replacement. Because event 7 already holds the logged model reply, the replacement replays history and calls the model only once, matching Lecture 2's rule that recorded calls replay while served calls do not. At event 12, Temporal detects a heartbeat timeout (a missed liveness signal from the dead worker) and retries the in-flight test as attempt 2. Because the naive executor cannot recognize the repeat, it launches a second job.
+
+    \notecue{Watch for}{Event 15 (WorkflowTaskTimedOut) records a normal history rebuild after the dead worker's cache vanished, not a failure. Retrying the test is safe only when the executor deduplicates repeated requests.}
+
+    \notecue{Next}{Slide 10 tests the distinction between the complete event log, transcripts, and partial records.}
+  }
+\end{frame}
+
+\begin{frame}{Vote: which record can rebuild the trajectory?}
+  \mlsysactivity{Concept question}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.62\textwidth}
+      \normalsize
+      \choice{A}{the final context window}\\[0.25cm]
+      \choice{B}{every tool result, without dispatches}\\[0.25cm]
+      \answerat{2}{C}{the typed event log with its payloads}\\[0.25cm]
+      \choice{D}{the model, asked to summarize the run}
+    \end{column}
+    \begin{column}{0.35\textwidth}
+      \centering
+      \begin{tikzpicture}[>=Stealth, font=\scriptsize]
+        \node[draw=mlsysaccent,fill=mlsysaccent!10,rounded corners=3pt,minimum width=4.2cm,minimum height=0.55cm,align=center] (l) {\textbf{Event log + payloads}};
+        \node[draw=GreenLine,fill=GreenLine!10,rounded corners=3pt,minimum width=4.2cm,minimum height=0.55cm,align=center,below=0.22cm of l] (r) {\textbf{Fold} $\rightarrow$ control record};
+        \node[draw=midgray,dashed,fill=midgray!6,rounded corners=3pt,minimum width=4.2cm,minimum height=0.5cm,align=center,below=0.22cm of r] (c) {Context window (lossy view)};
+        \draw[->,thick,mlsysaccent] (l) -- (r);
+        \draw[->,dashed,midgray] (r) -- (c);
+      \end{tikzpicture}\\[0.22cm]
+      \raggedright
+      \uncover<2->{\begin{mlsyscard}{mlsysaccent}\small Only C. A log can rebuild every past context window; no context window can rebuild the log.\end{mlsyscard}}
+    \end{column}
+  \end{columns}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    The Temporal trace showed that log folding avoids resampling the model. Decide which of A through D can rebuild a trajectory after a crash, noting that payloads are the delivered input and output bytes carried by each event.
+
+    \notecue{Check}{The answer is C. Only the typed event log with its delivered payloads folds into the control record, which then projects into lossy context views; hashes alone verify integrity only while those bytes survive. A tempting answer is A, because the final context looks complete, yet compaction drops admissions, intents, or a turn-7 credential leak summarized away by turn 12. Option B omits mid-flight dispatches, and D asks a stochastic model to invent history. Segment 1 thus establishes that recovery comes from an append-only log with payloads outliving the worker, folded without the model.}
+
+    \notecue{Teach}{Run peer instruction with an individual vote, one minute of neighbor discussion, and a revote before revealing C. State Segment 1's takeaway aloud.}
+
+    \notecue{Next}{Knowing what to log still leaves an ordering gap, so Slide 11 opens Segment 2 on when an intent must reach storage.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: INTENT
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Even a durable log misses an external action if the worker crashes after sending a request and before recording it. Segment 2 answers when an intent must reach storage before dispatch and which storage tier guarantees durability under a named failure model.
+
+  \notecue{Next}{Slide 12 places the write-ahead barrier between durable intent and external dispatch.}
+}
+\mlsysdivider{When must the intent reach storage, and which storage counts?}{Durable Execution, \S11.3}
+\section{Intent}
+
+\begin{frame}{Intent before dispatch makes every escaped effect visible}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=5.5cm,keepaspectratio]{intent_step}{3}
+  \mlsyscredit{After Durable Execution, \S11.3.2, eq.~1 and fig.~2 (Explore: Durable Intent Zones on mlsysbook.ai).}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    To keep an external effect from escaping unrecorded before a crash, the runtime places a write-ahead barrier before every network send. Definition 11.2 defines durable intent as the operation identity, arguments, grant reference, and reservation acknowledged before dispatch on storage surviving the declared failure domain (the set of faults across which a persistence guarantee holds). Equation 1 enforces the strict order of propose, admit, intent acknowledged, dispatch, and evidence. A crash before acknowledgment proves non-dispatch in a complete log, whereas a crash after correlated evidence establishes the outcome under the endpoint contract (Lecture 7's service promise on repeats and confirmation). Between acknowledgment and evidence lies the in-doubt window, where any crash, even immediately before dispatch, forces recovery to reconcile before dependent work proceeds.
+
+    \notecue{Watch for}{A durable intent proves that work may have escaped. It neither proves the endpoint ran the operation nor authorizes a blind retry.}
+
+    \notecue{Next}{Slide 13 compares unkeyed and keyed executors on the Temporal crash run when test\_r18 lands in doubt.}
+  }
+\end{frame}
+
+\begin{frame}{Predict: the new worker finds test\_r18 in doubt}
+  \mlsysactivity{Predict}{2 min}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=4.9cm,keepaspectratio]{crashrun_step}{2}\\[0.05cm]
+  \only<1|handout:0>{\small The engine retries the test. One executor is keyed by operation id. What runs?}%
+  \only<2-|handout:1>{\small Only the keyed executor settles the retry. The operation id came from the logged intent.}
+  \mlsyscredit{Measured 2026-10-19 (images/data/summary\_RepairNaive.json and summary\_RepairKeyed.json): the same Temporal run, two executors.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    What happens when an engine retries an in-doubt operation? Here two runs of the same Temporal workflow are killed one second into the test, leaving test\_r18 in doubt, differing only in whether the executor keys work by operation ID. Predict what runs in each lane.
+
+    \notecue{Check}{The unkeyed executor launches job\_tests\_2 about 3.9 seconds after job\_tests\_1, leaving two jobs running. The keyed executor matches operation\_id test\_r18 and returns job\_tests\_1, settling without duplication because the logged intent supplied the operation identity. A tempting mistake is assuming durable intent alone prevents duplicate work on an unkeyed endpoint. Recovery applies Lecture 7's settlement-before-retry rule unchanged, probing by logged operation identity and repeating only when the endpoint contract makes repeats safe.}
+
+    \notecue{Watch for}{Durable intent names what must be settled. It never makes a non-idempotent endpoint (one where repeating a request repeats its effect) safe to retry.}
+
+    \notecue{Teach}{Give one minute to predict both lanes before revealing the outcomes.}
+
+    \notecue{Next}{Slide 14 inspects SSD hardware to show which faults an acknowledgment survives.}
+  }
+\end{frame}
+
+\begin{frame}{An acknowledgment covers only the failures its storage survives}
+  \begin{columns}[c]
+    \begin{column}{0.50\textwidth}
+      \centering
+      \begin{tikzpicture}
+        \node[anchor=south west,inner sep=0] (img) {\includegraphics[width=\textwidth,height=4.6cm,keepaspectratio]{ssd_bottom.jpg}};
+        \begin{scope}[x={(img.south east)},y={(img.north west)}]
+          \draw[RedLine,line width=1.4pt,-{Stealth[length=6pt]}] (0.17,0.97) -- (0.17,0.62);
+          \node[fill=white,text=RedLine,font=\footnotesize\bfseries,inner sep=2pt,anchor=south] at (0.17,0.92) {DRAM cache};
+          \draw[darktext,line width=1.2pt,-{Stealth[length=6pt]}] (0.43,-0.02) -- (0.43,0.36);
+          \node[fill=white,text=darktext,font=\footnotesize\bfseries,inner sep=2pt,anchor=north] at (0.43,-0.02) {controller};
+          \draw[GreenLine,line width=1.2pt,-{Stealth[length=6pt]}] (0.80,0.97) -- (0.80,0.72);
+          \node[fill=white,text=GreenLine,font=\footnotesize\bfseries,inner sep=2pt,anchor=south] at (0.80,0.92) {NAND flash};
+        \end{scope}
+      \end{tikzpicture}\\[0.05cm]
+      {\footnotesize Failure-domain durability: name what a write survives}
+    \end{column}
+    \begin{column}{0.47\textwidth}
+      {\footnotesize\textbf{macOS} \texttt{man 2 fsync}}\\[0.05cm]
+      \codeblock{the drive itself may not physically write the data to the platters for quite some time\dots\\[0.3em]
+      \textcolor{RedLine}{\textbf{This is not a theoretical edge case.}}\\[0.3em]
+      F\_FULLFSYNC fcntl asks the drive to flush all buffered data to permanent storage.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: Samsung SSD 860 Pro board, Michael Bemmerl, CC BY 3.0 de, Wikimedia Commons (labels added from the chip markings). Text: macOS 26.4 fsync(2) manual page, excerpt.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Keyed recovery works only if the logged intent survived the crash, so failure-domain durability requires naming which faults an acknowledgment covers. A Samsung SSD 860 Pro circuit board shows why software calls mislead, because the controller buffers writes in volatile DRAM cache before committing them to persistent NAND flash (nonvolatile memory chips). The macOS fsync(2) manual page confirms that a returned fsync only hands bytes to the drive, whereas the F\_FULLFSYNC file-control call (fcntl) forces the drive to flush its buffers to permanent storage. Three tiers follow. The kernel page cache (host memory holding buffered writes) covers a process crash, an honored drive flush covers power or host loss with the volume intact, and a quorum (a majority confirming each write) across off-volume replicas covers volume loss, which the worksheet requires when a replacement worker starts on another machine after host and disk loss together.
+
+    \notecue{Watch for}{Remoteness alone is not enough. An asynchronous replica (one updated in the background after the write returns) can lag behind the acknowledgment and lose committed intents.}
+
+    \notecue{Next}{Slide 15 asks how much latency each acknowledgment tier adds to every dispatch.}
+  }
+\end{frame}
+
+\begin{frame}{Predict: how long does each acknowledgment take?}
+  \mlsysactivity{Predict}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.57\textwidth}
+      \centering
+      \uncover<2->{\safeimg[width=\textwidth,height=4.0cm,keepaspectratio]{acks.pdf}\\[0.05cm]
+      {\footnotesize Median of 300 appends of a 512-byte intent, one laptop SSD}}
+    \end{column}
+    \begin{column}{0.40\textwidth}
+      \footnotesize
+      \begin{tabular}{@{}P{2.05cm}P{2.75cm}@{}}\toprule
+        \textbf{Survives} & \textbf{Acknowledgment} \\\midrule
+        process crash & \texttt{write()} returns \\[0.05cm]
+        power loss & flush the drive honors \\[0.05cm]
+        volume loss & two replicas off the volume \\\bottomrule
+      \end{tabular}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Measured 2026-10-19 (images/data/ack\_latency.py): Apple M5 Max, macOS 26.4, internal SSD, APFS. Tiers: Durable Execution, \S11.3.1, table 2.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Moving down those three durability tiers puts a stronger persistence wait on every dispatch. To price that wait, this experiment timed 300 appends of a 512-byte intent on an Apple M5 Max internal SSD under APFS (macOS's file system). Predict whether write(), fsync(), and F\_FULLFSYNC take microseconds, 1 ms, or 10 ms.
+
+    \notecue{Check}{The measured medians are 0.024 ms for write(), which copies into the kernel page cache, and 0.043 ms for fsync(), which stops short of flushing drive DRAM. Waiting for stable media with F\_FULLFSYNC takes 3.0 ms, 70 times longer. A tempting choice is fsync() to save milliseconds, yet that 70-fold gap shows the manual page in action and breaks power-loss durability. Off-volume quorum replication adds a network round trip (6.5 ms illustrative in the chapter), still small against multi-second model and tool turns.}
+
+    \notecue{Watch for}{Never weaken the declared failure domain to shave milliseconds. A fast acknowledgment from the wrong tier is a false durability claim.}
+
+    \notecue{Teach}{Ask for order-of-magnitude estimates before revealing the measured bars.}
+
+    \notecue{Next}{Slide 16 shows why reading a lagging or incomplete replica breaks non-dispatch proofs.}
+  }
+\end{frame}
+
+\begin{frame}{A missing intent proves non-dispatch only in a complete log}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=5.0cm,keepaspectratio]{replica_step}{2}\\[0.05cm]
+  \uncover<2->{\small Completeness rule: read absence only from a log whose prefix is proven complete.}
+  \mlsyscredit{After Durable Execution, \S11.3.3 (completeness rule, table 3) and \S11.9 (pitfall).}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Why does settling for a lagging replica break recovery even when the primary log recorded the intent? The completeness rule states that an absent intent proves non-dispatch only in a complete, authoritative prefix of the log. Suppose the authoritative log holds the intent for dispatched test\_r18 while an asynchronous replica has not yet received that entry. If recovery reads the stale replica, finds no intent, and concludes that the call never left, it dispatches a duplicate test. In Exercise 8's remediation fleet, the same mistake dispatches a second live infrastructure change. Asynchronous replicas serve read-only inspection, never decisions that an effect did not occur.
+
+    \notecue{Watch for}{The same rule governs diagnostic logs and caches. Only the failure domain's authoritative source can prove absence, and only up to its first gap.}
+
+    \notecue{Next}{Slide 17 examines how group commit shares that authoritative flush overhead across concurrent trajectories.}
+  }
+\end{frame}
+
+\begin{frame}{Group commit shares one flush; each intent still waits for all of it}
+  \centering
+  \safeimg[width=0.88\textwidth,height=4.4cm,keepaspectratio]{groupcommit.pdf}\\[0.05cm]
+  {\small Measured: one F\_FULLFSYNC for $k$ queued intents. Chapter: 2 ms timer, 4 ms flush, 16 intents.}\\[0.05cm]
+  {\small 0.25 ms of storage work each; the first waits 6 ms, the last 4 ms.}
+  \mlsyscredit{Measured 2026-10-19 (images/data/ack\_latency.json). Durable Execution, \S11.3.4, equation 2 (illustrative inputs). DeWitt et al., SIGMOD 1984.}
+  \note{%
+    \mlsysnotemeta{2 min}{Optional}%
+    Requiring an authoritative flush on every dispatch raises a throughput problem when many trajectories queue at one durable store. In 1984, DeWitt and colleagues introduced group commit for main-memory databases, where fast transactions made physical log flushes the bottleneck, coalescing queued records into one shared flush. On the laptop SSD, one F\_FULLFSYNC carrying 1 to 64 intents stays near 3.0 to 3.6 ms, cutting storage work per intent from 3.1 ms to 0.057 ms, yet each intent still waits for the whole flush. Under equation 2, wait equals queue time plus the shared flush. In the chapter's illustrative example (2 ms timer, 4 ms quorum flush, 16 intents), storage work is 0.25 ms per intent, while the first arrival waits 6 ms and the last waits 4 ms.
+
+    \notecue{Watch for}{Amortization (spreading one fixed cost across many items) raises throughput without shortening one dispatch's latency. Doubling the batch timer increases queueing delay directly.}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide and move straight to the database comparison on Slide 18.}
+
+    \notecue{Next}{Slide 18 contrasts database write-ahead logging with agent runtimes that cannot undo remote endpoints.}
+  }
+\end{frame}
+
+\begin{frame}{Databases log before they write; agents cannot undo the world}
+  \begin{columns}[c]
+    \begin{column}{0.28\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.0cm,keepaspectratio]{jim_gray_full.jpg}\\[0.05cm]
+      {\footnotesize Jim Gray, 2006}
+    \end{column}
+    \begin{column}{0.68\textwidth}
+      \small
+      \begin{tabular}{@{}P{2.3cm}P{3.3cm}P{3.3cm}@{}}\toprule
+        & \textbf{Database (ARIES)} & \textbf{Agent runtime} \\\midrule
+        Logs before & writing a page & dispatching a call \\[0.05cm]
+        Owns the state & yes, its pages & no, remote endpoints \\[0.05cm]
+        Can undo & yes, from the log & no, compensate later \\[0.05cm]
+        After a crash & redo, then undo & settle in-doubt calls \\\bottomrule
+      \end{tabular}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: Microsoft Research, CC BY-SA 3.0 us, Wikimedia Commons. Gray 1978; Mohan et al., ACM TODS 1992; Helland, CIDR 2007. Durable Execution, Systems Perspective 11.1.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    Transaction processing confronted this crash-ordering problem decades before agents. In his 1978 notes on database operating systems, Jim Gray established write-ahead logging for crash recovery and introduced two-phase commit (a protocol that prepares changes before committing them across participants). Mohan et al. (1992) turned that discipline into the ARIES recovery protocol, forcing log records to stable storage before modifying disk pages so restart can redo committed work and undo uncommitted changes because the database owns its pages. An agent runtime borrows the write-ahead ordering, not page ownership. Because remote endpoints rarely support two-phase commit, the runtime cannot undo an escaped call from its log; it must settle in-doubt calls and issue compensating actions (follow-up operations that offset unwanted effects, developed in Lecture 12). Helland (2007) reached the same conclusion for large services, using identified idempotent messages across ownership boundaries. Segment 2 thus establishes durable intent before dispatch under a named failure domain and explains why test\_r18 needed an operation ID.
+
+    \notecue{Next}{Because a growing log becomes slow to fold and omits modified workspace files, Slide 19 opens Segment 3 on checkpoints and safe resume.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: CHECKPOINTS AND RESUME
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Segment 3 answers how the control record and modified workspace files restart together at bounded cost, and how a replacement worker proves exclusive ownership before acting.
+
+  \notecue{Next}{Slide 20 shows how a checkpoint binds the control record and workspace files to one log position.}
+}
+\mlsysdivider{How do record and files restart together, and who may act?}{Durable Execution, \S11.4 and \S11.5}
+\section{Checkpoints}
+
+\begin{frame}{A checkpoint binds record and files to one log position}
+  \centering
+  \mlsyssteps[width=\textwidth,height=5.85cm,keepaspectratio]{ckpt_step}{3}
+  \mlsyscredit{After Durable Execution, \S11.4.1 (Explore: Checkpoint Binding on mlsysbook.ai; Chandy and Lamport 1985).}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    A log entry stating that an edit succeeded cannot restore modified files unless the control record and workspace bytes share one recovery boundary. Checkpoint binding ties a record snapshot (record\_R\_ckpt) and workspace snapshot (ws\_r18, made cheap by Lecture 8's copy-on-write workspace sharing unchanged blocks) to one committed log position $c$, so restore unpacks both and folds only the suffix after $c$ without calling the model. The runtime publishes a manifest (an index naming position $c$, integrity hashes, and reducer version) only after all artifact bytes are durable, keeping the prior checkpoint valid if capture crashes midway. In 1985, Chandy and Lamport defined a consistent distributed snapshot as a global state where every recorded receipt matches a recorded send. Copying files seconds after snapshotting the record while a tool still writes violates that rule, producing a torn state that never existed.
+
+    \notecue{Watch for}{If the log references a workspace delta (an incremental file change) whose bytes are missing, fail and mark the run unrecoverable. Recomputing that change is new execution, not restoration.}
+
+    \notecue{Next}{Slide 21 compares storage write volume for full snapshots against incremental deltas.}
+  }
+\end{frame}
+
+\begin{frame}{Full snapshots rewrite old state; deltas write it once}
+  \centering
+  \safeimg[width=0.88\textwidth,height=4.6cm,keepaspectratio]{snapshots.pdf}\\[0.05cm]
+  {\small 500 turns, 128 KB of new state per turn: 50.5 times the bytes written}
+  \mlsyscredit{Durable Execution, \S11.4.2, equation 3 and its worked numbers (illustrative). Derived.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Optional}%
+    As a trajectory edits files and accumulates state across turns, copying everything at each checkpoint rewrites old bytes repeatedly. Equation 3 prices full snapshots against incremental deltas in an illustrative run of 500 turns adding 128 KB of state per turn. Taking a checkpoint every 5 turns produces $n = 100$ checkpoints. Full snapshots rewrite all accumulated state each time, scaling quadratically to 3.2 GB, whereas incremental deltas write each change once for 64 MB, a ratio of $(n+1)/2 = 50.5$. Deltas shift work onto recovery, which must fetch, verify, and apply the chain since the base snapshot, so periodic consolidation publishes a fresh durable base before deleting old deltas.
+
+    \notecue{Watch for}{The quadratic growth comes from full snapshots. The append-only trajectory log already writes every event once.}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide and state orally that incremental deltas avoid quadratic snapshot rewrites before moving to the stride estimate.}
+
+    \notecue{Next}{Choosing a representation leaves cadence open, so Slide 22 estimates the winning checkpoint stride on a 100-turn trace.}
+  }
+\end{frame}
+
+\begin{frame}{Estimate: which checkpoint stride wins on this trace?}
+  \mlsysactivity{Estimate}{3 min}
+  \begin{columns}[c]
+    \begin{column}{0.43\textwidth}
+      \begin{mlsyscard}[top=0.10em,bottom=0.10em]{mlsysaccent}
+        \footnotesize\textbf{Given (illustrative)}\\[0.02cm]
+        100 turns; crashes at 37, 83 ($\lambda{=}0.02$/turn)\\
+        0.5 s pause; 1 s restore, 0.1 s/logged turn\\
+        Strides: 10, 25, or 50 turns
+      \end{mlsyscard}\par\vspace{0.04cm}
+      \footnotesize
+      \uncover<2->{Stride 25: $4{\times}0.5 + 2{\times}1 + 20{\times}0.1 = \mathbf{\textcolor{mlsysaccent}{6\text{ s}}}$\\
+      Totals (10 / 25 / 50): \textbf{8 s}, \textbf{\textcolor{mlsysaccent}{6 s}}, \textbf{10 s}\\[0.03cm]
+      $k^* = \sqrt{2\delta/(\lambda r)} \approx \mathbf{22}$ turns ($\delta$ pause, $r$/turn)}
+    \end{column}
+    \begin{column}{0.54\textwidth}
+      \centering\uncover<2->{\safeimg[width=\textwidth,height=4.55cm,keepaspectratio]{cadence.pdf}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Durable Execution, NM 11.1, equations 5 and 6 and theorem 11.1 (Young 1974). Derived.}
+  \note{%
+    \mlsysnotemeta{3.5 min}{Core}%
+    Choosing a stride applies Young's 1974 tradeoff balancing snapshot pauses against lost work in batch jobs (equations 5 and 6, theorem 11.1, illustrative). On a 100-turn trace crashing at turns 37 and 83 ($\lambda = 0.02$/turn), with a 0.5 s pause, 1 s restore, and 0.1 s per logged turn, compute totals for strides 10, 25, and 50.
+
+    \notecue{Check}{Stride 25 wins at 6 s (2 s checkpoints, 2 s restores, 2 s folding 12 and 8 turns); stride 10 takes 8 s (5 s, 2 s, 1 s) and stride 50 takes 10 s (1 s, 2 s, 7 s). A tempting extreme, every-turn checkpointing, wastes 52 s. Optimal stride $k^* = \sqrt{2\delta/(\lambda r)} \approx 22$ turns drops to 1.6 turns under 20 s of model re-execution versus 0.1 s of folding, so logging stretches it $\sqrt{20/0.1} = 14.1$ times.}
+
+    \notecue{Watch for}{The optimum is flat. Any stride within a factor of 2 adds at most 25 percent overhead, so measure before tuning.}
+
+    \notecue{Teach}{Give pairs two minutes to compute all three totals before revealing the chart.}
+
+    \notecue{Next}{Fast state rebuild still leaves who may act next, so Slide 23 examines a zombie-worker outage.}
+  }
+\end{frame}
+
+\begin{frame}{A delayed worker applied an old plan and emptied a DNS record}
+  \begin{columns}[c]
+    \begin{column}{0.42\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.4cm,keepaspectratio]{ashburn.jpg}\\[0.05cm]
+      {\footnotesize Data centers near Ashburn, Virginia, the region of AWS us-east-1}
+    \end{column}
+    \begin{column}{0.55\textwidth}
+      \footnotesize DynamoDB, us-east-1, 19 to 20 October 2025, 11:48 PM to 2:40 AM (PDT)\\[0.1cm]
+      \codeblock{the DNS Enactor makes a one-time check that its plan is newer than the previously applied plan\dots\\[0.3em]
+      the first Enactor (which had been unusually delayed) applied its much older plan\dots\ overwriting the newer plan.}
+      \textbf{\textcolor{mlsysaccent}{The check ran once, before a long delay.}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Quotes: AWS, Summary of the Amazon DynamoDB Service Disruption, October 2025, aws.amazon.com/message/101925. Photo: Theodore Christopher, CC0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    Rebuilding state is unsafe if a previous worker merely stalled, waking later as a zombie worker after losing ownership. On 19 to 20 October 2025 (11:48 PM to 2:40 AM Pacific Daylight Time, PDT), cloud provider Amazon Web Services (AWS) suffered an outage in its managed cloud database service, Amazon DynamoDB, in region us-east-1. One DNS Enactor (a control-plane worker publishing DNS routing records for the service endpoint) checked once that its plan was newer than the active plan, then stalled. Meanwhile a second Enactor applied a newer plan and started cleaning up older ones. When the delayed Enactor woke, it overwrote the newer plan with its stale one, cleanup deleted it, and the regional endpoint was left with an empty DNS record. The newer-than check belonged at the resource during the write, not once before an arbitrary delay.
+
+    \notecue{Watch for}{The Ashburn aerial photo illustrates the regional concentration of data centers. No individual building is identified as AWS.}
+
+    \notecue{Next}{Slide 24 puts an ordered resume protocol in place so a replacement worker cannot collide with a stalled predecessor or retry prematurely.}
+  }
+\end{frame}
+
+\begin{frame}{Resume proves, owns, restores, reconciles, then admits}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=4.6cm,keepaspectratio]{resume_step}{3}\\[0.05cm]
+  \uncover<3->{\small Resume protocol time $=$ ownership $+$ read $+$ fold $+$ restore $+$ reconcile $+$ prefill}
+  \mlsyscredit{After Durable Execution, \S11.5 and equation 7.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    The resume protocol builds an authorized continuation in five ordered stages priced by equation 7 (ownership + read + fold + restore + reconcile + prefill), preventing split-brain writes (two workers acting as owner at once) and premature retries. Stage one proves that the authoritative log prefix and checkpoint artifacts are complete, reporting any gap as unavailable rather than empty. Stage two acquires a new owner epoch (a monotonically increasing ownership number, moving from 7 to 8) from a strongly consistent lease service (a replicated coordinator issuing a time-limited ownership grant to one agreed worker at a time). Stages three and four restore ws\_r18, fold the log suffix, and reconcile in-doubt test\_r18 by probing its logged operation ID while keeping reservations locked. Stage five admits new work under current limits, keeping a PAUSED run paused, checking prior approvals through Lecture 10's approval escrow, and re-running bounded-liability admission.
+
+    \notecue{Watch for}{Acquiring epoch 8 does not license re-sending test\_r18. Reconciliation and prefill usually dominate resume latency, whereas log folding is cheap.}
+
+    \notecue{Next}{Slide 25 explains how fencing tokens enforce epoch 8 at every write boundary.}
+  }
+\end{frame}
+
+\begin{frame}{A fencing token is checked at the resource on every write}
+  \centering
+  \mlsyssteps[width=\textwidth,height=5.0cm,keepaspectratio]{fence_step}{3}\\[0.05cm]
+  \uncover<3->{\small A lease bounds how long a lost worker blocks recovery; only the epoch check excludes it.}
+  \mlsyscredit{After Durable Execution, \S11.5.1 (fencing tokens; Kleppmann 2016; Burrows 2006).}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    A lease's expiration timeout bounds how long a dead or stalled worker blocks takeover, yet expiry alone never excludes it; every write boundary must check epoch 8. In 2006, Burrows introduced generation-stamped lock sequencers in the Chubby lock service so resources could reject stale holders, which Kleppmann (2016) framed as fencing tokens, monotonically increasing epoch numbers checked at the resource. Suppose worker A holds epoch 7 and stalls during a pause, a network partition (loss of connectivity), or a slow disk while its time-limited lease expires unnoticed. The lease service grants epoch 8 to worker B, whose writes to the log and dispatch gateway (the component sending tool calls) succeed. When worker A wakes with a write tagged with epoch 7, the log rejects it after seeing 8, supplying the check the DynamoDB DNS Enactor lacked.
+
+    \notecue{Watch for}{Fencing stops new writes only at boundaries verifying the epoch (log, gateway, and checking resources). It does not cancel an earlier test\_r18 call already sent, which still requires reconciliation.}
+
+    \notecue{Next}{Slide 26 measures the final term of equation 7, prefill latency on the first call after resume.}
+  }
+\end{frame}
+
+\begin{frame}{The next call after a resume prefilled 10,202 tokens in 8.7 s}
+  \centering
+  \safeimg[width=0.88\textwidth,height=3.3cm,keepaspectratio]{prefill.pdf}\\[0.15cm]
+  {\small Same context; the warm server kept its cached prefix. Median of 3 runs, 7B model.}\\[0.05cm]
+  {\small Chapter: 32,768 tokens need about 2.3 s at an accelerator's 8-bit peak.}
+  \mlsyscredit{Measured 2026-10-19 (images/data/resume\_prefill.py): qwen2.5 7B Q4\_K\_M on Ollama, Apple M5 Max; cold run includes 0.78 s model load. Durable Execution, \S11.5.4 and \S11.9.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    With ownership fenced and state folded in milliseconds, the final term of equation 7 is rebuilding serving state for the next model call. This measurement runs a 15-turn, 10,202-token repair transcript on qwen2.5 7B Q4\_K\_M using Ollama on an Apple M5 Max, taking the median of 3 runs. When a warm server holds the cached prefix in Lecture 5's radix prefix cache, time to first token is 0.12 s. On a cold server that must reload the model (including 0.78 s of load time), the same call takes 8.7 s, about 72 times longer, spent mostly on prefill. For comparison, the chapter's compute floor for 32,768 tokens at an accelerator's peak 8-bit compute throughput is roughly 2.3 s. Resuming blindly on any idle server wastes warm state unless warm-server queueing exceeds cold prefill time. Segment 3 thus binds record and files into log-paced checkpoints and enforces fenced, reconciled, prefix-aware resume.
+
+    \notecue{Next}{Slide 27 opens Segment 4 to show how the same durable log reproduces and debugs runs that already finished.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: REPLAY
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Recovery uses the durable log to continue forward. Segment 4 puts the same log to a second use that admits no production effects, answering how engineers reproduce, regression-test, and debug a trajectory that already ran.
+
+  \notecue{Next}{Slide 28 tests whether rerunning every call at temperature 0 can reproduce a 30-turn trajectory.}
+}
+\mlsysdivider{How do we reproduce and debug a run that already happened?}{Durable Execution, \S11.6 to \S11.8}
+\section{Replay}
+
+\begin{frame}{Vote: does temperature 0 reproduce a trajectory?}
+  \mlsysactivity{Vote}{2.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.44\textwidth}
+      \normalsize True or false?\\[0.2cm]
+      {\small Rerunning each call at temperature 0 reproduces a recorded 30-turn trajectory.}\\[0.3cm]
+      \uncover<2->{\textbf{\textcolor{RedLine}{False.}}\\[0.1cm]
+      \small Our laptop: 1 reply in 30 runs.\\
+      A shared server: \textbf{80} distinct in \textbf{1,000}.\\
+      Even 99\% per call: $0.99^{30} = 74\%$.}
+    \end{column}
+    \begin{column}{0.53\textwidth}
+      \centering\uncover<2->{\safeimg[width=\textwidth,height=3.4cm,keepaspectratio]{feynman.pdf}\\[0.05cm]
+      {\footnotesize 1,000 completions at temperature 0, one 235B model}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{He and Thinking Machines Lab, ``Defeating Nondeterminism in LLM Inference,'' 2025 (Qwen3-235B-A22B-Instruct-2507). Laptop: images/data/resample.json. Durable Execution, \S11.9.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Recall Slide 2's caution about greedy decoding (temperature 0) on shared servers. Before checking the data, decide whether that setting reproduces a recorded run across 30 turns.
+
+    \notecue{Check}{False, exposing the fallacy that greedy reruns reproduce trajectories. A tempting answer is true, because on an isolated laptop serving one request at a time, 30 runs at temperature 0 gave one reply. In their 2025 inference-nondeterminism study, He and Thinking Machines Lab tested the 235B model Qwen3-235B-A22B-Instruct-2507 on a shared batched server, finding 80 distinct replies in 1,000 temperature-0 completions. Recalling Lecture 2, batching changes floating-point reduction order; after 102 identical tokens, 992 runs wrote ``Queens, New York'' and 8 wrote ``New York City.'' By Lecture 1's horizon compounding, even an optimistic 99 percent per-call repeatability yields $0.99^{30} = 74\%$ over 30 turns before clocks, IDs, or external state shift.}
+
+    \notecue{Watch for}{Batch-invariant kernels (arithmetic order fixed across batch sizes) made all 1,000 runs match there, yet hosted providers can still change models underneath, so reproduction needs recorded replies.}
+
+    \notecue{Teach}{Take a true-or-false vote before revealing the answer and plot.}
+
+    \notecue{Next}{Slide 29 shows how replay substitutes recorded inputs across three operational modes.}
+  }
+\end{frame}
+
+\begin{frame}{Replay substitutes recorded inputs; three modes, three answers}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=5.0cm,keepaspectratio]{replay_step}{2}\\[0.1cm]
+  \uncover<2->{\footnotesize\textbf{Time travel:} past state.\enspace \textbf{Regression:} new harness, old inputs.\enspace \textbf{Branch:} one change, new run.}
+  \mlsyscredit{After Durable Execution, \S11.6, figure 3 and table 5 (redrawn).}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Because live reruns cannot regenerate replies reliably, record-and-replay substitutes logged inputs at every nondeterministic boundary. Where live execution appends each model call, tool result, clock read, and ID to the log, replay replaces the live model with a stub (a stand-in returning recorded replies), disconnects tools, and feeds those recorded inputs in order. Any unmatched command halts replay rather than issuing a live call. One recording serves three distinct modes. Time travel folds state at any past boundary, such as the exact prompt bytes at turn 18. Harness regression tests revised harness code against recorded inputs. Counterfactual branching forks from a checkpoint with one controlled change inside a sandbox with production effects off and no inherited approvals.
+
+    \notecue{Watch for}{A counterfactual branch succeeding once is a single experiment. Reliability claims require evaluating repeated runs across a sample of tasks, developed in Lecture 13.}
+
+    \notecue{Next}{Slide 30 demonstrates harness regression replay catching an unmatched call in Temporal.}
+  }
+\end{frame}
+
+\begin{frame}{Replay rejected a revised harness at its first unmatched call}
+  \begin{columns}[T]
+    \begin{column}{0.40\textwidth}
+      {\footnotesize\textbf{Revised harness}: test before model}\\[0.05cm]
+      \codeblock{\textcolor{RedLine}{\textbf{test = await workflow.}}\\
+      \ind{1}\textcolor{RedLine}{\textbf{execute\_activity(}}\\
+      \ind{2}\textcolor{RedLine}{\textbf{run\_tests\_keyed, ...)}}\\
+      proposal = await workflow.\\
+      \ind{1}execute\_activity(\\
+      \ind{2}call\_model, PROMPT, ...)}
+    \end{column}
+    \begin{column}{0.57\textwidth}
+      {\footnotesize\textbf{Replayed against the recorded history}}\\[0.05cm]
+      \codeblock{NondeterminismError: [TMPRL1100] Nondeterminism error: Activity type of scheduled event 'call\_model' does not match activity type of activity command 'run\_tests\_keyed'}
+      {\footnotesize The original harness replayed the same history cleanly.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Run 2026-10-19 for this lecture (images/data/crash\_run.py and replay.json): Temporal Python SDK 1.34.0 Replayer, history of the keyed run.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    To see that halt rule in action, the saved event history of the keyed Temporal run was replayed twice using Temporal Python SDK 1.34.0 Replayer, with no model, worker, or executor running. The original harness replayed cleanly. Reordering the harness so run\_tests\_keyed executes before call\_model immediately halts with NondeterminismError [TMPRL1100]. That halt enforces the matching-request rule, under which every outgoing command must match the recording and any mismatch fails comparison rather than falling back to a live call. Whether a mismatch is a bug depends on intent. An intentional order change must be declared in the test, whereas an accidental one is a regression.
+
+    \notecue{Watch for}{A clean regression replay proves only harness compatibility on one recorded history, never task competence.}
+
+    \notecue{Next}{When two runs do disagree, Slide 31 shows how to pinpoint their earliest divergence.}
+  }
+\end{frame}
+
+\begin{frame}{Diagnose: where did the two runs first differ?}
+  \mlsysactivity{Diagnose}{2.5 min}
+  \centering
+  \mlsyssteps[width=\textwidth,height=4.95cm,keepaspectratio]{diverge_step}{2}\\[0.05cm]
+  \small Compare boundary by boundary from a verified checkpoint; stop at the first mismatch.
+  \mlsyscredit{After Durable Execution, \S11.7, table 6 and the r18 example.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    After a harness update, two runs of patch r18 yield different final patches, while each turn logs four boundaries (assembled context, model reply, harness decision, tool observation). Where should diagnosis start, and what does the earliest mismatch show?
+
+    \notecue{Check}{Compare boundaries in order from a verified checkpoint under a declared equivalence and stop at the first mismatch (first-divergence localization). Turn 18 matches everywhere, whereas turn 19 differs at context assembly before any model call. The recorded r18 test result matches, yet a changed Lecture 4 compaction rule dropped that the regression suite was omitted while keeping ``passed.'' Later differences can stem from that change; starting at the final patch is tempting yet hides root cause under downstream drift. Segment 4 thus establishes that reproduction replays recorded replies and debugging starts at the first mismatched boundary.}
+
+    \notecue{Watch for}{Localization is a bounded claim. Confirming whether the missing note misled the model requires a controlled branch, and equal context hashes do not verify identical decoding settings or served weights.}
+
+    \notecue{Teach}{Give one minute before revealing the defect.}
+
+    \notecue{Next}{Replay works only while recorded bytes survive, so Slide 32 prices keeping them for a year.}
+  }
+\end{frame}
+
+\begin{frame}{A year of recovery data costs 0.7\% of one attempt}
+  \centering
+  \safeimg[width=0.88\textwidth,height=3.3cm,keepaspectratio]{retention.pdf}\\[0.15cm]
+  {\small 12 months at \$23 per TB-month: about 1.5 cents, against a \$2.10 attempt}\\[0.05cm]
+  {\small Recovery, replay, and diagnostics each keep their own bytes for their own time.}
+  \mlsyscredit{Durable Execution, NM 11.2 (illustrative). Derived.}
+  \note{%
+    \mlsysnotemeta{2 min}{Optional}%
+    Replay and localization hold only while recorded artifacts remain intact, so pricing a year of storage tests whether cost limits retention. In Napkin Math 11.2 (illustrative), 30 turns with 4 KB event envelopes and 128 KB of delivered inputs and results create a 3.96 MB log; one 50 MB workspace snapshot brings the total to about 54 MB. Keeping 54 MB for 12 months at \$23 per TB-month costs roughly 1.5 cents, or 0.7 percent of a \$2.10 attempt and 0.05 percent for the log alone. Because snapshots are 93 percent of the bytes, sharing repository bases by content hash (a cryptographic fingerprint of the bytes) is the main lever across three lifetimes for active recovery, historical replay, and diagnostic traces (whose retention Lecture 14 develops). Retention therefore follows the recovery and replay promise rather than storage convenience.
+
+    \notecue{Watch for}{Deleting ws\_r18 while keeping its hash in the manifest makes restoration impossible. A digest identifies bytes without storing them.}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide and move to the synthesis retrieval on Slide 33.}
+
+    \notecue{Next}{With logging, intent, checkpoints, and replay in place, Slide 33 returns to the opening test\_r18 crash.}
+  }
+\end{frame}
+
+% =============================================================================
+% CLOSE
+% =============================================================================
+\begin{frame}{What the new worker should do with test\_r18}
+  \mlsysactivity{Retrieval}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.30\textwidth}
+      \begin{mlsyscard}{errorstroke}\small\textbf{The hook:} 30 restarts from the prompt chose 8 different first steps; 5 ran the test again.\end{mlsyscard}
+    \end{column}
+    \begin{column}{0.67\textwidth}
+      \only<1|handout:0>{\normalsize List, in order, what the replacement worker does before it runs anything.}%
+      \only<2->{\footnotesize
+      \begin{tabular}{@{}P{0.4cm}P{7.4cm}@{}}\toprule
+        1 & Prove the authoritative log is complete \\[0.03cm]
+        2 & Take ownership: epoch 8, fenced at log and gateway \\[0.03cm]
+        3 & Restore ws\_r18 and fold the suffix; no model call \\[0.03cm]
+        4 & Probe test\_r18 by its id: job\_tests\_1 found \\[0.03cm]
+        5 & Admit the next step under current limits \\\bottomrule
+      \end{tabular}\\[0.15cm]}
+      \uncover<3->{\footnotesize\textbf{\textcolor{mlsysaccent}{The intent was logged before dispatch, so the test was known, and its identity let one job settle the retry.}}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Measured runs: images/data/resample.json and summary\_RepairKeyed.json. Durable Execution, \S11.5 and \S11.10.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Return to the opening hook, where 30 prompt restarts chose 8 distinct first steps and launched 5 duplicate tests. Using everything the four segments built, list in order the five stages the replacement worker must run on test\_r18 before executing any new action.
+
+    \notecue{Check}{The five ordered stages are proving the authoritative log complete, taking fenced ownership under epoch 8, restoring ws\_r18 and folding the suffix without calling the model, probing test\_r18 by operation ID to recover job\_tests\_1, and admitting new work under live limits. A tempting shortcut is retrying or admitting immediately after restoring state, risking split-brain writes or duplicate jobs. That answers today's driving question, because writing durable intent before dispatch kept the test visible and its identity let one job settle the retry.}
+
+    \notecue{Watch for}{Even a complete log cannot tell whether an in-doubt call ran on an endpoint with no probe, nor whether a recorded action was right.}
+
+    \notecue{Teach}{Give 60 seconds of retrieval to list the five stages in order before revealing the table, then ask what the log still cannot answer.}
+
+    \notecue{Next}{Slide 34 distills those mechanisms into four lecture takeaways.}
+  }
+\end{frame}
+
+\begin{frame}{Takeaways}
+  \thumbline{thumb_log.pdf}{Recovery folds an append-only log into the record; the context window cannot rebuild it.}\\[0.12cm]
+  \thumbline{thumb_intent.pdf}{The intent is durable before dispatch, under a named failure domain; absence proves nothing in an incomplete log.}\\[0.12cm]
+  \thumbline{thumb_cadence.pdf}{Logging each turn lengthens the optimal checkpoint stride about 14 times; resume reconciles before it admits.}\\[0.12cm]
+  \thumbline{thumb_replay.pdf}{Reproduction replays recorded replies; debugging starts at the first mismatched boundary.}
+  \note{%
+    \mlsysnotemeta{1 min}{Core}%
+    Together, the four segments close both the horizon and state exposures across worker crashes. Recovery folds an append-only log rather than trusting the context window. Under the principle of intent before effect, durable intent precedes dispatch within a named failure domain, while absence proves nothing in an incomplete log. Logging stretches the optimal checkpoint stride about 14 times, and fenced resume reconciles before admitting new work. Finally, reproduction replays recorded replies rather than rerunning the model, while debugging stops at the first mismatched boundary. Test recall by naming which experiment or case proved each claim.
+
+    \notecue{Teach}{Ask which slide proved each claim. If short on time, read only the first two takeaways aloud.}
+
+    \notecue{Next}{Slide 35 closes the technical material with design choices that durable logs leave unsettled.}
+  }
+\end{frame}
+
+\begin{frame}{Open questions}
+  \normalsize
+  \begin{itemize}\setlength{\itemsep}{0.3cm}
+    \item Many tools offer no status query and no idempotency key. Should a runtime refuse them, wrap them, or escalate every in-doubt call to a person?
+    \item A hosted model can change underneath a long run. How should a runtime record what it called, when the provider does not say?
+    \item Recovery data is cheap to keep, but it holds prompts, outputs, and secrets that leaked into tools. Who decides how long it lives?
+  \end{itemize}
+  \note{%
+    \mlsysnotemeta{1 min}{Optional}%
+    Even when durable logging works as designed, three boundaries resist a single standard policy. First, when an endpoint offers neither status queries nor idempotency keys, should the runtime refuse it, wrap it, or escalate every in-doubt call under Lecture 7's settlement-before-retry rule? Second, how should a runtime record provider provenance (available model checkpoint, serving-stack, and configuration metadata, plus any gaps) when hosted models change silently during long runs? Third, cheap retention (about 1.5 cents per year) collides with privacy when logs capture prompts, outputs, and leaked credentials, a tradeoff Lecture 14 develops.
+
+    \notecue{Teach}{For a 50-minute class, skip this slide and move directly to the reading guide on Slide 36.}
+
+    \notecue{Next}{Slide 36 points to chapter sections, interactive figures, and foundational papers.}
+  }
+\end{frame}
+
+\begin{frame}{Read and explore}
+  \footnotesize
+  \begin{itemize}\setlength{\itemsep}{0.05cm}
+    \item \textbf{Read:} Durable Execution, \S11.2 to \S11.8; Checkpoints 11.1 to 11.4; Napkin Math 11.1 and 11.2 by hand; exercises 1, 3, and 8.
+    \item \textbf{Explore:} interactive \emph{Trajectory Log Fold}, \emph{Durable Intent Zones}, and \emph{Checkpoint Binding} figures on mlsysbook.ai.
+    \item Mohan et al., ``ARIES,'' ACM TODS, 1992: write-ahead logging and repeating history.
+    \item Young, ``A First Order Approximation to the Optimum Checkpoint Interval,'' CACM, 1974.
+    \item Elnozahy et al., ``A Survey of Rollback-Recovery Protocols,'' ACM Computing Surveys, 2002.
+    \item Helland, ``Life Beyond Distributed Transactions,'' CIDR 2007: idempotent messages across boundaries.
+    \item Burckhardt et al., ``Durable Functions,'' OOPSLA 2021: semantics of durable workflows.
+  \end{itemize}
+  \note{%
+    \mlsysnotemeta{1 min}{Core}%
+    Start with Durable Execution \S11.2 to \S11.8, Checkpoints 11.1 to 11.4, Napkin Math 11.1 and 11.2, Exercise 8 (which prices the stale-replica pitfall for the remediation fleet), and the interactive figures on mlsysbook.ai. Each paper anchors one mechanism from this lecture. ARIES (Mohan et al. 1992) covers write-ahead redo and undo, Young (1974) derives the optimal checkpoint interval behind checkpoint stride, and Elnozahy et al. (2002) surveys rollback-recovery with logged nondeterminism. Helland (2007) develops identified idempotent messages across boundaries, and Burckhardt et al. (2021) formalizes durable workflow semantics. The scripts in images/data rerun every measurement shown in this lecture.
+
+    \notecue{Next}{Slide 37 bridges to Lecture 12 on handling external state that remains half changed even with a complete log.}
+  }
+\end{frame}
+
+\begin{frame}[c]
+  \begin{columns}[c]
+    \begin{column}{0.34\textwidth}
+      \centering\mlsyskitfig[width=\textwidth,height=4.2cm,keepaspectratio]{stack_runtime}
+    \end{column}
+    \begin{column}{0.62\textwidth}
+      {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} FAILURE RECOVERY}}\\[0.5cm]
+      {\LARGE\bfseries Even when the log records every step, why can a recovered run still leave external state half changed?}
+    \end{column}
+  \end{columns}
+  \note{%
+    \mlsysnotemeta{0.5 min}{Core}%
+    Durable execution ensures that the trajectory's control record survives worker crashes and keeps in-doubt calls visible. Yet even when every step is logged, remote endpoints hold external effects that a local log cannot undo, leaving the outside world half changed when a multi-step run fails partway through.
+
+    \notecue{Next}{Lecture 12 (Failure Recovery) builds safe retries, pre-registered compensating actions, step ordering around irreversible points of no return, and loop watchdogs that stop runs failing without raising an error.}
+  }
+\end{frame}
+
+\end{document}

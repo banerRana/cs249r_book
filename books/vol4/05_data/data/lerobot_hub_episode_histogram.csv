@@ -1,0 +1,65 @@
+# Figures: vol4:fig-05-lerobot-hub
+# Source: Hugging Face Hub LeRobot datasets (@cadene2024lerobot): episodes per dataset, power-of-two bins by creation year
+# Locator: Hugging Face Hub REST API GET /api/datasets?filter=LeRobot (snapshot 2026-10-12), embedded cardData meta/info.json total_episodes across 59,031 public repositories
+# URL: https://huggingface.co/api/datasets?filter=LeRobot
+# License: Factual-Extract (public Hugging Face Hub dataset repository metadata aggregated into episode-count histogram bins)
+# Verified: 2026-10-12
+# Epistemic: measured (Hugging Face Hub API snapshot of embedded meta/info.json episode counts across public LeRobot-tagged datasets)
+# Method: scripted (paginated Hugging Face Hub datasets API for filter=LeRobot, extracted embedded meta/info.json episode counts for 59,031 public datasets, and grouped counts by creation year into half-open power-of-two bins)
+# Columns:
+#   year: integer [year] — Calendar year in which the Hugging Face dataset repository was created
+#   bin_lo: number [episodes] — Inclusive lower bound of the half-open power-of-two episode-count bin
+#   bin_hi: number [episodes] — Exclusive upper bound of the half-open power-of-two episode-count bin
+#   datasets: integer [datasets] — Number of public LeRobot-tagged datasets created in year whose episode count falls in the bin
+# Notes: Episode counts parsed from each dataset card's embedded meta/info.json for the 59,031 datasets that carry one; a 25-dataset spot check against info.json matched 21 exactly (cards can lag the data). Bin b holds counts in [bin_lo, bin_hi).
+year,bin_lo,bin_hi,datasets
+2024,1.0,2.0,34
+2024,2.0,4.0,69
+2024,4.0,8.0,26
+2024,8.0,16.0,36
+2024,16.0,32.0,30
+2024,32.0,64.0,77
+2024,64.0,128.0,35
+2024,128.0,256.0,23
+2024,256.0,512.0,4
+2024,512.0,1024.0,17
+2024,1024.0,2048.0,7
+2024,2048.0,4096.0,5
+2024,4096.0,8192.0,1
+2024,8192.0,16384.0,1
+2025,0.0,1.0,475
+2025,1.0,2.0,4292
+2025,2.0,4.0,3874
+2025,4.0,8.0,2868
+2025,8.0,16.0,3494
+2025,16.0,32.0,3005
+2025,32.0,64.0,3344
+2025,64.0,128.0,1403
+2025,128.0,256.0,698
+2025,256.0,512.0,369
+2025,512.0,1024.0,156
+2025,1024.0,2048.0,91
+2025,2048.0,4096.0,38
+2025,4096.0,8192.0,20
+2025,8192.0,16384.0,11
+2025,16384.0,32768.0,3
+2025,32768.0,65536.0,11
+2025,65536.0,1000000000000.0,18
+2026,0.0,1.0,6366
+2026,1.0,2.0,4241
+2026,2.0,4.0,2212
+2026,4.0,8.0,2508
+2026,8.0,16.0,3960
+2026,16.0,32.0,4107
+2026,32.0,64.0,4726
+2026,64.0,128.0,2932
+2026,128.0,256.0,1582
+2026,256.0,512.0,1109
+2026,512.0,1024.0,344
+2026,1024.0,2048.0,179
+2026,2048.0,4096.0,101
+2026,4096.0,8192.0,63
+2026,8192.0,16384.0,24
+2026,16384.0,32768.0,8
+2026,32768.0,65536.0,18
+2026,65536.0,1000000000000.0,16

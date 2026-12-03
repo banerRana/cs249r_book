@@ -1,0 +1,141 @@
+concept_map:
+  schema_version: 2
+  source: 16_conclusion.qmd
+  generated_date: '2026-10-13'
+  primary_concepts: []
+  secondary_concepts: []
+  claims: {}
+  touches:
+    - concept: Dual mandate
+      owner: 01_introduction
+    - concept: Bitter lesson and bottleneck migration
+      owner: 01_introduction
+    - concept: The system is the model
+      owner: 01_introduction
+    - concept: Iron law of ML systems
+      owner: 01_introduction
+    - concept: D·A·M diagnosis
+      owner: 01_introduction
+    - concept: Data defines behavior
+      owner: 01_introduction
+    - concept: Silent degradation
+      owner: 01_introduction
+    - concept: Silicon contract
+      owner: 02_system_paradigms
+    - concept: Workload archetypes and lighthouses
+      owner: 02_system_paradigms
+    - concept: Physical walls set deployment tiers
+      owner: 02_system_paradigms
+    - concept: Data gravity
+      owner: 02_system_paradigms
+    - concept: Lab-to-field gap
+      owner: 03_ml_lifecycle
+    - concept: Data as code practice
+      owner: 04_data_engineering
+    - concept: Drift statistics
+      owner: 04_data_engineering
+    - concept: Training-serving consistency
+      owner: 04_data_engineering
+    - concept: The feeding problem
+      owner: 04_data_engineering
+    - concept: Validation at the ingestion boundary
+      owner: 04_data_engineering
+    - concept: Efficient architecture families
+      owner: 06_nn_architectures
+    - concept: Autoregressive decode and the KV cache
+      owner: 06_nn_architectures
+    - concept: Dispatch overhead law
+      owner: 07_frameworks
+    - concept: IO-aware attention
+      owner: 08_training
+    - concept: Measuring data value
+      owner: 09_data_selection
+    - concept: Accuracy-efficiency frontier
+      owner: 10_model_compression
+    - concept: Combined techniques do not multiply
+      owner: 10_model_compression
+    - concept: Quantization regimes and the cliff
+      owner: 10_model_compression
+    - concept: Accelerator anatomy
+      owner: 11_hw_acceleration
+    - concept: Roofline and ridge point
+      owner: 11_hw_acceleration
+    - concept: Amdahl's law
+      owner: 11_hw_acceleration
+    - concept: Energy ladder
+      owner: 11_hw_acceleration
+    - concept: Verification gap
+      owner: 12_benchmarking
+    - concept: Quality beyond accuracy
+      owner: 12_benchmarking
+    - concept: Latency distribution and the SLO
+      owner: 12_benchmarking
+    - concept: Latency budget
+      owner: 13_model_serving
+    - concept: Queueing sets headroom
+      owner: 13_model_serving
+    - concept: LLM serving phases
+      owner: 13_model_serving
+    - concept: Operations loop
+      owner: 14_ml_ops
+    - concept: Layered monitoring and detection delay
+      owner: 14_ml_ops
+    - concept: Bias feedback loops
+      owner: 15_responsible_engr
+    - concept: Fairness criteria for release
+      owner: 15_responsible_engr
+    - concept: Lifecycle TCO
+      owner: 15_responsible_engr
+    - concept: Energy to carbon
+      owner: 15_responsible_engr
+  technical_terms:
+    - P99 Latency
+    - INT8 Quantization
+    - Depthwise Separable Convolutions
+    - Mobile NPU
+    - KV Cache
+    - Embedding Table
+    - Continuous Batching
+    - Speculative Decoding
+    - Service Level Objective (SLO)
+    - Mean Time Between Failures (MTBF)
+    - Mean Time To Failure (MTTF)
+    - Uncertainty Quantification
+  formulas:
+    - 'Data-as-code heuristic: Behavior ~= f(data, labels, sampling, and preprocessing)'
+    - 'Data gravity: C_move(D) >> C_move(compute) when datasets are large and networks are constrained'
+    - 'Iron-law decomposition: T = (Samples/Task) * (FLOPs/Sample) * (Seconds/FLOP), unpacking sequentially as T = D_vol
+      / BW + O / (R_peak * eta_hw) + L_lat; overlap instead uses the critical path'
+    - 'Roofline bound: R <= min(R_peak, I * BW)'
+    - 'Workload energy: E_move,total = sum_i N_i E_i; E_compute,total = sum_j N_j E_j'
+    - 'Amdahl''s Law: Speedup = 1 / ((1 - p) + p / s)'
+    - 'Verification requirement: Pr_(x,y)~P_deploy,d[d(f(x),y) <= tau] >= 1 - epsilon, with finite-sample confidence
+      stated'
+    - 'Locally fitted drift model: A(t) ~= A_0 - lambda D(P_t || P_0), only after fitting outcomes in the observed
+      range'
+    - 'Training-serving skew indicator: E[|f_serve(x) - f_train(x)|]; not a universal accuracy-loss equation'
+    - 'Scenario-specific bias recurrence: Delta_g(k) ~= Delta_g(0) alpha^k under an approximately constant measured
+      alpha and no intervention'
+    - 'Selected tail ratio: L_q / mean latency for the product-specified quantile q'
+    - 'Independent-component approximation: cluster MTTF ~= component MTTF / N under equal independent hazards'
+  methodologies:
+    - Trace how data, architecture, compression, hardware, serving, and monitoring decisions constrain one another
+    - Diagnose bottlenecks with the iron law, roofline reasoning, and arithmetic intensity
+    - Evaluate optimization proposals across the full Pareto frontier
+    - Validate quantized and optimized artifacts on the actual serving path
+    - Monitor drift, skew, tail latency, and subgroup performance in production
+    - Diagnose monitoring signals before choosing rollback, fallback, or retraining
+    - Profile end-to-end pipelines before optimizing individual stages
+    - Design robust systems with redundancy, ensembles, uncertainty estimates, and fallback policies
+    - Use single-system reasoning to recognize when scale changes the resource boundary
+  applications:
+    - Lighthouse model bottleneck diagnosis
+    - Cost-of-token analysis for LLM serving
+    - Horizon-scale reliability reasoning
+    - Production robustness checklisting
+    - Cross-domain ML systems synthesis
+    - Quantized-serving validation against accuracy, hardware, and SLO constraints
+    - Mobile and edge deployment under power, memory, and latency constraints
+    - Cause-specific rollback, fallback, data collection, and retraining response design
+    - Responsible AI monitoring for subgroup fairness, access, and sustainability
+    - Robust AI deployment in healthcare, transportation, and finance

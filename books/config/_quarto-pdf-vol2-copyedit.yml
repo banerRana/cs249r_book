@@ -1,0 +1,171 @@
+# =============================================================================
+# VOLUME II PDF CONFIGURATION — COPYEDIT VERSION (Double-spaced, 9pt)
+# =============================================================================
+# Double-spaced PDF for MIT Press copyediting workflow.
+# Output: Single pages (not spreads), double line spacing for annotation.
+#
+# Usage:
+#   cp config/_quarto-pdf-vol2-copyedit.yml _quarto.yml
+#   quarto render --to titlepage-pdf
+#
+# Note: This produces a much longer PDF (~2x pages) due to double spacing.
+# Use _quarto-pdf-vol2.yml for the final single-spaced production PDF.
+# =============================================================================
+
+project:
+  pre-render:
+    - ../tools/build_notation.py
+  output-dir: _build/pdf-vol2-copyedit
+
+book:
+  favicon: shared/assets/images/icons/favicon.png
+  cover-image: vol2/covers/cover-hardcover-book-vol2.png
+  cover-image-alt: "Cover image."
+
+  title: "Scaling Machine Learning Systems"
+  subtitle: "COPYEDIT VERSION — Double-Spaced"
+
+  date: today
+  date-format: long
+
+  author:
+    name: Vijay Janapa Reddi
+    email: vj@eecs.harvard.edu
+    url: https://www.google.com/search?q=Vijay+Janapa+Reddi
+    affiliations: Harvard University
+    corresponding: true
+    roles: "Author, editor and curator."
+
+  abstract: |
+    Machine learning systems at scale are fleets of thousands of accelerators, joined by networks and storage, that train and serve models as if they were one machine. Engineering them means designing the fleet as a whole, because at this size communication between machines can cost more than computation, hardware failure becomes routine, and system behavior emerges from interactions no single component controls. Model quality improves predictably as data, parameters, and compute grow, and that predictability is why fleets keep growing.
+
+    This book develops the principles for building and operating such fleets. It begins with physical infrastructure, including datacenter compute and power, the network fabrics that join accelerators, and the storage systems that feed them. It then covers distributed training, including collective communication, parallelism strategies, fault tolerance, and cluster orchestration. It turns next to production, with fleet efficiency, inference for models too large for one device, edge and federated learning, and operations at scale, and it closes with security, privacy, robustness, sustainability, and responsible AI as properties a fleet must be engineered to enforce.
+
+    Bandwidth, failure rates, queuing delay, and scaling efficiency are the working quantities. Readers learn to design training and serving infrastructure and to predict its cost and risk before building it. The book assumes the single-machine foundations of an introductory course in machine learning systems and serves graduate students and practitioners who build or operate large-scale ML infrastructure.
+
+  repo-url: https://github.com/harvard-edge/cs249r_book
+
+  page-footer:
+    left: |
+      Written, edited and curated by Prof. Vijay Janapa Reddi (Harvard University)
+    right: |
+      Built with <a href="https://quarto.org/">Quarto</a>.
+
+  chapters:
+    # `type: book` requires the first chapter to be literally `index.qmd`.
+    # The build workflow creates it as a symlink to `index-vol2.qmd` per-job.
+    - index.qmd
+
+    # ==================================================
+    # Volume II Frontmatter
+    # ==================================================
+    - vol2/frontmatter/dedication.qmd
+    - vol2/frontmatter/author_note.qmd
+    - vol2/frontmatter/about.qmd
+    - vol2/frontmatter/acknowledgements.qmd
+    - vol2/frontmatter/ai_use.qmd
+    - vol2/frontmatter/notation.qmd
+
+    # ==================================================
+    # Introduction (frames the whole book)
+    # ==================================================
+    - vol2/01_introduction/01_introduction.qmd
+
+    # ==================================================
+    # Part I: The Fleet
+    # ==================================================
+    - vol2/parts/fleet_principles.qmd
+    - vol2/02_compute_infrastructure/02_compute_infrastructure.qmd
+    - vol2/03_network_fabrics/03_network_fabrics.qmd
+    - vol2/04_data_storage/04_data_storage.qmd
+
+    # ==================================================
+    # Part II: Distributed ML
+    # ==================================================
+    - vol2/parts/distributed_ml_principles.qmd
+    - vol2/05_collective_communication/05_collective_communication.qmd
+    - vol2/06_distributed_training/06_distributed_training.qmd
+    - vol2/07_fault_tolerance/07_fault_tolerance.qmd
+    - vol2/08_fleet_orchestration/08_fleet_orchestration.qmd
+
+    # ==================================================
+    # Part III: The Fleet in Production
+    # ==================================================
+    - vol2/parts/deployment_principles.qmd
+    - vol2/09_performance_engineering/09_performance_engineering.qmd
+    - vol2/10_inference/10_inference.qmd
+    - vol2/11_edge_intelligence/11_edge_intelligence.qmd
+    - vol2/12_ops_scale/12_ops_scale.qmd
+
+    # ==================================================
+    # Part IV: The Responsible Fleet
+    # ==================================================
+    - vol2/parts/responsible_fleet_principles.qmd
+    - vol2/13_security_privacy/13_security_privacy.qmd
+    - vol2/14_robust_ai/14_robust_ai.qmd
+    - vol2/15_sustainable_ai/15_sustainable_ai.qmd
+    - vol2/16_responsible_ai/16_responsible_ai.qmd
+    - vol2/17_conclusion/17_conclusion.qmd
+    - vol2/backmatter/references.qmd
+
+  # ==================================================
+  # Appendices (uses Appendix A, B, C... numbering)
+  # ==================================================
+  appendices:
+    - vol2/backmatter/appendix_dam.qmd           # A: Single-Machine Foundations (D·A·M, prerequisite recap)
+    - vol2/backmatter/appendix_c3.qmd            # B: C³ Taxonomy (the fleet diagnostic framework)
+    - vol2/backmatter/appendix_fleet.qmd         # C: Fleet Foundations (cross-cutting C³ reference numbers)
+    - vol2/backmatter/appendix_communication.qmd # D: Communication Foundations (C³ communication axis)
+    - vol2/backmatter/appendix_reliability.qmd   # E: Reliability Foundations (C³ coordination axis)
+    - vol2/backmatter/appendix_inference.qmd     # F: Inference Foundations (queuing theory + KV cache)
+    - vol2/backmatter/appendix_assumptions.qmd   # G: System Assumptions (napkin-math reference)
+    - vol2/backmatter/glossary/glossary.qmd      # H: Glossary
+
+bibliography:
+  - references.bib
+
+language: config/shared/base/crossref-labels.yml
+
+execute:
+  env:
+    PYTHONPATH: "..:../mlsysim"
+    MPLBACKEND: "Agg"
+
+metadata-files:
+  - config/shared/base/crossref-labels.yml
+  - config/shared/base/custom-numbered-blocks.yml
+  - config/shared/base/execute-env.yml
+  - config/shared/base/diagram.yml
+  - config/shared/base/citation-style.yml
+  - config/shared/pdf/filters.yml
+  - config/shared/pdf/filter-metadata.yml
+  - config/shared/vol2/filter-metadata-paths.yml
+  - config/shared/pdf/custom-numbered-blocks-overrides.yml
+  - config/shared/pdf/titlepage-theme-common.yml
+  - config/shared/pdf/titlepage-pdf-common.yml
+  - config/shared/pdf/titlepage-pdf-copyedit-common.yml
+  - config/shared/pdf/copyedit-watermark.yml
+  - config/shared/pdf/build-copyedit-common.yml
+
+format:
+  titlepage-pdf:
+    # Simplified cover for copyedit version
+    include-in-header:
+      - file: "vol2/tex/theme-colors-copyedit.tex"   # Black accent (copyedit only)
+      - file: "shared/tex/header-includes.tex"
+      - file: "vol2/tex/frontmatter.tex"   # Front matter pages (defines \halftitle and \mlsysTitleBlock)
+      - text: |
+          \usepackage{needspace}
+          \let\Needspace\needspace
+          % Copyedit-only: force all hyperref link colors to black. Quarto's
+          % Pandoc template emits its own \hypersetup{linkcolor=Maroon,...} in
+          % the preamble *after* this include-in-header block, so a direct
+          % \hypersetup call here would be overwritten. Wrap in
+          % \AtBeginDocument so our override runs after the template's default
+          % hypersetup, guaranteeing black link colors throughout the PDF
+          % (TOC entries, citations, URLs, Appendices, Index links).
+          \AtBeginDocument{%
+            \hypersetup{linkcolor=black,citecolor=black,urlcolor=black,filecolor=black,menucolor=black}%
+          }
+    include-before-body:
+      - file: "vol2/tex/before-body-includes.tex"

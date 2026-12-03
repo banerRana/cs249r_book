@@ -24,6 +24,7 @@ WHAT STUDENTS LEARN:
 """
 
 import numpy as np
+rng = np.random.default_rng(7)
 import pytest
 import sys
 from pathlib import Path
@@ -32,7 +33,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from tinytorch.core.spatial import Conv2d, MaxPool2d, AvgPool2d
 from tinytorch.core.tensor import Tensor
-from tinytorch.core.autograd import enable_autograd
+import tinytorch.core.autograd  # completes every operation with its backward half
 
 
 class TestConv2DLayer:
@@ -100,7 +101,7 @@ class TestConv2DLayer:
         conv = Conv2d(in_channels=3, out_channels=16, kernel_size=3)
 
         # Input: (batch, C, H, W) - NCHW format
-        x = Tensor(np.random.randn(8, 3, 32, 32))
+        x = Tensor(rng.standard_normal((8, 3, 32, 32)))
         output = conv(x)
 
         # 32 - 3 + 1 = 30
@@ -185,11 +186,11 @@ class TestPoolingLayers:
 
         # Simple 4x4 input with known values
         x = Tensor(np.array([[
-            [[1], [2], [5], [6]],
-            [[3], [4], [7], [8]],
-            [[9], [10], [13], [14]],
-            [[11], [12], [15], [16]]
-        ]]))  # (1, 4, 4, 1)
+            [1, 2, 5, 6],
+            [3, 4, 7, 8],
+            [9, 10, 13, 14],
+            [11, 12, 15, 16]
+        ]]).reshape(1, 1, 4, 4))  # batch, channel, height, width
 
         output = pool(x)
 
@@ -197,14 +198,9 @@ class TestPoolingLayers:
         # Top-left: max(1,2,3,4) = 4
         # Top-right: max(5,6,7,8) = 8
         # etc.
-        expected = np.array([[[[4], [8]], [[12], [16]]]])
-
-        if output.shape == (1, 2, 2, 1):
-            assert np.array_equal(output.data, expected), (
-                f"MaxPool values wrong.\n"
-                f"  Expected: {expected.squeeze()}\n"
-                f"  Got: {output.data.squeeze()}"
-            )
+        expected = np.array([[[[4, 8], [12, 16]]]])
+        assert output.shape == (1, 1, 2, 2)
+        np.testing.assert_array_equal(output.data, expected)
 
     def test_avgpool2d_forward(self):
         """
@@ -220,14 +216,10 @@ class TestPoolingLayers:
         pool = AvgPool2d(kernel_size=2, stride=2)
 
         # All-ones input - average should be 1
-        x = Tensor(np.ones((1, 4, 4, 1)))
+        x = Tensor(np.ones((1, 1, 4, 4)))
         output = pool(x)
-
-        if output.shape == (1, 2, 2, 1):
-            assert np.allclose(output.data, 1.0), (
-                f"AvgPool of all-ones should be 1.0\n"
-                f"  Got: {output.data[0,0,0,0]}"
-            )
+        assert output.shape == (1, 1, 2, 2)
+        np.testing.assert_allclose(output.data, 1.0)
 
 
 class TestConvOutputShapes:
@@ -257,7 +249,7 @@ class TestConvOutputShapes:
         conv = Conv2d(in_channels=3, out_channels=8, kernel_size=3, padding=1)
 
         # NCHW format
-        x = Tensor(np.random.randn(4, 3, 32, 32))
+        x = Tensor(rng.standard_normal((4, 3, 32, 32)))
         output = conv(x)
 
         assert output.shape == (4, 8, 32, 32), (
@@ -281,7 +273,7 @@ class TestConvOutputShapes:
         conv = Conv2d(in_channels=3, out_channels=16, kernel_size=3, stride=2)
 
         # NCHW format
-        x = Tensor(np.random.randn(1, 3, 32, 32))
+        x = Tensor(rng.standard_normal((1, 3, 32, 32)))
         output = conv(x)
 
         # (32 - 3) / 2 + 1 = 15
@@ -314,11 +306,9 @@ class TestConvGradientFlow:
         STUDENT LEARNING: Conv gradient is a "transposed convolution"
         (deconvolution). It spreads the output gradient back to input.
         """
-        enable_autograd()
-
         conv = Conv2d(in_channels=1, out_channels=1, kernel_size=3)
         # NCHW format
-        x = Tensor(np.random.randn(1, 1, 8, 8), requires_grad=True)
+        x = Tensor(rng.standard_normal((1, 1, 8, 8)), requires_grad=True)
 
         output = conv(x)
         loss = output.sum()
@@ -339,12 +329,9 @@ class TestConvGradientFlow:
         STUDENT LEARNING: Weight gradient is computed by convolving
         input with output gradient. Each weight sees where it contributed.
         """
-        enable_autograd()
-
         conv = Conv2d(in_channels=1, out_channels=1, kernel_size=3)
-        conv.weight.requires_grad = True  # Enable gradient tracking for weights
         # NCHW format
-        x = Tensor(np.random.randn(1, 1, 8, 8), requires_grad=True)
+        x = Tensor(rng.standard_normal((1, 1, 8, 8)), requires_grad=True)
 
         output = conv(x)
         loss = output.sum()

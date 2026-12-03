@@ -1,0 +1,34 @@
+# Figures: vol1:fig-operator-surface
+# Source: PyTorch aten/src/ATen/native/native_functions.yaml at each release tag (@pytorch2025nativefunctions)
+# Locator: GitHub repository pytorch/pytorch, aten/src/ATen/native/native_functions.yaml across official release tags v1.0.0 through v2.9.0
+# URL: https://github.com/pytorch/pytorch/blob/main/aten/src/ATen/native/native_functions.yaml
+# License: BSD-3-Clause
+# Verified: 2026-11-12
+# Epistemic: measured (YAML-parsed ATen native function schemas and Core ATen IR tags across official PyTorch release tags)
+# Method: scripted (parsed native_functions.yaml at each official PyTorch release tag to count '- func:' ATen schemas and 'core'-tagged Core ATen IR entries)
+# Computation: aten_schemas counts top-level '- func:' entries (including overloads); core_aten counts entries carrying the 'core' tag introduced in PyTorch v2.0.0.
+# Columns:
+#   release: string [tag] — Official PyTorch GitHub release tag
+#   date: date [ISO-8601 date] — GitHub release publication date
+#   aten_schemas: integer [schemas] — Total top-level '- func:' ATen native function schema declarations (including overloads)
+#   core_aten: integer [schemas] — Count of native function schemas carrying the Core ATen IR 'core' tag (populated from v2.0.0 onward)
+# Notes: Dates record official GitHub release publication dates for each tag.
+release,date,aten_schemas,core_aten
+v1.0.0,2018-12-07,1064,
+v1.2.0,2019-08-08,1183,
+v1.4.0,2020-01-16,1297,
+v1.6.0,2020-07-28,1397,
+v1.8.0,2021-03-04,1884,
+v1.10.0,2021-10-21,2162,
+v1.12.0,2022-06-28,2360,
+v1.13.0,2022-10-28,2493,
+v2.0.0,2023-03-15,2498,129
+v2.1.0,2023-10-04,2546,175
+v2.2.0,2024-01-30,2570,189
+v2.3.0,2024-04-24,2595,187
+v2.4.0,2024-07-24,2613,187
+v2.5.0,2024-10-17,2626,187
+v2.6.0,2025-01-29,2633,189
+v2.7.0,2025-04-23,2637,190
+v2.8.0,2025-08-06,2650,191
+v2.9.0,2025-10-15,2658,192

@@ -2,7 +2,7 @@
 Test gradient flow through Embedding layer.
 
 These tests ensure that:
-1. EmbeddingBackward is properly attached to Embedding outputs
+1. EmbeddingFunction is properly attached to Embedding outputs
 2. Gradients flow correctly to embedding weight matrix
 3. Integration with autograd system works end-to-end
 
@@ -10,6 +10,7 @@ Prevents regression of gradient flow issues discovered in milestone testing.
 """
 
 import numpy as np
+rng = np.random.default_rng(7)
 import sys
 from pathlib import Path
 
@@ -17,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from tinytorch.core.tensor import Tensor
-from tinytorch.core.autograd import enable_autograd
+import tinytorch.core.autograd  # completes every operation with its backward half
 from tinytorch.core.embeddings import Embedding
 
 
@@ -26,7 +27,6 @@ def test_embedding_has_backward_function():
     print("Testing Embedding _grad_fn attachment...")
 
     embed = Embedding(vocab_size=20, embed_dim=8)
-    embed.weight.requires_grad = True  # Enable gradient tracking
     indices = Tensor(np.array([[0, 1, 2], [3, 4, 5]]))
 
     # Forward pass
@@ -35,10 +35,10 @@ def test_embedding_has_backward_function():
     # Check _grad_fn is attached
     assert hasattr(output, '_grad_fn'), "Embedding output should have _grad_fn"
     assert output._grad_fn is not None, "Embedding output._grad_fn should not be None"
-    assert type(output._grad_fn).__name__ == "EmbeddingBackward", \
-        f"Expected EmbeddingBackward, got {type(output._grad_fn).__name__}"
+    assert type(output._grad_fn).__name__ == "EmbeddingFunction", \
+        f"Expected EmbeddingFunction, got {type(output._grad_fn).__name__}"
 
-    print("✅ Embedding properly attaches EmbeddingBackward")
+    print("✅ Embedding properly attaches EmbeddingFunction")
 
 
 def test_embedding_weight_gradient_flow():
@@ -46,7 +46,6 @@ def test_embedding_weight_gradient_flow():
     print("Testing Embedding weight gradient flow...")
 
     embed = Embedding(vocab_size=20, embed_dim=8)
-    embed.weight.requires_grad = True
 
     indices = Tensor(np.array([[0, 1, 2], [3, 4, 5]]))
 
@@ -75,7 +74,6 @@ def test_embedding_sparse_gradients():
     vocab_size = 100
     embed_dim = 16
     embed = Embedding(vocab_size=vocab_size, embed_dim=embed_dim)
-    embed.weight.requires_grad = True
 
     # Only access a few indices
     accessed_indices = [5, 10, 15]
@@ -90,7 +88,7 @@ def test_embedding_sparse_gradients():
     assert embed.weight.grad is not None, "Embedding weight should have gradient"
     assert not np.allclose(embed.weight.grad.data, 0), "Embedding weight gradient should be non-zero"
 
-    # Note: Detailed sparse gradient checking depends on EmbeddingBackward implementation
+    # Note: Detailed sparse gradient checking depends on EmbeddingFunction implementation
     # The milestone tests validate end-to-end sparse behavior
 
     print(f"✅ Embedding sparse gradients: gradient flows correctly")
@@ -101,12 +99,11 @@ def test_embedding_batch_gradient_flow():
     print("Testing Embedding batch gradient flow...")
 
     embed = Embedding(vocab_size=20, embed_dim=8)
-    embed.weight.requires_grad = True
 
     # Batched input
     batch_size = 4
     seq_len = 8
-    indices = Tensor(np.random.randint(0, 20, size=(batch_size, seq_len)))
+    indices = Tensor(rng.integers(0, 20, size=(batch_size, seq_len)))
 
     # Forward
     output = embed(indices)
@@ -136,11 +133,7 @@ def test_embedding_in_sequence():
     seq_len = 4
 
     embed = Embedding(vocab_size=vocab_size, embed_dim=embed_dim)
-    embed.weight.requires_grad = True
-
     fc = Linear(seq_len * embed_dim, 2)
-    fc.weight.requires_grad = True
-    fc.bias.requires_grad = True
 
     # Forward
     indices = Tensor(np.array([[0, 1, 2, 3]]))
@@ -165,7 +158,6 @@ def test_embedding_data_bypass_detection():
     print("Testing Embedding .data bypass detection...")
 
     embed = Embedding(vocab_size=20, embed_dim=8)
-    embed.weight.requires_grad = True  # Enable gradient tracking
     indices = Tensor(np.array([[0, 1, 2]]))
 
     # Correct way (should have _grad_fn)

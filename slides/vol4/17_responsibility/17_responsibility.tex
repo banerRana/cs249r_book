@@ -1,0 +1,953 @@
+% =============================================================================
+% Lecture 17: Responsible Physical AI
+% Physical AI: Machine Learning Systems That Sense and Act (Volume IV), Chapter 17
+% =============================================================================
+% Thesis: authority is fit to grant only when every decision behind an action
+% has a named owner, every human role can be performed, and every exposed
+% group is counted, in meters and joules where the risk is physical.
+% Hook and synthesis: the Cruise collision of 2 October 2023 and the record
+% given to regulators afterward (Responsible Physical AI, Sec. 17.1, 17.4.2).
+% Running case: the warehouse mobile manipulator's admitted aisle command,
+% 1.3 m/s toward a rack end (1.10 m clear distance, 368 kg loaded, 2 m/s^2).
+%
+% Build: make deck V=4 D=17_responsibility   (figures: images/make_figs.py)
+% Plan:  lecture_map.yml in this folder.
+% =============================================================================
+
+\documentclass[aspectratio=169, 12pt]{beamer}
+\usepackage{../../assets/beamerthememlsys}
+\mlsyssetup{
+  volume={Volume IV},
+  chapter={Chapter 17},
+  chaptertitle={Responsible Physical AI},
+  layer=governance,
+  logo={../../assets/img/logo-mlsysbook.png},
+  instlogo={../../assets/img/logo-harvard.png},
+  dividerstack,
+}
+\usepackage[T1]{fontenc}
+\usepackage[scaled=0.9]{helvet}
+\usepackage{courier}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage{booktabs,amsmath,array}
+\usetikzlibrary{arrows.meta}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\graphicspath{{images/}}
+% Volume IV figure roles (volumes/vol4/palette.md), for text beside figures
+\definecolor{figperm}{HTML}{047857}
+\definecolor{figveto}{HTML}{991B1B}
+\definecolor{figseal}{HTML}{92400E}
+\setcounter{mlsystotalsections}{5}
+
+\title{Responsible Physical AI}
+\author{Vijay Janapa Reddi}
+\institute{Harvard University}
+\date{}
+
+% Chapter notation, as the book prints it (books/shared/_includes/_macros.tex)
+\newcommand{\ArrivalRate}{\lambda_{\text{arr}}}
+\newcommand{\IntervalMean}{\bar{T}}
+\newcommand{\ServingUtilization}{\rho_{\text{serv}}}
+\newcommand{\QueueWaitTime}{W_{q}}
+\newcommand{\DetectorMissProbability}{p_{\text{miss}}}
+\newcommand{\PerFrameDetectionProbability}{p_{\text{frame}}}
+\newcommand{\ReliableDetectionFrameCount}{N_{\text{frames}}}
+\newcommand{\DetectionRangeShortfall}{\Delta d_{\text{detect}}}
+\newcommand{\CameraFramePeriod}{T_{\text{sample}}}
+\newcommand{\SpeedAtDetection}{v}
+\newcommand{\CredibleBrakingDeceleration}{a_{\text{brake}}}
+\newcommand{\ImpactSpeed}{v_{\text{impact}}}
+\newcommand{\KineticEnergy}{E_k}
+\newcommand{\Mass}{m}
+% A large answer choice for predict and concept-question slides
+\newcommand{\choice}[2]{\textbf{\textcolor{mlsysaccent}{#1}}\enspace #2}
+% A choice that is highlighted from overlay #1 on (the answer)
+\newcommand{\answerat}[3]{\alt<#1->{\colorbox{mlsysaccent!15}{\choice{#2}{#3}}}{\choice{#2}{#3}}}
+% A goal or takeaway line with its thumbnail
+\newcommand{\thumbline}[2]{%
+  \begin{minipage}[c]{3.3cm}\centering\includegraphics[width=3.2cm,height=1.15cm,keepaspectratio]{#1}\end{minipage}%
+  \hspace{0.3cm}\begin{minipage}[c]{\dimexpr\linewidth-3.7cm\relax}\small #2\end{minipage}}
+% One line of a worked example: shown from overlay #1 on
+\newcommand{\wstep}[2]{\uncover<#1->{#2}\\[0.2cm]}
+% An exact excerpt of a real document, at a legible size
+\newenvironment{docblock}{\par\footnotesize\raggedright\setlength{\parskip}{3pt}}{\par}
+
+\begin{document}
+
+% =============================================================================
+% TITLE AND HOOK
+% =============================================================================
+\mlsysnote{
+  \mlsysnotemeta{0.5 min}{Core}%
+  Lecture 16 closed with a signed release manifest naming one adjudicator. That manifest records the engineering verdict on what the machine can do physically, yet it omits the organizational, human-role, and exposure decisions behind deployment. This lecture asks who answers for those decisions before the machine moves.
+
+  \notecue{Teach}{Read the thesis aloud once. Full notes run 71 minutes, with 58 minutes Core. Cut Optional frames first, starting with published-miss, legible-intent, penalties, and authority table, then stage hours, frame counts, exposure concentration, and open questions.}
+
+  \notecue{Next}{The opening case returns to the 2023 Cruise collision to ask who answered for the vehicle's pullover decision.}
+}
+\mlsystitle{Responsible Physical AI}{Authority is fit to grant only when each decision has an owner, each human role is feasible, and each exposed group is counted in meters and joules.}{cover_responsibility_blueprint.png}
+
+\begin{frame}{Who answered for the Cruise collision?}
+  \mlsysactivity{Vote}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.5\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.9cm,keepaspectratio]{cruise-robotaxi.jpg}\\[0.05cm]
+      {\footnotesize A Cruise robotaxi in San Francisco, 2022}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \small San Francisco, 2 October 2023. A driverless car ran over a pedestrian, then pulled toward the curb with her beneath it.\\[0.25cm]
+      {\normalsize Who answered for the pullover?}\\[0.15cm]
+      {\small\choice{A}{the classifier engineers}\\
+      \choice{B}{remote assistance}\\
+      \choice{C}{the executives}\\
+      \answerat{2}{D}{no one named for the whole}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: Dietmar Rabich, CC BY-SA 4.0, Wikimedia Commons (not the vehicle in the collision). Responsible Physical AI, \S17.1.}
+  \note{
+  \mlsysnotemeta{3 min}{Core}%
+  Recall Lecture 12's October 2, 2023 San Francisco collision, where a Cruise robotaxi ran over a pedestrian, placed her at the vehicle's side, and pulled over roughly 6.1~m with her beneath it (Quinn Emanuel, 2024, the review for Cruise's boards). Today shifts from that pullover fallback error to who answered for the rule. Before reading on, choose who answered for the pullover among options A through D.
+
+  \notecue{Check}{The answer is D, no one named for the whole. Classifier engineers, remote assistants, report writers, and executives each held one narrow piece truthfully, yet no record named who approved pulling over after a side impact without checking beneath the car. A tempting answer is A, because it shrinks an organizational design decision into a coding bug. Options B and C each point to one group that owned only a fragment of the chain.}
+
+  \notecue{Teach}{Give 30 seconds for a show of hands across A through D, and invite one volunteer per option to name the record backing their choice before showing D.}
+
+  \notecue{Next}{The next slide traces how regulators penalized Cruise specifically for the incomplete record that followed the crash.}
+}
+\end{frame}
+
+\begin{frame}{Regulators penalized Cruise for the record as well as the motion}
+  \centering
+  \mlsyssteps[width=\textwidth,height=5.0cm,keepaspectratio]{cruise_timeline_step}{2}
+  \mlsyscredit{Responsible Physical AI, \S17.1 and \S17.4.2 (CPUC D.24-07-004; NHTSA 2024; U.S. Attorney N.D. Cal.\ 2024; California DMV 2023). CPUC fine derived: 15 days $\times$ \$7,500.}
+  \note{
+  \mlsysnotemeta{3 min}{Core}%
+  Although onboard video and logs let engineers reconstruct the pullover accurately, what failed afterward was disclosure. On October 3, a Cruise representative told an analyst at the California Public Utilities Commission (CPUC), which licensed commercial driverless service, by phone that the vehicle stopped on impact, omitting the pullover and dragging. The CPUC counted 15 days, October 3 to 18, without a full account before receiving complete video on October 19. On October 24, the California DMV, whose autonomous-vehicle filings opened Lecture 14, suspended Cruise's driverless permits. Three 2024 penalties then punished the incomplete record itself. The CPUC imposed \$112,500 ($15 \times \$7{,}500$), the National Highway Traffic Safety Administration (NHTSA) issued a \$1.5~million consent order, and the Department of Justice (DOJ) imposed a \$500,000 criminal fine. A better classifier prevents none of these three penalties.
+
+  \notecue{Watch for}{Cruise's external review found no proof of intent to mislead. The failure was structural because incident disclosure lacked a named owner.}
+
+  \notecue{Next}{To see what technical sign-off already covers, and what it leaves unowned, first recall Lecture 16's release manifest.}
+}
+\end{frame}
+
+\begin{frame}{Recall: what does a release manifest bind?}
+  \mlsysactivity{Retrieval}{1 min}
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+      {\Large\bfseries Question of the day}\\[0.2cm]
+      {\normalsize Name three things a signed release manifest holds.}\\[0.3cm]
+      \uncover<2->{\small\textbf{\textcolor{mlsysaccent}{Verdict:}} which claims the evidence supports\\
+      \textbf{\textcolor{mlsysaccent}{Records:}} bound by digest (a hash of each file)\\
+      \textbf{\textcolor{mlsysaccent}{Standing conditions:}} what withdraws the grant}
+    \end{column}
+    \begin{column}{0.4\textwidth}
+      \centering\mlsyskitfig[width=\textwidth,height=1.7cm,keepaspectratio]{thumb_record_chain}\\[0.05cm]
+      {\footnotesize Today the record chain gains its fifteenth record}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Lecture 16 (release manifest, standing conditions). Responsible Physical AI, \S17.1.}
+  \note{
+  \mlsysnotemeta{1 min}{Core}%
+  Before reading on, list the three contents held by Lecture 16's signed release manifest. Comparing that manifest against Cruise's failure marks the boundary between technical sign-off and governance. Even though the manifest names the lead systems adjudicator, it omits who set the accepted aisle speed, who staffed one remote assistant per twenty machines, and who owns incident reporting deadlines.
+
+  \notecue{Check}{The three contents are the signed verdict stating which claims the evidence supports, the upstream records bound by cryptographic digest, and the standing conditions that withdraw authority. A tempting omission is to remember only the verdict and linked test records while forgetting standing conditions, which define when a granted release must be pulled back.}
+
+  \notecue{Teach}{Give 40 seconds for silent recall before revealing the three items, then point out the missing organizational owners.}
+
+  \notecue{Next}{The next slide frames the lecture's driving question and four goals for closing Part IV.}
+}
+\end{frame}
+
+\begin{frame}{Who answers for a machine that moves on its own?}
+  \thumbline{thumb_decision_chain_step3.pdf}{Trace one admitted command back to the six decisions behind it, and find the ones no record holds.}\\[0.16cm]
+  \thumbline{thumb_queue_step2.pdf}{Test a human role for time, information, and authority, including the queue one person serves.}\\[0.16cm]
+  \thumbline{thumb_ladder_step2.pdf}{Specify a permission stage: what it allows, what it must report, and what withdraws it.}\\[0.16cm]
+  \thumbline{thumb_shortfall_step3.pdf}{Convert a per-group detection gap into meters and joules, and size the sample that resolves it.}\\[0.1cm]
+  {\footnotesize\textcolor{midgray}{Thread: the fourth law, permission must be earned. Record: the approval record.}}
+  \note{
+  \mlsysnotemeta{1 min}{Core}%
+  Those missing owners set up the driving question, asking who answers for a machine that moves on its own, and four goals map the path. You will trace one admitted command back to six decisions, test human oversight roles for time, information, and authority, specify staged operating permits, and convert per-group detection gaps into meters, joules, and sample sizes. Section 5 then covers records about people and shifted labor. Extending the fourth law, that permission must be earned, which has guided Part IV since Lecture 14, to the decisions behind evidence closes Part IV and adds the fifteenth link in the record chain, the approval record.
+
+  \notecue{Next}{Section 1 begins by asking whose decisions stand behind one admitted command.}
+}
+\end{frame}
+
+% =============================================================================
+% SECTION: DECISIONS
+% =============================================================================
+\mlsysnote{
+  \mlsysnotemeta{0.5 min}{Core}%
+  The Decisions section traces a single 1.3~m/s millisecond command on the running machine back to the people who authorized the conditions around it before it crossed the causal boundary.
+
+  \notecue{Next}{First, establish the physical state and kinetic energy of that admitted aisle command.}
+}
+\mlsysdivider{Whose decisions stand behind one admitted command?}{Responsible Physical AI, \S17.1 and \S17.2}
+\section{Decisions}
+
+\begin{frame}{The running machine admits 1.3 m/s toward a rack end}
+  \begin{columns}[c]
+    \begin{column}{0.44\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.1cm,keepaspectratio]{mobile-manipulator.jpg}\\[0.05cm]
+      {\footnotesize A real mobile manipulator: wheeled base, six-joint arm}
+    \end{column}
+    \begin{column}{0.54\textwidth}
+      \small
+      \begin{tabular}{@{}ll@{}}\toprule
+        Admitted speed & 1.3 m/s (chosen)\\
+        Clear distance & 1.10 m (illustrative)\\
+        Loaded mass & 368 kg (derived)\\
+        Kinetic energy & 311 J (derived)\\\bottomrule
+      \end{tabular}\\[0.3cm]
+      The enforcement record shows that this command passed the stopping check at one tick.
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: ER-FLEX (MiR250 base, UR16e arm), Auledas, CC BY 4.0, Wikimedia Commons; a real machine of the book's reference machine's class. Values: MLSysIM registry; energy derived.}
+  \note{
+  \mlsysnotemeta{1 min}{Core}%
+  On the running warehouse mobile manipulator, illustrated by the commercial ER-FLEX machine, one admitted command drives the 368~kg loaded base at 1.3~m/s toward a rack end 1.10~m ahead, carrying $\tfrac{1}{2} (368)(1.3)^2 = 311\text{ J}$ of kinetic energy (derived). Although the enforcement record confirms that the command passed the per-tick stopping check, the enforcer did not invent the 1.3~m/s limit. The lead systems adjudicator signed that speed into the operating envelope of Lecture 16's release manifest.
+
+  \notecue{Next}{The next slide traces that single command back to six decisions made across six parties.}
+}
+\end{frame}
+
+\begin{frame}{Six decisions by six parties stand behind that one command}
+  \centering
+  \mlsyssteps[width=\textwidth,height=5.2cm,keepaspectratio]{decision_chain_step}{3}
+  \mlsyscredit{Responsible Physical AI, \S17.2, figure 1 (redrawn).}
+  \note{
+  \mlsysnotemeta{3.5 min}{Core}%
+  The adjudicator's speed limit is only one link behind that aisle command. Four of the six decisions already live in earlier course records, covering policy weights in Lecture 6's policy manifest, enforcer thresholds in Lecture 12's enforcement record, the per-tick authority holder in Lecture 14's authority record, and the operating envelope, including aisle speed and floor friction, in Lecture 16's release manifest. Two site decisions outside the machine sit in no record at all, namely facility management's aisle-crossing rule and operations' machines-per-assistant ratio. Gathering all six under named owners in the approval record prevents what Thompson (1980) named the problem of many hands in his study of public officials, where every contributor to a harmful outcome can truthfully point to another's part.
+
+  \notecue{Watch for}{Blaming a learned model fails under Lecture 8's third law. Models propose actions and never admit them, so every executed command passed designed checks inside a signed envelope.}
+
+  \notecue{Next}{Next, estimate how rarely informal tracking preserves all six links when an investigator asks.}
+}
+\end{frame}
+
+\begin{frame}{Estimate: how often does a six-link chain resolve?}
+  \mlsysactivity{Estimate}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.42\textwidth}
+      \begin{mlsyscard}{mlsysaccent}\footnotesize
+        Each of the 6 decisions can be retrieved, when an investigator asks, with probability $p$, independently.
+      \end{mlsyscard}
+      \vspace{0.15cm}
+      {\small At $p = 0.90$, what share of incidents yields the whole chain?}\\[0.2cm]
+      \uncover<2->{\small $0.90^{6} = 0.53$, so about half of incidents yield the whole chain.}
+    \end{column}
+    \begin{column}{0.56\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=5.0cm,keepaspectratio]{chain_prob_step}{2}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Responsible Physical AI, \S17.2.1 (retrieval probabilities illustrative). Chain values derived.}
+  \note{
+  \mlsysnotemeta{2.5 min}{Core}%
+  When ownership sits only in email and memory, independent retrieval probabilities multiply downward like Lecture 16's conjunctive premises. Before reading on, estimate the share of incidents yielding all six independent links at $p = 0.90$ per link. Most critical organizational choices never enter runtime logs because they happen in meetings and documents long before deployment, such as envelope sign-off, staffing ratio, permit scope, and Cruise's pre-October pullover rule, or days after an incident, such as regulatory disclosure. Recording every link during design closes the gap.
+
+  \notecue{Check}{Chain completeness follows $p^6$, so at $p = 0.90$ per link, roughly what email and memory preserve after turnover, the answer is $0.90^6 = 0.53$, leaving about half of incidents resolved. Along the curve, $p = 0.99$ yields 0.94 and $p = 0.95$ yields 0.74. A tempting answer is 0.90, treating the chain like one link, whereas multiplying six independent links drops steeply.}
+
+  \notecue{Teach}{Give pairs one minute to compute $0.90^6$ before showing the answer and curve.}
+
+  \notecue{Next}{Even with every decision owned, many approvals assume a human can intervene, so Section 2 tests whether oversight roles are performable.}
+}
+\end{frame}
+
+% =============================================================================
+% SECTION: OVERSIGHT
+% =============================================================================
+\mlsysnote{
+  \mlsysnotemeta{0.5 min}{Core}%
+  Section 1 showed that six decisions stand behind one command and that informal records drop half of complete chains. Section 2 now tests when placing a person in the loop adds protection and when it shifts blame.
+
+  \notecue{Next}{The next slide defines feasible oversight through time, information, and authority, anchored by the 2018 Tempe crash.}
+}
+\mlsysdivider{When does a person in the loop add protection?}{Responsible Physical AI, \S17.3}
+\section{Oversight}
+
+\begin{frame}{Oversight needs time, information, and authority}
+  \begin{columns}[c]
+    \begin{column}{0.46\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.6cm,keepaspectratio]{uber-test-vehicle.jpg}\\[0.05cm]
+      {\footnotesize An Uber self-driving test vehicle. In Tempe in 2018, its backup operator answered in court.}
+    \end{column}
+    \begin{column}{0.52\textwidth}
+      \small A role is oversight a person can perform only if its holder has\\[0.12cm]
+      \textbf{\textcolor{mlsysaccent}{time}} to act before the hazard arrives,\\
+      \textbf{\textcolor{mlsysaccent}{information}} about what the machine is doing, and\\
+      \textbf{\textcolor{mlsysaccent}{authority}} to change it.\\[0.2cm]
+      A role that fails any of the three moves blame onto its holder.
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: foam from Elgaland Vargaland, CC BY-SA 2.0, Wikimedia Commons (not the Tempe vehicle). Maricopa County Attorney 2023; Elish 2019; Responsible Physical AI, \S17.3, Definition 17.1.}
+  \note{
+  \mlsysnotemeta{2.5 min}{Core}%
+  A person in the loop adds protection only when three conditions hold. Under Definition 17.1, matching the general conditions for meaningful human control that Santoni de Sio and van den Hoven (2018) drew from debates over autonomous weapons, a cited oversight role is performable only if its holder has time before the hazard arrives, accurate information about machine state, and authority to alter motion. Failing any one condition shifts blame without protecting anyone. Recall Lecture 1's 2018 Tempe crash, illustrated by an Uber test vehicle of the same class. Its backup operator pleaded guilty to endangerment in 2023, illustrating the moral crumple zone that Elish (2019) named after tracing accident blame across aviation and nuclear power, where a nearby human absorbs blame to shield system design.
+
+  \notecue{Watch for}{Placing a person in the loop never makes an unsafe design responsible unless all three conditions hold.}
+
+  \notecue{Next}{Next, diagnose whether the remote assistant passes the time test at the warehouse rack end.}
+}
+\end{frame}
+
+\begin{frame}{Can the assistant stop the rack-end hazard?}
+  \mlsysactivity{Diagnose}{2 min}
+  \centering
+  \safeimg[width=\textwidth,height=3.3cm,keepaspectratio]{time_test.pdf}\\[0.15cm]
+  \uncover<2->{\small The takeover needs about 5$\times$ the time the hazard leaves. The role is \textbf{\textcolor{figveto}{INFEASIBLE}} as a countermeasure.}
+  \mlsyscredit{Responsible Physical AI, \S17.3.1. Out-of-loop takeover: MLSysIM registry, from Lecture 14. Window, travel, and ratio derived.}
+  \note{
+  \mlsysnotemeta{2.5 min}{Core}%
+  Time is the easiest condition to test. At the rack end, a coworker steps out 1.10~m ahead of the base moving at 1.3~m/s, leaving $1.10 / 1.3 = 0.85\text{ s}$ before arrival. From Lecture 14, an out-of-loop remote assistant, monitoring passively rather than driving, needs 4.465~s to take over, covering 5.8~m at 1.3~m/s. Before reading on, diagnose whether that assistant can serve as a rack-end countermeasure.
+
+  \notecue{Check}{The answer is no, so the role scores INFEASIBLE, because 4.465~s is $5.3\times$ the 0.85~s window. A tempting answer is that extra training or diligence could close the gap, yet neither closes a fivefold deficit, and even Lecture 14's 0.605~s in-loop takeover consumes most of the window, leaving too little clearance to stop. Naming the assistant pre-assigns blame rather than safety. Instead, the machine stops locally and requests help from standstill, while the approval record logs required time, hazard window, and FEASIBLE, INFEASIBLE, or UNKNOWN per role.}
+
+  \notecue{Teach}{Give two minutes for diagnosis before showing the INFEASIBLE verdict.}
+
+  \notecue{Next}{Next, price the queueing delays when one remote assistant serves a fleet of twenty or more machines.}
+}
+\end{frame}
+
+\begin{frame}{One assistant for twenty machines is busy half the time}
+  \begin{columns}[c]
+    \begin{column}{0.4\textwidth}
+      \small Utilization:\\[0.04cm]
+      \centering$\ServingUtilization = \ArrivalRate\,\IntervalMean$\\[0.08cm]
+      \raggedright Mean wait (random arrivals and service):\\[0.04cm]
+      \centering$\QueueWaitTime = \dfrac{\ServingUtilization\,\IntervalMean}{1-\ServingUtilization}$\\[0.08cm]
+      \centering$W_{q,99} = \dfrac{\IntervalMean}{1-\ServingUtilization}\ln\dfrac{\ServingUtilization}{0.01}$\\[0.10cm]
+      \raggedright\footnotesize 0.5 req/machine-h, 3 min each (illustrative); at 20 machines, p99 $= 1{,}408\text{ s}$ (23.5 min).
+    \end{column}
+    \begin{column}{0.58\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=4.95cm,keepaspectratio]{queue_step}{2}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Responsible Physical AI, Napkin Math 17.1 (inputs illustrative); M/M/1 queue. Utilization, waits, and the 99th percentile derived.}
+  \note{
+  \mlsysnotemeta{3.5 min}{Core}%
+  Even at standstill, one assistant forms a single-server M/M/1 queue with memoryless random arrivals and service (Napkin Math 17.1). Fleet arrival rate $\ArrivalRate$ multiplies machine count by an illustrative 0.5 requests per machine-hour, with an illustrative mean service time $\IntervalMean = 180\text{ s}$ (3~min, $3/60\text{ h}$). Twenty machines give $\ArrivalRate = 10$/h, $\ServingUtilization = 10{\times}(3/60) = 0.50$, $W_q = 0.50(180)/(1-0.50) = 180\text{ s}$, and 99th-percentile wait 1,408~s (23.5~min). Because $1-\ServingUtilization$ sits in the denominator, waits surge with load, from $\ServingUtilization = 0.25$ ($W_q = 60\text{ s}$) at 10 machines to $\ServingUtilization = 0.80$ ($W_q = 720\text{ s}$, 12~min) at 32. Checkpoint 17.1 (24 machines, 0.8 req/h, 75~s) gives $\ServingUtilization = 0.40$ and $W_q = 50\text{ s}$, far past 0.85~s. Because Lecture 14 admits remote sessions only from standstill where waiting costs no clearance, staffing ratios govern productivity, never safety, and $\ServingUtilization \le 0.5$ caps the fleet at 20 machines under a named owner.
+
+  \notecue{Next}{The next slide tests the remaining two oversight conditions, information and mechanical stop authority, across three roles.}
+}
+\end{frame}
+
+\begin{frame}{Authority means a stop channel the permission path honors}
+  \begin{columns}[c]
+    \begin{column}{0.36\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{agv-stop-button.jpg}\\[0.05cm]
+      {\footnotesize Red stop button on the mast; safety scanner at the floor}
+    \end{column}
+    \begin{column}{0.62\textwidth}
+      \footnotesize
+      \setlength{\tabcolsep}{4pt}\begin{tabular}{@{}L{3.0cm}L{2.0cm}L{1.5cm}L{1.1cm}@{}}\toprule
+        \textbf{Role and hazard} & \textbf{Time} & \textbf{Sees} & \textbf{Acts}\\\midrule
+        Assistant, stalled machine & FEASIBLE & console & stop\\
+        Assistant, rack end & \textcolor{figveto}{INFEASIBLE} & console & stop\\
+        Fleet supervisor & UNKNOWN & dashboard & \textcolor{figveto}{report}\\\bottomrule
+      \end{tabular}\\[0.25cm]
+      \small One person can hold two duties with two verdicts.
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: Marc Auledas Noguera, CC BY 4.0, Wikimedia Commons (cropped). Responsible Physical AI, \S17.3.3, Checkpoint 17.1.}
+  \note{
+  \mlsysnotemeta{1.5 min}{Optional}%
+  Time is necessary but not enough. An operator with time to act still needs clear information and mechanical authority, shown by the red emergency stop (e-stop) button on this industrial automated guided vehicle (AGV) mast. A role holds authority only through a stop channel that the permission path honors inside the hazard window, so a fleet supervisor who can only file a report lacks motion authority. Information requires displaying which source owns each actuator channel so operators avoid Lecture 14's mode confusion. In Checkpoint 17.1, one person, the remote assistant, therefore holds two verdicts, FEASIBLE for a stalled machine at standstill and INFEASIBLE for a rack-end hazard, and both belong in the approval record.
+
+  \notecue{Teach}{In a 50-minute class, skip this slide, note that authority requires an honored stop channel rather than a report, and move directly into Section 3 on staged permission.}
+
+  \notecue{Next}{With human roles tested for feasibility, Section 3 examines how permission to expose people is granted one stage at a time and how it is withdrawn.}
+}
+\end{frame}
+
+% =============================================================================
+% SECTION: PERMISSION
+% =============================================================================
+\mlsysnote{
+  \mlsysnotemeta{0.5 min}{Core}%
+  Section 2 established that feasible oversight requires time, information, and mechanical authority, and that multi-machine queues belong to productivity rather than safety. Section 3 now covers permission stages and disclosure duties.
+
+  \notecue{Next}{The next slide compares California's autonomous-vehicle permit ladder beside a warehouse commissioning ladder.}
+}
+\mlsysdivider{How is permission to operate granted, and how is it taken back?}{Responsible Physical AI, \S17.4}
+\section{Permission}
+
+\begin{frame}{Permission to operate is granted one stage at a time}
+  \begin{columns}[c]
+    \begin{column}{0.7\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=4.9cm,keepaspectratio]{ladder_step}{2}
+    \end{column}
+    \begin{column}{0.28\textwidth}
+      \centering\safeimg[width=\textwidth,height=2.6cm,keepaspectratio]{waymo-driverless.jpg}\\[0.05cm]
+      {\footnotesize A Waymo car with no one in the driver's seat, San Francisco, 2023}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: Dllu, CC BY 4.0, Wikimedia Commons. California Code of Regulations, Title 13, Articles 3.7 and 3.8; CPUC 2023; Responsible Physical AI, \S17.4, Definition 17.2.}
+  \note{
+  \mlsysnotemeta{3 min}{Core}%
+  Even with feasible oversight in place, granting full operating permission from the start exposes people before field evidence supports it, so permission advances in stages. Under Definition 17.2, a permission stage is a formal grant by an entitled grantor allowing one named configuration in a named domain among named people, backed by evidence and reporting duties. On California public roads, DMV stages progress from safety-driver testing through driverless testing to deployment, paired with CPUC passenger rungs where Cruise was limited to 10~p.m. to 6~a.m. until August 10, 2023. A warehouse follows the same ladder without a public regulator, moving from spotter-supervised commissioning through an excluded unattended zone to an open floor granted by the facility owner, integrator, and workers' representatives. Unlike Lecture 16's release verdict, which scores physical evidence, a permission stage determines who may be exposed and what incidents must be reported.
+
+  \notecue{Next}{Next, calculate how many operating days a fleet needs to graduate from a supervised stage.}
+}
+\end{frame}
+
+\begin{frame}{Ten machines need 19 days to leave the supervised stage}
+  \begin{columns}[c]
+    \begin{column}{0.4\textwidth}
+      \small Claim: fewer than 1 safety-relevant intervention per 1,000 h, at 95\% confidence, after observing none.\\[0.2cm]
+      Hours needed $= \ln(1/0.05) \times 1{,}000$ h.\\[0.2cm]
+      \footnotesize A spotter masks failures, so each intervention is reconstructed.
+    \end{column}
+    \begin{column}{0.58\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.2cm,keepaspectratio]{stage_hours.pdf}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Responsible Physical AI, \S17.4.1 (fleet size and hours illustrative). Hours and days derived.}
+  \note{
+  \mlsysnotemeta{2 min}{Optional}%
+  A stage is left on evidence rather than a calendar date, which brings graduation up against Lecture 7's exposure wall, the zero-failure statistical bound. Claiming fewer than 1 safety-relevant intervention per 1,000~h at 95\% confidence with zero observed requires $\ln(20) \times 1{,}000 = 2{,}996$ failure-free hours. Ten machines running 16~h/day log 160~h/day, reaching day 18.7, or 19 days (derived).
+
+  \notecue{Watch for}{Supervised stages mask their own failure evidence. Whenever a spotter intervenes, physical harm never occurs, so graduation requires reconstructing whether each intervention prevented a failure, making detailed disengagement causes, meaning why the operator stepped in, necessary.}
+
+  \notecue{Teach}{In a 50-minute class, skip this slide, state that earning the unattended stage took 2,996 failure-free hours, and go straight to the True or False vote.}
+
+  \notecue{Next}{Next, test whether a software update inherits an earned permission stage.}
+}
+\end{frame}
+
+\begin{frame}{True or false: an update keeps the stage it ran under?}
+  \mlsysactivity{Vote}{1.5 min}
+  \centering
+  {\normalsize ``Our fleet earned unattended operation last month. This week's policy update runs under the same stage.''}\\[0.4cm]
+  {\Large\choice{A}{True}\qquad\answerat{2}{B}{False}}\\[0.4cm]
+  \uncover<2->{\small The 2,996 hours belong to the configuration that ran them. A new policy, enforcer build, or site layout starts its own count.}
+  \mlsyscredit{Responsible Physical AI, \S17.4.1 and \S17.10 (pitfall: carrying a permission stage across a configuration change).}
+  \note{
+  \mlsysnotemeta{1.5 min}{Core}%
+  Suppose a fleet earned unattended operation last month and receives a policy update this week. Before reading on, decide whether it is true or false that the update may run under the same stage.
+
+  \notecue{Check}{The answer is False. Those 2,996 hours belong only to the exact configuration that logged them. Just as Lecture 16 bound certification to a configuration, a new policy, enforcer build, or site layout is a new configuration that starts its own count, enforced mechanically by binding each stage to a configuration digest inside the approval record's permit block. A tempting answer is True, because it treats a permission stage as a company-wide license rather than a configuration-specific grant carrying revocable duties.}
+
+  \notecue{Teach}{Take a True or False vote before showing the answer.}
+
+  \notecue{Next}{California DMV's public suspension statement next shows both motion and record grounds for revoking a stage.}
+}
+\end{frame}
+
+\begin{frame}[t]{The DMV cited unsafe motion and misrepresented information}
+  \begin{columns}[T]
+    \begin{column}{0.55\textwidth}
+      \begin{docblock}
+        {\small\textbf{\textcolor{figveto}{The motion}}}\\[0.04cm]
+        ``13 CCR \S228.20 (b) (6) -- Based upon the performance of the vehicles, the Department determines the manufacturer's vehicles are not safe for the public's operation.''\\[0.2cm]
+        {\small\textbf{\textcolor{figseal}{The record}}}\\[0.04cm]
+        ``13 CCR \S228.20 (b) (3) -- The manufacturer has misrepresented any information related to safety of the autonomous technology of its vehicles.''
+      \end{docblock}
+    \end{column}
+    \begin{column}{0.43\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.2cm,keepaspectratio]{withdraw.pdf}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{California DMV, dmv.ca.gov, ``DMV Statement on Cruise LLC Suspension,'' 24 Oct.\ 2023 (two of four grounds quoted). Responsible Physical AI, \S17.4.2.}
+  \note{
+  \mlsysnotemeta{2 min}{Core}%
+  A configuration change is not the only way a stage ends. On October 24, 2023, the California DMV suspended Cruise under the California Code of Regulations (CCR), citing unsafe vehicle performance in 13 CCR \S228.20(b)(6) and misrepresented safety information in (b)(3), two of its four stated grounds. Permission was withdrawn the way it was granted, one stage at a time, revoking driverless permits while leaving safety-driver testing active. Incident disclosure duties attach directly to permits. California requires 10-day collision reports and the annual disengagement filings seen in Lecture 14, while NHTSA's 2023 standing order mandated 1-day reports, with a 10-day update, for deaths, hospital injuries, or vulnerable road users. Every permit block must name the role owning that first report, its recipients, its deadline, and the attached evidence.
+
+  \notecue{Next}{The next slide tallies the three regulatory penalties totaling \$2.1~million levied solely for Cruise's incomplete record.}
+}
+\end{frame}
+
+\begin{frame}{Three penalties for the record totaled \$2.1 million}
+  \begin{columns}[c]
+    \begin{column}{0.58\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{fines.pdf}
+    \end{column}
+    \begin{column}{0.4\textwidth}
+      \small The permit block of the approval record keeps a disclosure log: each report, its author, its recipient, its deadline, and the evidence attached.\\[0.2cm]
+      \centering\safeimg[width=0.92\textwidth,height=2.2cm,keepaspectratio]{cruise-robotaxi.jpg}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Responsible Physical AI, \S17.4.2 (CPUC, NHTSA, US DOJ 2024; total derived). Photo: Dietmar Rabich, CC BY-SA 4.0.}
+  \note{
+  \mlsysnotemeta{1.5 min}{Optional}%
+  Bringing together the three 2024 disclosure penalties introduced at the start shows what an unowned reporting duty costs. The CPUC imposed \$112,500 for 15 days at its daily maximum, NHTSA imposed \$1.5~million for the omitted dragging, and the DOJ imposed \$500,000 under a deferred-prosecution agreement for a false federal report, totaling \$2,112,500 (derived). Though small beside commercial losses, these fines show that the permit holder's record is itself a premise of authority. Engineering accountability therefore pairs two halves, with Lecture 16's manifest binding raw traces to the configuration and the approval record's disclosure log tracking every report's author, recipient, deadline, and attached evidence.
+
+  \notecue{Teach}{In a 50-minute class, skip this slide, note that the three record penalties totaled \$2,112,500, and move directly into Section 4 on per-group detection.}
+
+  \notecue{Next}{Even after a configuration earns an open-floor stage, aggregate metrics can hide who it detects late, so Section 4 prices per-group detection gaps.}
+}
+\end{frame}
+
+% =============================================================================
+% SECTION: DETECTION
+% =============================================================================
+\mlsysnote{
+  \mlsysnotemeta{0.5 min}{Core}%
+  Section 3 showed that permission stages bind exposure and disclosure duties to one configuration and can be withdrawn for unsafe motion or withheld records. Section 4 now translates per-group detection gaps into meters and joules.
+
+  \notecue{Next}{The next slide presents published empirical gaps in pedestrian detectors across age and skin tone.}
+}
+\mlsysdivider{What does a detection gap between groups of people cost?}{Responsible Physical AI, \S17.5 and \S17.6}
+\section{Detection}
+
+\begin{frame}{Published pedestrian detectors miss some groups far more often}
+  \centering
+  \safeimg[width=\textwidth,height=4.8cm,keepaspectratio]{detect_data.pdf}\\[0.05cm]
+  \small Children: 43.89\% missed, adults 23.75\% (averages). Darker skin: AP75 55.9\%, lighter 67.1\%.
+  \mlsyscredit{Li et al., ``Bias Behind the Wheel,'' ACM TOSEM 34(3), 2025, Table 7 (eight detectors). Wilson, Hoffman, Morgenstern, arXiv 1902.11097, 2019, Table 4 (COCO-trained models on BDD100K).}
+  \note{
+  \mlsysnotemeta{3 min}{Core}%
+  A machine approved on aggregate detection metrics can still miss specific groups of people systematically, as two empirical road-pedestrian audits show. First, Li et al. (ACM TOSEM 2025) evaluated eight detectors across four driving datasets; every model missed children far more often than adults, averaging 43.89\% versus 23.75\%, a 20.14 percentage-point gap. Second, a 2019 preprint by Wilson, Hoffman, and Morgenstern grouped pedestrians in the BDD100K driving dataset by the Fitzpatrick skin-type scale, a clinical grouping of skin tones. Across all eight models, strict AP75, a detection-accuracy score combining precision and recall under tight box overlap, was lower for darker skin at 55.9\% versus 67.1\%, unexplained by time of day or occlusion. Because Li et al. saw minimal skin-tone miss-rate gap on different datasets and metrics, per-group rates must be measured on the deployed detector and site, where warehouse groups include kneeling workers, carton carriers, wheelchair users, and vestless visitors.
+
+  \notecue{Next}{Next, convert per-frame detection probability into the number of frames required before a person counts as detected.}
+}
+\end{frame}
+
+\begin{frame}{A group seen less often needs more frames before detection counts}
+  \begin{columns}[c]
+    \begin{column}{0.44\textwidth}
+      \small Frames in view before a person counts as detected:\\[0.1cm]
+      \centering$\ReliableDetectionFrameCount = \left\lceil \dfrac{\ln \DetectorMissProbability}{\ln(1-\PerFrameDetectionProbability)} \right\rceil$\\[0.2cm]
+      \raggedright\footnotesize $\PerFrameDetectionProbability$: chance of a detection in one frame. $\DetectorMissProbability$: allowed chance of missing every frame, $10^{-3}$. Frames assumed independent.
+    \end{column}
+    \begin{column}{0.54\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.1cm,keepaspectratio]{miss_frames.pdf}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Responsible Physical AI, \S17.5.1, equation 3 (per-frame rates illustrative; $10^{-3}$ chosen). Derived.}
+  \note{
+  \mlsysnotemeta{2 min}{Optional}%
+  To turn a detection gap into stopping distance, equation 3 computes how many consecutive frames a person must stay in view so the probability of missing every frame, $(1 - \PerFrameDetectionProbability)^{\ReliableDetectionFrameCount}$, falls below $\DetectorMissProbability = 10^{-3}$ assuming independent frames. A group detected at 0.95 per frame needs 3 frames, whereas a group detected at 0.75 per frame needs 5 frames. That 20-point per-frame gap adds 2 extra frames because miss odds decay geometrically. This delay matters wherever learned person detection triggers slowing or yielding, whereas pose-blind certified laser scanners stop for any object above their resolution.
+
+  \notecue{Watch for}{Independent frames are an optimistic best case. Systematic pose failures, such as a kneeling worker, cause correlated consecutive misses well beyond 5 frames.}
+
+  \notecue{Teach}{In a 50-minute class, skip this slide and state the 3-frame versus 5-frame counts directly when introducing the kneeling-worker prediction.}
+
+  \notecue{Next}{Next, predict the contact speed and impact energy reaching a kneeling worker detected two frames late.}
+}
+\end{frame}
+
+\begin{frame}{What reaches a kneeling worker two frames late?}
+  \mlsysactivity{Predict}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.45\textwidth}
+      \begin{mlsyscard}[top=2pt,bottom=2pt]{mlsysaccent}\footnotesize
+        Stop sized for standing workers (95\%, 3 frames). Kneeling: 75\% (5 frames).\\
+        60 Hz ($\CameraFramePeriod = 16.7$ ms), 1.3 m/s, 2 m/s$^2$, 368 kg.
+      \end{mlsyscard}
+      \vspace{0.06cm}
+      {\small Contact speed and energy?}\\[0.08cm]
+      \uncover<2->{\footnotesize
+        $\Delta d = v\,\CameraFramePeriod\,\Delta n = 1.3{\times}33.3\text{ ms} = \textbf{43.3 mm}$\\[0.04cm]
+        $v_{\text{imp}} = \sqrt{2a\,\Delta d} = \sqrt{4{\times}0.0433} = \textbf{0.42 m/s}$\\[0.04cm]
+        $E_k = m\,a\,\Delta d = 368{\times}2{\times}0.0433 = \textbf{32 J}$}
+    \end{column}
+    \begin{column}{0.53\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.05cm,keepaspectratio]{shortfall_step1.pdf}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Responsible Physical AI, Napkin Math 17.2 (rates and deceleration illustrative; mass derived; camera datasheet). Derived.}
+  \note{
+  \mlsysnotemeta{2.5 min}{Core}%
+  Napkin Math 17.2 turns those two extra frames into impact. The 368~kg base cruises at 1.3~m/s, brakes at 2~m/s$^2$, and uses a 60~Hz camera ($\CameraFramePeriod = 16.7\text{ ms}$). Its stop is sized exactly for standing workers (0.95 per frame, 3 frames), whereas kneeling workers (0.75, 5 frames) are detected two frames late. Before reading on, estimate the contact speed and kinetic energy.
+
+  \notecue{Check}{Two extra frames cost 33.3~ms, losing $\Delta d = 1.3{\times}33.3 = 43.3\text{ mm}$ inside the 0.42~m braking span. Because a zero-margin stop sheds $v^2$ over $d_{\text{brake}} = v^2/(2a)$, losing $\Delta d$ leaves $v_{\text{imp}}^2 = v^2 - 2a(d_{\text{brake}}-\Delta d) = 2a\Delta d$, giving $v_{\text{imp}} = \sqrt{2(2)(0.0433)} = 0.42\text{ m/s}$ and $E_k = ma\Delta d = 368(2)(0.0433) = 32\text{ J}$ (derived, because multiplying by $m/2$ cancels the 2), scaling linearly with lost distance. A tempting answer is zero contact or a light nudge, yet without margin a 20-point recall gap delivers 32~J.}
+
+  \notecue{Teach}{Give one minute for the prediction before showing the calculation.}
+
+  \notecue{Next}{The next slide plots three speed-distance curves alongside a four-row table from 0.95 down to 0.60.}
+}
+\end{frame}
+
+\begin{frame}{One stop ends short of one group and strikes another}
+  \begin{columns}[c]
+    \begin{column}{0.54\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=5.2cm,keepaspectratio]{shortfall_step}{3}
+    \end{column}
+    \begin{column}{0.44\textwidth}
+      \footnotesize
+      \begin{tabular}{@{}rrrr@{}}\toprule
+        \textbf{Per frame} & \textbf{Lost} & \textbf{Impact} & \textbf{Energy}\\\midrule
+        0.95 & 0 mm & 0 m/s & 0 J\\
+        0.85 & 22 mm & 0.29 m/s & 16 J\\
+        0.75 & 43 mm & 0.42 m/s & 32 J\\
+        0.60 & 108 mm & 0.66 m/s & 80 J\\\bottomrule
+      \end{tabular}\\[0.3cm]
+      \small Fairness for a moving machine is measured in meters and joules.
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Responsible Physical AI, \S17.5.1, Table 1 and figure 2 (redrawn; illustrative rates). Derived.}
+  \note{
+  \mlsysnotemeta{2 min}{Core}%
+  Because constant deceleration sheds speed most steeply in the final centimeters before standstill, shifting brake onset forward by a few frames leaves sharp contact speeds (Figure 2 and Table 1, including the 133.6~ms pre-brake delay). The 0.95 reference group stops cleanly at 0~mm lost, 0~m/s, and 0~J, whereas the 0.85 group loses 22~mm to hit at 0.29~m/s and 16~J, and the 0.75 group loses 43~mm at 0.42~m/s and 32~J. At 0.60 per frame, detection needs 8 frames (+5 extra), losing 108~mm and striking at 0.66~m/s with 80~J. Each remedy demands different evidence. Cutting speed requires per-group rates, adding a pose-independent sensor requires Lecture 8's observation contract, and a kneeling-zone rule relies on unmonitored human compliance.
+
+  \notecue{Next}{The next slide plugs Li et al.'s published road-detector miss rates into these exact equations as a modeled illustration.}
+}
+\end{frame}
+
+\begin{frame}{Modeled clearance lost from published detector miss rates}
+  \begin{columns}[c]
+    \begin{column}{0.43\textwidth}
+      \begin{mlsyscard}{mlsysaccent}\footnotesize
+        \textbf{Observed} (Li et al., road images):\\
+        YOLOX misses 12.6\% adults, 42.5\% children.\\[0.08cm]
+        \textbf{Assumed} (indep.\ 60~Hz frames):\\
+        $(1-p)^n \le 10^{-3}\Rightarrow 4$ vs.\ $9$ ($+5$ frames).\\[0.08cm]
+        \textbf{Modeled} (1.3~m/s, 2~m/s$^2$, 368~kg):\\
+        $+83.3$~ms $\Rightarrow$ \textbf{\textcolor{figveto}{108~mm}} (0.66~m/s, 80~J).
+      \end{mlsyscard}
+      \vspace{0.06cm}
+      {\footnotesize\textcolor{midgray}{Correlated real frames would lose more.}}
+    \end{column}
+    \begin{column}{0.55\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.55cm,keepaspectratio]{li_conv.pdf}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Observed miss rates: Li et al., ACM TOSEM 2025, Table 7. Modeled conversion: Responsible Physical AI, equations 3 to 5 (independent frames assumed); derived.}
+  \note{
+  \mlsysnotemeta{1 min}{Optional}%
+  Plugging all eight road detectors from Li et al. (2025) into the frame-count and impact equations (chapter equations 3 to 5) at 1.3~m/s replaces illustrative rates with measured disparities. For YOLOX, missing 12.6\% of adults versus 42.5\% of children gives 4 versus 9 frames, adding +83.3~ms for 108~mm lost, 0.66~m/s, and 80~J. Across models, shortfalls span 65 to 130~mm, speeds 0.51 to 0.72~m/s, and energies 48 to 96~J; evaluating the equations at the eight-detector average miss rates gives +4 frames, 87~mm, 0.59~m/s, and 64~J (derived). Relative shortfall alone misleads, because CSP and MGAN tie Faster R-CNN and Cascade R-CNN at 65~mm while missing far more people overall, whereas both R-CNN detectors pair 65~mm with the lowest absolute miss rates.
+
+  \notecue{Watch for}{This is a derived illustration from single road frames. Real correlated multi-frame misses produce even larger shortfalls.}
+
+  \notecue{Teach}{In a 50-minute class, skip this conversion and move directly to sizing per-group evaluation samples.}
+
+  \notecue{Next}{Next, determine how many test subjects each smaller group needs before an evaluation can detect a 3-point gap.}
+}
+\end{frame}
+
+\begin{frame}{A 200-person group cannot tell 0.95 detection from 0.92}
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{intervals.pdf}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \small A 10,000-person test set with a 2\% group, both at 0.95.\\[0.2cm]
+      Resolving 0.95 vs.\ 0.92 at 80\% statistical power (two-sided $\alpha = 0.05$) needs \textbf{1,059} people in \textbf{each} group.\\[0.2cm]
+      \footnotesize Wilson et al.\ holdout: 387 lighter-skin and 100 darker-skin large pedestrians.
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Responsible Physical AI, \S17.5.2 (set illustrative); exact (Clopper-Pearson) intervals and two-proportion sample size. Wilson et al., arXiv 1902.11097, \S4.2.}
+  \note{
+  \mlsysnotemeta{2 min}{Core}%
+  A detection gap must be measurable to be managed, yet pooled sets hide smaller groups. With Lecture 7's exact Clopper-Pearson 95\% intervals on a 10,000-person set at 0.95 recall where one group is 2\% (200 people), the 9,800-person majority spans 0.945 to 0.954 while the 200-person group spans 0.910 to 0.976, $8\times$ wider and unable to rule out 0.92. Telling 0.95 from 0.92 at 80\% statistical power (probability of catching a real gap of that size) and two-sided $\alpha = 0.05$ (testing a gap in either direction) needs 1,059 people per group, about 11\% of the set per group, which passive sampling misses. Wilson et al. had only 387 lighter-skin and 100 darker-skin large pedestrians in their holdout, and estimated needing 12,000 and 4,000 for a 0.05 gap. Recruitment therefore belongs up front in Lecture 8's observation contract, Lecture 15's faults, and Lecture 7's evaluation record, because an omitted group is an unknown premise.
+
+  \notecue{Next}{Beyond unequal detection, the next slide shows how physical deployments concentrate unconsented exposure on specific groups.}
+}
+\end{frame}
+
+\begin{frame}{People who never chose the machine can carry most of its risk}
+  \begin{columns}[c]
+    \begin{column}{0.42\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.4cm,keepaspectratio]{starship-crosswalk.jpg}\\[0.05cm]
+      {\footnotesize A sidewalk delivery robot on a crosswalk, Finland}
+    \end{column}
+    \begin{column}{0.56\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.3cm,keepaspectratio]{exposure.pdf}\\[0.05cm]
+      \raggedright\footnotesize 80\% of encounters at three crossings used by 10\% of workers (illustrative).
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: JIP, CC BY-SA 4.0, Wikimedia Commons. Responsible Physical AI, \S17.6 (shares illustrative); ratios derived.}
+  \note{
+  \mlsysnotemeta{2 min}{Optional}%
+  Even when every group is detected reliably, risk can concentrate on people who never chose the machine. Operators and customers choose a sidewalk robot, whereas pedestrians at a crosswalk bear unconsented risk that stays invisible in fleet averages. In a warehouse where 80\% of encounters occur at three crossings used by 10\% of workers, those workers carry $0.80 / 0.10 = 8\times$ the average exposure, while everyone else carries $0.20 / 0.90 = 22\%$ (derived). Whenever an operator reports falling injuries per machine-hour, ask for per-group and per-location splits and whether each group consented, extending Lecture 16's rule of splitting fleet crash statistics by outcome severity.
+
+  \notecue{Watch for}{Routing, operating domains, and shift hours are direct decisions about who carries physical risk.}
+
+  \notecue{Teach}{In a 50-minute class, skip this slide, note that fleet averages hide concentrated unconsented risk, and move straight into Section 5 on Records and Labor.}
+
+  \notecue{Next}{The next slide uses a campus accessibility incident to show why legible motion and honest signals matter to bystanders.}
+}
+\end{frame}
+
+\begin{frame}[t]{A wheelchair user's report paused a delivery fleet within two hours}
+  \begin{columns}[T]
+    \begin{column}{0.58\textwidth}
+      \begin{docblock}
+        \textcolor{midgray}{The Pitt News, 21 October 2019}\\[0.08cm]
+        Ackerman, on Twitter: ``i (in a wheelchair) was just trapped on forbes ave by one of these robots, only days after their independent roll out.''\\[0.06cm]
+        Pitt: ``We have paused testing to review the technology further and ensure everyone's safety.''
+      \end{docblock}
+    \end{column}
+    \begin{column}{0.4\textwidth}
+      \small People protect themselves by predicting where a machine will go.\\[0.16cm]
+      \textbf{Legible} motion reveals the goal early. Signals are shown only where measured detection supports them.\\[0.18cm]
+      \centering
+      \begin{tikzpicture}[scale=1.02]
+        \draw[fill=black!6, draw=black!50, thick] (0,0) rectangle (5.4,0.62);
+        \node[font=\footnotesize, text=black!70] at (1.15,0.31) {sidewalk};
+        \draw[fill=figveto!15, draw=figveto, thick] (2.65,0.62) rectangle (4.35,1.42);
+        \node[font=\footnotesize\bfseries, text=figveto] at (3.50,1.02) {curb cut};
+        \node[draw=figveto, fill=white, rounded corners=2pt, inner sep=3pt, font=\footnotesize\bfseries, text=figveto] at (3.50,2.05) {idling robot blocks exit};
+        \draw[-{Stealth[length=2mm]}, very thick, figperm] (0.20,1.72) to[out=0, in=155] (2.35,1.12);
+        \node[font=\footnotesize\bfseries, text=figperm, anchor=west] at (0.10,0.92) {legible yield};
+      \end{tikzpicture}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{E.~Wolfe, ``Pitt pauses testing of Starship robots due to safety concerns,'' The Pitt News, 21 Oct.\ 2019 (quotes verbatim). Dragan et al., HRI 2013; Lee and See 2004; Responsible Physical AI, \S17.6.1.}
+  \note{
+  \mlsysnotemeta{1.5 min}{Optional}%
+  Bystanders who never chose a robot protect themselves by predicting where it will go. In October 2019, days after Starship's sidewalk-delivery robot rollout at the University of Pittsburgh (Pitt), wheelchair user Ackerman posted that an idling robot trapped her at a Forbes Avenue curb cut. Pitt paused testing within two hours and the map was updated; Starship disputed the video account, though the pause and fix are undisputed. Dragan, Lee, and Srinivasa (Human-Robot Interaction, HRI 2013) distinguished predictable motion, matching expectations for a known goal, from legible motion, which reveals the goal early, such as drifting toward an intended turn. Because Lee and See (2004) showed that people rely on automation in proportion to their trust, yield signals should appear only where measured detection supports them, lest kneeling workers trust a detector that sees them late.
+
+  \notecue{Teach}{In a 50-minute class, skip this slide, note that bystanders depend on legible motion and honest yield signals, and proceed directly to Section 5 on people records and labor.}
+
+  \notecue{Next}{With exposure priced, Section 5 turns to privacy in safety records, shifted labor, and the approval record.}
+}
+\end{frame}
+
+% =============================================================================
+% SECTION: RECORDS
+% =============================================================================
+\mlsysnote{
+  \mlsysnotemeta{0.5 min}{Core}%
+  Section 4 showed that fairness on moving machines is measured in meters, joules, and per-group sample sizes. Section 5 now examines how safety records treat people, what work automation creates, and the approval record tying the lecture together.
+
+  \notecue{Next}{The next slide introduces event-triggered retention to keep safety logs from becoming continuous workplace surveillance.}
+}
+\mlsysdivider{What does the machine record about people, and what work does it create?}{Responsible Physical AI, \S17.7 to \S17.9}
+\section{Records}
+
+\begin{frame}[t]{Event-triggered retention keeps 1\% of the footage}
+  \begin{columns}[T]
+    \begin{column}{0.44\textwidth}
+      \begin{docblock}
+        \textcolor{midgray}{GDPR, Article 5(1)}\\[0.06cm]
+        (c) ``limited to what is necessary''\\[0.04cm]
+        (e) ``kept in a form which permits identification of data subjects for no longer than is necessary''
+      \end{docblock}
+    \end{column}
+    \begin{column}{0.54\textwidth}
+      \vspace{0.05cm}
+      \centering\mlsyssteps[width=\textwidth,height=3.45cm,keepaspectratio]{retention_step}{3}\\[0.08cm]
+      \raggedright\small 20 events a day, 5 s before and 25 s after: 30 s kept per event, a 96$\times$ reduction.
+    \end{column}
+  \end{columns}
+  \mlsyscredit{EU GDPR Art.\ 5(1)(c),(e); \S17.7 (derived). Explore: Incident Evidence Lifecycle on mlsysbook.ai.}
+  \note{
+  \mlsysnotemeta{3 min}{Core}%
+  Every safety record captures people. Lecture 14's authority record names operators, black-box video captures aisle workers, and Lecture 5's provenance record identifies the operators who recorded demonstrations. Retained indefinitely with open access, safety stores become workplace surveillance and violate the minimization rules in European Union (EU) privacy law, General Data Protection Regulation (GDPR) Article 5(1)(c) and (e). Instead of continuous recording across a 16-hour, or 960-minute, day, event-triggered retention keeps only 5~s before and 25~s after each trigger, or 30~s per event. At 20 daily events, that policy retains 10~minutes a day, about 1\%, a $96\times$ reduction (derived). Turning data declarations into release premises makes them Lecture 16 standing conditions backed by access and retention audits whose failure suspends use.
+
+  \notecue{Watch for}{Retaining everything feels cautious yet allows records without a declared purpose to drift into unapproved uses.}
+
+  \notecue{Next}{Next, analyze what happens when a site reuses authority records to rank operators.}
+}
+\end{frame}
+
+\begin{frame}[t]{Discuss: may a site rank operators by their takeovers?}
+  \mlsysactivity{Discuss}{2 min}
+  \begin{columns}[T]
+    \begin{column}{0.56\textwidth}
+      \begin{docblock}
+        \textcolor{midgray}{EU AI Act, Annex III, point 4(b): high-risk use}\\[0.04cm]
+        ``AI systems intended to be used \ldots{} to monitor and evaluate the performance \ldots{} of persons in such relationships.''\\[0.08cm]
+        \textcolor{midgray}{Article 26(7)}\\[0.04cm]
+        ``\ldots{} deployers who are employers shall inform workers' representatives and the affected workers that they will be subject to the use of the high-risk AI system.''
+      \end{docblock}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \small The authority record already holds each operator's identity, takeover count, and takeover time.\\[0.18cm]
+      {\normalsize Two minutes with a neighbor: what would ranking operators change?}\\[0.2cm]
+      \centering
+      \begin{tikzpicture}[scale=0.88]
+        \node[draw=black!65, fill=black!5, rounded corners=2pt, font=\scriptsize\bfseries, minimum width=2.2cm, minimum height=0.5cm] (log) at (2.1,1.65) {Authority record};
+        \node[draw=figperm, fill=figperm!10, rounded corners=2pt, font=\scriptsize\bfseries, text=figperm, align=center, minimum width=2.0cm] (inc) at (0.85,0.45) {Incident\\reconstruction};
+        \node[draw=figveto, fill=figveto!10, rounded corners=2pt, font=\scriptsize\bfseries, text=figveto, align=center, minimum width=2.0cm] (rnk) at (3.45,0.45) {Worker ranking\\(allowed?)};
+        \draw[-{Stealth[length=1.6mm]}, thick, figperm] (log.south west) -- (inc.north);
+        \draw[-{Stealth[length=1.6mm]}, thick, figveto, dashed] (log.south east) -- (rnk.north);
+      \end{tikzpicture}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Regulation (EU) 2024/1689 (AI Act), Annex III 4(b) and Art.\ 26(7), excerpts. Responsible Physical AI, \S17.7.3.}
+  \note{
+  \mlsysnotemeta{3 min}{Core}%
+  The records most prone to misuse measure workers, starting with the authority record's operator identity, takeover count, and takeover time. Lecture 16's EU Machinery Regulation conformity covers machinery safety and never authorizes repurposing logs for worker evaluation, which triggers high-risk employment rules and mandatory worker notification under the EU AI Act (Regulation 2024/1689, Annex III 4(b) and Article 26(7)). Before reading on, work out what ranking operators by takeovers changes legally and for intervention safety.
+
+  \notecue{Check}{Ranking operators from safety logs is barred. A tempting view is that reusing safety records measures skill efficiently. In practice, operators expecting penalties hesitate to intervene, degrading safety and corrupting evaluation data. Incident-reconstruction records may never rank workers. Any audit catching a barred read suspends that use and returns the premise to the adjudicator; worker assessment requires a separate declared system and owner.}
+
+  \notecue{Watch for}{Legal citations reflect EU law and vary by jurisdiction, whereas safety-data separation holds everywhere.}
+
+  \notecue{Teach}{Give pairs two minutes to discuss, then push beyond legal compliance to the safety feedback loop.}
+
+  \notecue{Next}{Napkin Math 17.3 next counts the new human labor created by running twenty warehouse robots.}
+}
+\end{frame}
+
+\begin{frame}{Twenty machines create 17.3 person-hours of work a day}
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.4cm,keepaspectratio]{labor.pdf}\\[0.05cm]
+      \raggedright\footnotesize Worker burden moves to rescue, watching, and sweeps: one assistant staffed 16 h, four 20 min sweeps (illustrative).
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.0cm,keepaspectratio]{warehouse-drive-unit.jpg}\\[0.05cm]
+      {\footnotesize A warehouse drive unit on display at an Amazon fulfillment center}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: Auledas, CC BY 4.0, Wikimedia Commons. Responsible Physical AI, Napkin Math 17.3 (inputs illustrative); hours derived.}
+  \note{
+  \mlsysnotemeta{2 min}{Core}%
+  Protecting workers in safety records still leaves the daily labor automation shifts rather than erases (Napkin Math 17.3). At 50\% utilization, twenty machines require one remote assistant across a 16-hour day, split into 8~h of active rescue and 8~h of vigilant monitoring, a passive watching task where Lecture 14's Bainbridge (1983) paper showed people perform poorly. Four 20-minute restricted-corridor sweeps add 1.3~h, totaling 17.3 person-hours per day, or 2.2 full-time shifts (derived), before maintenance, charging, or new demonstrations. An empirical warehouse-robotics study by Burtch, Greenwood, and Ravindran (2025) showed safety cuts both ways, correlating robotics with fewer severe injuries yet more non-severe injuries via faster pace. Testing that trade-off requires logging takeovers, dispatch, technician hours, pace targets, and comparison sites, while the labor block records moved work and barred data uses.
+
+  \notecue{Next}{The next slide assembles all seven blocks into the approval record and lists its four release-refusal triggers.}
+}
+\end{frame}
+
+\begin{frame}{A decision with no owner refuses release}
+  \begin{columns}[c]
+    \begin{column}{0.62\textwidth}
+      \footnotesize
+      \begin{tabular}{@{}L{2.0cm}L{6.2cm}@{}}\toprule
+        \textbf{Block} & \textbf{Holds, each with a named owner}\\\midrule
+        Header & digests of manifest, authority, enforcement, fault records\\
+        Decisions & type, owner, approval, evidence, expiry\\
+        Human roles & time required and left, channels, verdict\\
+        Permit & grantor, configuration, duties, disclosure log\\
+        Exposure & groups, consent, per-group detection\\
+        People & purpose, retention, readers, last audit\\
+        Labor & hours moved, pace targets, barred uses\\\bottomrule
+      \end{tabular}
+    \end{column}
+    \begin{column}{0.36\textwidth}
+      \normalsize Release is refused on any of four findings.\\[0.15cm]
+      \small\textcolor{figveto}{1.} a decision with no owner\\
+      \textcolor{figveto}{2.} a cited role that is INFEASIBLE or UNKNOWN\\
+      \textcolor{figveto}{3.} a relied-on group with no entry\\
+      \textcolor{figveto}{4.} an expired or failed declaration
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Responsible Physical AI, \S17.9, Definition 17.3 and Table 2 (abridged). Register: Lecture 18.}
+  \note{
+  \mlsysnotemeta{2.5 min}{Core}%
+  Left scattered in emails and meetings, those organizational premises can lapse silently. The approval record (Definition 17.3, Table 2 abridged), the fifteenth link in the volume's chain, collects them into one release standing condition. Its Header binds digests of the release manifest, authority, enforcement, and fault records, alongside six owner-named blocks matching this lecture's sections, namely Decisions, Human roles, Permit, Exposure, People, and Labor, for seven blocks in all. Any of four findings refuses operation just like a missing physical measurement, covering an unowned decision, including one whose owner left the organization, an INFEASIBLE or UNKNOWN cited role, an omitted relied-on group, or an expired or failed declaration. Unlike the authority record, which logs who held a channel per tick, the approval record names who approved deploying the machine at all; unresolved entries carry operating restrictions into Lecture 18's residual-claims register, which tracks open premises to closure.
+
+  \notecue{Next}{The next slide places the approval record inside Lecture 1's full record chain to show how the governance tier closes.}
+}
+\end{frame}
+
+\begin{frame}{The approval record is the fifteenth record in the chain}
+  \centering
+  \mlsyskitfig[width=\textwidth,height=5.7cm,keepaspectratio]{record_chain_l17}
+  \mlsyscredit{The record chain, The Causal Boundary, \S1.11.}
+  \note{
+  \mlsysnotemeta{0.5 min}{Core}%
+  Placing the approval record inside Lecture 1's chain shows how Part IV closes at the fifteenth link, directly after Lecture 16's release manifest. Through its Header digests, the approval record binds the upstream release manifest, authority, enforcement, and fault records to named organizational owners so technical checks and governance decisions stand or fall together. Only Lecture 18's residual-claims register remains ahead to carry unresolved premises to closure.
+
+  \notecue{Next}{Next, return to the Cruise collision to identify which approval-record entries would have refused deployment.}
+}
+\end{frame}
+
+% =============================================================================
+% CLOSE
+% =============================================================================
+\begin{frame}{Which entries would have refused Cruise?}
+  \mlsysactivity{Retrieval}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.34\textwidth}
+      \centering\safeimg[width=\textwidth,height=2.6cm,keepaspectratio]{cruise-robotaxi.jpg}\\[0.05cm]
+      {\footnotesize 6.1 m pullover; 15 days without a full account}
+    \end{column}
+    \begin{column}{0.64\textwidth}
+      \only<1|handout:0>{\normalsize List the decisions behind the pullover and name the owner each needed.}%
+      \only<2->{\footnotesize
+      \begin{tabular}{@{}L{3.3cm}L{4.5cm}@{}}\toprule
+        \textbf{Decision} & \textbf{What release checks}\\\midrule
+        Post-collision response rule & a named owner, or refuse\\
+        Operating domain & a per-group detection entry\\
+        Commercial stage & grantor and date (CPUC, 10 Aug.\ 2023)\\
+        Reporting duties & a disclosure-log owner and deadline\\\bottomrule
+      \end{tabular}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Responsible Physical AI, \S17.1, \S17.4, and Checkpoint 17.3. Photo: Dietmar Rabich, CC BY-SA 4.0, Wikimedia Commons.}
+  \note{
+  \mlsysnotemeta{3 min}{Core}%
+  Return to the Cruise collision for Checkpoint 17.3. Before reading the table, list the decisions behind the pullover, name the owner each required, and draft the first disclosure-log entry with its sender, recipients, deadline, and attached files.
+
+  \notecue{Check}{These entries govern the deployment. The post-collision pullover rule lacked a named owner, refusing release, and the operating domain needed per-group detection entries. The commercial stage had a grantor and date, CPUC on August 10, 2023. Reporting duties required an owned disclosure log naming the role reporting full video and vehicle logs to CPUC, DMV, and NHTSA within NHTSA's 1-day deadline. A tempting answer is to blame only the vehicle's classifier, yet missing ownership and disclosure entries alone refuse release. The answer to the opening question is therefore the role named before the vehicle moved.}
+
+  \notecue{Watch for}{This synthesis is a public-source teaching reconstruction making no finding about individuals.}
+
+  \notecue{Teach}{Give 60 seconds to list decisions and owners before showing the table, then have pairs draft the first disclosure-log entry.}
+
+  \notecue{Next}{The next slide reviews the five lecture takeaways closing Part IV.}
+}
+\end{frame}
+
+\begin{frame}{Takeaways}
+  \thumbline{thumb_decision_chain_step3.pdf}{Six decisions sit behind one admitted command; at 0.90 per link the chain resolves only 53\% of the time.}\\[0.12cm]
+  \thumbline{thumb_queue_step2.pdf}{A 4.5 s takeover against a 0.85 s hazard shifts blame onto the operator without adding protection; one assistant per 20 machines runs 50\% busy.}\\[0.12cm]
+  \thumbline{thumb_ladder_step2.pdf}{Permission is granted by stage for one configuration and withdrawn for unsafe motion or a withheld record.}\\[0.12cm]
+  \thumbline{thumb_shortfall_step3.pdf}{Two frames late at 1.3 m/s costs 43 mm, 0.42 m/s, and 32 J; resolving the gap needs 1,059 people per group.}\\[0.12cm]
+  \thumbline{thumb_retention_step3.pdf}{People records declare purpose, retention, and readers; 20 machines shift 17.3 person-hours of work daily.}
+  \note{
+  \mlsysnotemeta{1 min}{Core}%
+  Together, these five quantitative takeaways answer who stands behind a machine that moves on its own. Six decisions stand behind one command, and at 0.90 retrieval per link the chain resolves only 53\% of the time. A 4.5~s takeover against a 0.85~s hazard cannot protect a bystander, while one assistant for 20 machines runs at 50\% utilization. Permission stages bind to one configuration and can be withdrawn for motion or record breaches. Two late frames cost 43~mm, 0.42~m/s, and 32~J, and resolving a group gap needs 1,059 people per group. People records require declared bounds, and 20 machines shift 17.3 person-hours daily. Part IV closes on the fourth law, because irreversible energy demands naming every owner before the first command is admitted.
+
+  \notecue{Teach}{Walk down the five thumbnails and ask which slide produced each figure before closing Part IV.}
+
+  \notecue{Next}{The next slide considers three open governance questions as machines move outside factory fences.}
+}
+\end{frame}
+
+\begin{frame}{Open questions}
+  \begin{columns}[c]
+    \begin{column}{0.62\textwidth}
+      \small
+      \begin{itemize}\setlength{\itemsep}{0.15cm}
+        \item Who should grant the stages of a warehouse ladder when no public regulator does?
+        \item Should a site choose its operating speed for its least-detected group, or keep that group out?
+        \item When a machine's records could protect a worker in court and also score her, who decides which use wins?
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.36\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.4cm,keepaspectratio]{robot-welding-line.jpg}\\[0.05cm]
+      {\footnotesize Robots spot-welding car bodies, BMW Leipzig, 2005}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: BMW Werk Leipzig, CC BY-SA 2.0 de, Wikimedia Commons.}
+  \note{
+  \mlsysnotemeta{1 min}{Optional}%
+  Recall Lecture 0's fenced BMW Leipzig welding line, which shows why governance moved from physical cages onto the approval record once robots began sharing human floors. Three open questions remain. First, who should grant warehouse permission stages when no public regulator does, and should workers' representatives hold a veto (\S17.4)? Second, should a site set operating speed for its least-detected group or exclude under-detected groups (\S17.5 to \S17.6)? Third, how should dual-use worker records be governed under Nissenbaum's contextual integrity, which evaluates privacy by whether information flow fits its context (\S17.7)?
+
+  \notecue{Teach}{In a 50-minute class, skip this slide and close with the readings and Lecture 18 preview.}
+
+  \notecue{Next}{The next slide lists chapter readings, the interactive evidence lifecycle, and primary literature.}
+}
+\end{frame}
+
+\begin{frame}{Read and explore}
+  \footnotesize
+  \begin{itemize}\setlength{\itemsep}{0.05cm}
+    \item \textbf{Read:} Responsible Physical AI, \S17.1 to \S17.11; Checkpoints 17.1 to 17.3; Napkin Math 17.1 to 17.3 by hand.
+    \item \textbf{Explore:} interactive \emph{Incident Evidence Lifecycle} figure on mlsysbook.ai.
+    \item Thompson, ``The Problem of Many Hands,'' APSR 1980.
+    \item Elish, ``Moral Crumple Zones,'' Engaging Science, Technology, and Society, 2019.
+    \item Santoni de Sio and van den Hoven, ``Meaningful Human Control,'' Frontiers in Robotics and AI, 2018.
+    \item Wilson, Hoffman, and Morgenstern, ``Predictive Inequity in Object Detection,'' 2019.
+    \item Nissenbaum, \emph{Privacy in Context}, 2009.
+  \end{itemize}
+  \note{
+  \mlsysnotemeta{0.5 min}{Core}%
+  Start with Chapter 17 (\S17.1 to \S17.11), work Checkpoints 17.1 to 17.3 and Napkin Math 17.1 to 17.3 by hand, and explore the interactive Incident Evidence Lifecycle figure on mlsysbook.ai. The primary readings anchor the lecture's ideas. Thompson defines the problem of many hands, Elish documents moral crumple zones, and Santoni de Sio and van den Hoven formalize meaningful human control. Wilson et al. measure detection disparities, which pair with Li et al. (2025) for recent detectors, and Nissenbaum frames privacy as contextual integrity, meaning appropriate information flow for a setting.
+
+  \notecue{Next}{The final slide previews Lecture 18, gathering every open physical and organizational premise into the course's final record.}
+}
+\end{frame}
+
+\begin{frame}[c]
+  \begin{columns}[c]
+    \begin{column}{0.36\textwidth}
+      \centering\mlsyskitfig[width=\textwidth,height=2.4cm,keepaspectratio]{thumb_record_chain}
+    \end{column}
+    \begin{column}{0.60\textwidth}
+      {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} ENGINEERING PHYSICAL AI}}\\[0.5cm]
+      {\LARGE\bfseries Why does a better model not, by itself, make a better machine?}
+    \end{column}
+  \end{columns}
+  \note{
+  \mlsysnotemeta{0.5 min}{Core}%
+  An approval record often leaves open entries before release, such as unfinished per-group samples, pending staffing hires, or unmonitored crossing rules. Because missing physical or human premises impose operating restrictions that model accuracy alone cannot remove, a better model does not by itself make a better machine. Lecture 18, Engineering Physical AI, gives every open premise an owner, an operating restriction, and a closure test inside the residual-claims register, and uses missing evidence to choose what to build next.
+
+  \notecue{Next}{Lecture 18 joins all four laws, audits an unfamiliar machine, and closes the sixteen-record chain.}
+}
+\end{frame}
+
+\end{document}

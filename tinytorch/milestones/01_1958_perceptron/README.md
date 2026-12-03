@@ -8,56 +8,57 @@ This milestone recreates that pivotal moment using YOUR Tiny🔥Torch implementa
 
 ## What You're Building
 
-A single-layer perceptron for binary classification, demonstrating:
-1. **The Problem** - Why random weights don't work (forward pass only)
-2. **The Solution** - How training makes the model learn (with gradient descent)
+A single-layer perceptron for binary classification, demonstrating the forward pass before training enters the curriculum.
 
 ## Required Modules
 
-**Progressive Requirements:**
-- **Part 1 (Forward Only):** Run after Module 04 (building blocks)
-- **Part 2 (Trained):** Run after Module 08 (training capability)
+**Run after Module 03** (Tensor, activations, and layers)
 
-| Module | Component | What It Provides |
-|--------|-----------|------------------|
-| Module 01 | Tensor | YOUR data structure |
-| Module 02 | Activations | YOUR sigmoid activation |
-| Module 03 | Layers | YOUR Linear layer |
-| Module 04 | Losses | YOUR loss functions |
-| Module 06 | Autograd | YOUR automatic differentiation (Part 2 only) |
-| Module 07 | Optimizers | YOUR SGD optimizer (Part 2 only) |
-| Module 08 | Training | YOUR end-to-end training loop (Part 2 only) |
+<table width="100%">
+  <thead>
+<tr>
+<th width="25%"><b>Module</b></th>
+<th width="25%">Component</th>
+<th width="50%">What It Provides</th>
+</tr>
+</thead>
+<tbody>
+<tr><td><b>Module 01</b></td><td>Tensor</td><td>YOUR data structure</td></tr>
+<tr><td><b>Module 02</b></td><td>Activations</td><td>YOUR sigmoid activation</td></tr>
+<tr><td><b>Module 03</b></td><td>Layers</td><td>YOUR Linear layer</td></tr>
+</tbody>
+</table>
 
 ## Milestone Structure
 
-This milestone uses **progressive revelation** with 2 scripts:
+This milestone uses a forward-only script:
 
 ### 01_rosenblatt_forward.py
 **Purpose:** Demonstrate the problem (untrained model)
 
 - Build perceptron with random weights
 - Run forward pass on linearly separable data
-- Show that random weights = random predictions (~50% accuracy)
+- Show that random weights = random predictions (any accuracy from 0% to 100%)
 - **Key Learning:** "My model doesn't work... yet!"
 
-**When to run:** After Module 04 (before learning training)
-
-### 02_rosenblatt_trained.py
-**Purpose:** Demonstrate the solution (trained model)
-
-- Same architecture, but WITH training
-- Apply gradient descent (YOUR autograd + optimizer)
-- Watch accuracy improve from ~50% to 95%+
-- **Key Learning:** "Training makes it work!"
-
-**When to run:** After Module 08 (after learning training)
+**When to run:** After Module 03 (before learning losses, autograd, and training)
 
 ## Expected Results
 
-| Script | Accuracy | What It Shows |
-|--------|----------|---------------|
-| 01 (Forward Only) | ~50% | Random weights = random guessing |
-| 02 (Trained) | 95%+ | Training learns the pattern |
+<table width="100%">
+  <thead>
+<tr>
+<th width="30%"><b>Script</b></th>
+<th width="20%">Accuracy</th>
+<th width="50%">What It Shows</th>
+</tr>
+</thead>
+<tbody>
+<tr><td><b>01 (Forward Only)</b></td><td>Random</td><td>Random weights = random guessing</td></tr>
+</tbody>
+</table>
+
+**Pass condition:** accuracy is luck, so it is not graded. The script recomputes sigmoid(XW + b) in NumPy from the model's own weights and exits 1 if YOUR `Linear` and `Sigmoid` disagree.
 
 ## Key Learning: Forward Pass ≠ Intelligence
 
@@ -72,11 +73,11 @@ This is the foundation for understanding all of deep learning!
 ```bash
 cd milestones/01_1958_perceptron
 
-# Step 1: See the problem (run after Module 04)
+# See the problem (run after Module 03)
 python 01_rosenblatt_forward.py
 
-# Step 2: See the solution (run after Module 08)
-python 02_rosenblatt_trained.py
+# Or from the TinyTorch project root:
+tito milestone run 01
 ```
 
 ## Further Reading
@@ -89,7 +90,6 @@ python 02_rosenblatt_trained.py
 After completing this milestone, you'll understand:
 - How perceptrons work (forward pass)
 - Why random weights fail
-- How training transforms random weights into learned patterns
-- The fundamental learning loop: forward → loss → backward → update
+- Why training infrastructure is needed before models can learn
 
 **You've recreated the birth of neural networks!**

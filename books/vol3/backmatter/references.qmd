@@ -1,0 +1,11 @@
+---
+format:
+  html:
+    number-sections: false
+---
+
+# References {.unnumbered}
+
+::: {#refs}
+
+:::

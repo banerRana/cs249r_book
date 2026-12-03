@@ -1,49 +1,64 @@
-# =============================================================================
-# ALL-CONTRIBUTORS AUTO-ADD WORKFLOW (LLM-Powered)
-# =============================================================================
-# Automatically adds contributors when someone comments with @all-contributors.
-#
-# Uses Ollama LLM to parse natural language and extract:
-#   - GitHub username (with or without @)
-#   - Contribution type(s)
-#
-# Project detection is DETERMINISTIC (not LLM-guessed):
-#   - PR file paths:  tinytorch/ → tinytorch, book/ → book, kits/ → kits, labs/ → labs
-#   - Explicit mention in comment: "in tinytorch", "for kits", etc.
-#   - Issue labels/title context
-#   - If none of the above → asks the user (never silently defaults)
-#
-# Flexible formats - all of these work:
-#   @all-contributors @username helped verify the fix worked
-#   @all-contributors please add @jane-doe for documentation
-#   @all-contributors @user123 fixed typos in the book
-#   @all-contributors @dev42 implemented feature and wrote tests in tinytorch
-# =============================================================================
+name: '🔧 Infra · 🤖 All Contributors Add'
 
-name: '🤖 All Contributors Add'
+# =============================================================================
+# 🤖 All Contributors Add — LLM-powered contributor recognition from comments
+# =============================================================================
+#
+# When someone comments with @all-contributors, extracts the username via regex
+# and classifies contribution types via Ollama LLM. Project detection is fully
+# deterministic (comment text > PR file paths > issue labels).
+#
+# Flow:
+#   1. EXTRACT   — Parse @mention username and detect project(s) deterministically
+#   2. CLASSIFY  — LLM classifies contribution type(s) from natural language
+#   3. VALIDATE  — Combine regex username + LLM types + deterministic project
+#   4. UPDATE    — Modify .all-contributorsrc, regenerate README tables, commit
+#   5. RESPOND   — Post success comment or ask for clarification
+#
+# Triggers:
+#   - issue_comment: When a comment contains @all-contributors
+#
+# Secrets:    GITHUB_TOKEN (automatic)
+#
+# Related:
+#   - update-contributors.yml — Regenerates contributor tables from config files
+#
+# =============================================================================
 
 on:
   issue_comment:
     types: [created, edited]
 
+# Every run commits to a project's .all-contributorsrc and pushes to dev, so two
+# credits posted close together race on the same file and one silently loses its
+# update. Serialize them. Never cancel in progress: a cancelled run drops that
+# contributor's credit entirely, which is worse than waiting.
+concurrency:
+  group: all-contributors-add-${{ github.ref }}
+  cancel-in-progress: false
+
 # =============================================================================
-# CONFIGURATION - Edit these values to customize the workflow
+# CONFIGURATION
+# =============================================================================
+# Workflow knobs only. The list of projects, their directories, aliases, and
+# section metadata lives in `.github/workflows/contributors/projects.json` —
+# edit that file (and only that file) to add or rename a project. PROJECTS,
+# PROJECT_ALIASES, and PROJECT_DIRS are loaded from there at the top of the
+# job and exported to $GITHUB_ENV for every subsequent step.
 # =============================================================================
 env:
-  # LLM Configuration
-  LLM_MODEL: 'llama3.1:8b'
+  # LLM Configuration. Kept in sync with all-contributors-auto-credit.yml —
+  # both workflows should run the same model so credit decisions are
+  # consistent whether the trigger comes from a human comment or an
+  # auto-merge post.
+  LLM_MODEL: 'gemma3:12b'
 
   # Git Configuration
   TARGET_BRANCH: 'dev'
 
-  # Valid contribution types (comma-separated)
+  # Valid contribution types (comma-separated). These are the keys the LLM is
+  # allowed to emit and that the deterministic regex fallback scans for.
   CONTRIBUTION_TYPES: 'bug,code,doc,design,ideas,review,test,tool'
-
-  # Valid projects (comma-separated)
-  PROJECTS: 'book,tinytorch,kits,labs'
-
-  # Project aliases (format: alias1:project1,alias2:project2)
-  PROJECT_ALIASES: 'tito:tinytorch'
 
 jobs:
   add-contributor:
@@ -59,14 +74,40 @@ jobs:
 
     steps:
       # =====================================================================
+      # STEP 0: Load the projects config (projects.json → $GITHUB_ENV)
+      # =====================================================================
+      # Sparse-checkout just the helper + config so we can populate PROJECTS,
+      # PROJECT_ALIASES, and PROJECT_DIRS for every later step. The full
+      # checkout in STEP 4 happens after parse passes (avoids paying for it
+      # on malformed comments).
+      - name: Checkout projects config (sparse)
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ env.TARGET_BRANCH }}
+          sparse-checkout: |
+            .github/workflows/contributors/projects.json
+            .github/workflows/contributors/projects.py
+          sparse-checkout-cone-mode: false
+
+      - name: Export project env from projects.json
+        shell: bash
+        run: |
+          {
+            echo "PROJECTS=$(python3 .github/workflows/contributors/projects.py keys)"
+            echo "PROJECT_ALIASES=$(python3 .github/workflows/contributors/projects.py aliases)"
+            echo "PROJECT_DIRS=$(python3 .github/workflows/contributors/projects.py dirs-overrides)"
+          } >> "$GITHUB_ENV"
+
+      # =====================================================================
       # STEP 1: Extract trigger line + detect project from PR files
       # =====================================================================
-      - name: Extract trigger line and detect project
+      - name: Extract trigger line, username, and detect project
         id: extract
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         env:
           PROJECTS: ${{ env.PROJECTS }}
           PROJECT_ALIASES: ${{ env.PROJECT_ALIASES }}
+          PROJECT_DIRS: ${{ env.PROJECT_DIRS }}
         with:
           script: |
             const body = context.payload.comment.body;
@@ -93,16 +134,32 @@ jobs:
               });
             }
 
-            // --- Helper: detect project name in text ---
-            const detectProjectInText = (text) => {
+            // project key → on-disk directory (defaults to project name)
+            const projectDirs = {};
+            for (const p of validProjects) projectDirs[p] = p;
+            if (process.env.PROJECT_DIRS) {
+              process.env.PROJECT_DIRS.split(',').forEach(pair => {
+                const [proj, dir] = pair.split(':');
+                if (proj && dir) projectDirs[proj.trim()] = dir.trim();
+              });
+            }
+            // reverse lookup for PR-file detection: directory → project key
+            const dirToProject = {};
+            for (const [proj, dir] of Object.entries(projectDirs)) {
+              dirToProject[dir] = proj;
+            }
+
+            // --- Helper: detect ALL project names in text (for multi-project support) ---
+            const detectProjectsInText = (text) => {
               const lower = text.toLowerCase();
+              const found = new Set();
               for (const p of validProjects) {
-                if (lower.includes(p)) return p;
+                if (lower.includes(p)) found.add(p);
               }
               for (const [alias, proj] of Object.entries(projectAliases)) {
-                if (lower.includes(alias)) return proj;
+                if (lower.includes(alias)) found.add(proj);
               }
-              return null;
+              return [...found];
             };
 
             // --- Get issue/PR context ---
@@ -112,20 +169,21 @@ jobs:
 
             // =============================================================
             // PROJECT DETECTION (deterministic, priority order)
+            // Supports multiple projects in one comment, e.g. "in TinyTorch, Book, Kits"
             // =============================================================
-            let project = null;
+            let projects = [];
             let projectSource = 'unknown';
 
-            // Priority 1: Explicit mention in the trigger comment
-            const commentProject = detectProjectInText(triggerLine);
-            if (commentProject) {
-              project = commentProject;
+            // Priority 1: Explicit mention(s) in the trigger comment (can be multiple)
+            const commentProjects = detectProjectsInText(triggerLine);
+            if (commentProjects.length > 0) {
+              projects = commentProjects;
               projectSource = 'comment';
-              console.log(`Project from comment text: "${project}"`);
+              console.log(`Projects from comment: ${JSON.stringify(projects)}`);
             }
 
             // Priority 2: PR changed files (top-level dir → project)
-            if (!project && issue.pull_request) {
+            if (projects.length === 0 && issue.pull_request) {
               try {
                 const { data: files } = await github.rest.pulls.listFiles({
                   owner: context.repo.owner,
@@ -137,8 +195,10 @@ jobs:
                 const projectCounts = {};
                 for (const file of files) {
                   const topDir = file.filename.split('/')[0];
-                  if (validProjects.includes(topDir)) {
-                    projectCounts[topDir] = (projectCounts[topDir] || 0) + 1;
+                  // Map directory → canonical project key (e.g. tito → tinytorch)
+                  const proj = dirToProject[topDir];
+                  if (proj) {
+                    projectCounts[proj] = (projectCounts[proj] || 0) + 1;
                   }
                 }
 
@@ -146,9 +206,9 @@ jobs:
                 console.log('PR file project counts:', JSON.stringify(projectCounts));
 
                 if (detected.length === 1) {
-                  project = detected[0];
+                  projects = [detected[0]];
                   projectSource = 'pr_files';
-                  console.log(`Project from PR files: "${project}"`);
+                  console.log(`Project from PR files: "${projects[0]}"`);
                 } else if (detected.length > 1) {
                   projectSource = 'ambiguous';
                   console.log('PR spans multiple projects:', detected.join(', '));
@@ -159,40 +219,56 @@ jobs:
             }
 
             // Priority 3: Issue labels / title
-            if (!project) {
-              const contextProject = detectProjectInText(issueContext);
-              if (contextProject) {
-                project = contextProject;
+            if (projects.length === 0) {
+              const contextProjects = detectProjectsInText(issueContext);
+              if (contextProjects.length > 0) {
+                projects = contextProjects;
                 projectSource = 'issue_context';
-                console.log(`Project from issue context: "${project}"`);
+                console.log(`Projects from issue context: ${JSON.stringify(projects)}`);
               }
             }
 
-            // If still null → projectSource stays 'unknown', handled downstream
-            console.log(`Final project: ${project || 'NONE'} (source: ${projectSource})`);
+            console.log(`Final projects: ${JSON.stringify(projects)} (source: ${projectSource})`);
+
+            // =============================================================
+            // USERNAME EXTRACTION (deterministic — regex, not LLM)
+            // =============================================================
+            const mentions = triggerLine.match(/@([\w][\w-]*)/g);
+            const cleanMentions = mentions
+              ? mentions.map(m => m.replace(/^@/, '')).filter(m => m !== 'all-contributors')
+              : [];
+
+            const username = cleanMentions.length > 0 ? cleanMentions[0] : '';
+            console.log(`Username from @mention: "${username}"`);
+
+            if (!username) {
+              console.log('No username @mention found in trigger line');
+            }
 
             core.setOutput('should_run', 'true');
             core.setOutput('trigger_line', triggerLine);
+            core.setOutput('username', username);
             core.setOutput('issue_context', issueContext);
-            core.setOutput('project', project || '');
+            core.setOutput('projects', JSON.stringify(projects));
+            core.setOutput('project', projects.length > 0 ? projects[0] : '');
             core.setOutput('project_source', projectSource);
 
       # =====================================================================
-      # STEP 2: LLM parses username + contribution types (NOT project)
+      # STEP 2: LLM classifies contribution types ONLY (username is from regex)
       # =====================================================================
-      - name: Parse with LLM
-        if: steps.extract.outputs.should_run == 'true'
+      - name: Classify contribution types with LLM
+        if: steps.extract.outputs.should_run == 'true' && steps.extract.outputs.username != ''
         uses: ai-action/ollama-action@v2
         id: llm
         with:
           model: ${{ env.LLM_MODEL }}
           prompt: |
-            Parse this contributor recognition comment. Extract ONLY the username and contribution types.
+            Classify the contribution type(s) from this comment.
 
             COMMENT: ${{ steps.extract.outputs.trigger_line }}
 
             CONTRIBUTION TYPES (pick one or more):
-            - bug: Found or reported a bug, identified issues
+            - bug: Found or reported a bug, identified issues, root-caused a failure
             - code: Wrote code, implemented features, fixed bugs
             - doc: Wrote documentation, improved docs, fixed typos
             - design: UI/UX design, visual design, architecture design
@@ -201,71 +277,90 @@ jobs:
             - test: Tested features, verified fixes, QA testing
             - tool: Built tools, scripts, automation, CLI utilities
 
-            Return ONLY a JSON object with exactly these 2 fields:
+            Return ONLY a JSON object with exactly this field:
             {
-              "username": "<github-username-without-@>",
               "types": ["<contribution-type>"]
             }
 
             RULES:
-            - username: The GitHub username WITHOUT the @ symbol. Ignore @all-contributors itself.
             - types: Array of one or more contribution types from the list above.
-            - Do NOT include a "project" field. Project is detected separately.
+            - If the comment lists multiple types (separated by comma, slash, "and",
+              "&", "+", or whitespace), return ALL of them — do not collapse to one.
+            - Ignore emoji, punctuation, casing, and Markdown formatting when
+              identifying types. Treat "🪲 Bug,Code", "Bug & Code", "bug/code",
+              and "bug, code" as identical inputs that yield ["bug", "code"].
+            - Do NOT include username or project fields. Those are detected separately.
 
             EXAMPLES:
             Input: "@all-contributors @jane-doe fixed typos in the documentation"
-            Output: {"username": "jane-doe", "types": ["doc"]}
-
-            Input: "@all-contributors please add @ngbolin for Doc in Tinytorch"
-            Output: {"username": "ngbolin", "types": ["doc"]}
+            Output: {"types": ["doc"]}
 
             Input: "@all-contributors @dev42 implemented the new feature and wrote tests"
-            Output: {"username": "dev42", "types": ["code", "test"]}
+            Output: {"types": ["code", "test"]}
 
             Input: "@all-contributors please add @user123 for code"
-            Output: {"username": "user123", "types": ["code"]}
+            Output: {"types": ["code"]}
+
+            Input: "@all-contributors @reviewer99 gave feedback on the PR"
+            Output: {"types": ["review"]}
+
+            Input: "@all-contributors please add @user42 for 🪲 Bug,Code in Labs"
+            Output: {"types": ["bug", "code"]}
+
+            Input: "@all-contributors @maintainer for Doc & Review in tinytorch"
+            Output: {"types": ["doc", "review"]}
 
             Return ONLY the JSON object, no explanation or other text.
 
       # =====================================================================
-      # STEP 3: Parse LLM JSON + combine with deterministic project
+      # STEP 3: Parse LLM types + combine with deterministic username & project
       # =====================================================================
-      - name: Parse LLM response and validate
+      - name: Validate and combine results
         if: steps.extract.outputs.should_run == 'true'
         id: parse
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         env:
-          LLM_RESPONSE: ${{ steps.llm.outputs.response }}
+          LLM_RESPONSE: ${{ steps.llm.outputs.response || '' }}
+          USERNAME: ${{ steps.extract.outputs.username }}
           TRIGGER_LINE: ${{ steps.extract.outputs.trigger_line }}
-          PROJECT: ${{ steps.extract.outputs.project }}
+          PROJECTS_JSON: ${{ steps.extract.outputs.projects }}
           PROJECT_SOURCE: ${{ steps.extract.outputs.project_source }}
           CONTRIBUTION_TYPES: ${{ env.CONTRIBUTION_TYPES }}
           PROJECTS: ${{ env.PROJECTS }}
         with:
           script: |
             const response = process.env.LLM_RESPONSE || '';
+            const username = process.env.USERNAME || '';
             const triggerLine = process.env.TRIGGER_LINE || '';
-            const project = process.env.PROJECT || '';
-            const projectSource = process.env.PROJECT_SOURCE || '';
             const validTypes = process.env.CONTRIBUTION_TYPES.split(',');
             const validProjects = process.env.PROJECTS.split(',');
 
+            let projects = [];
+            try {
+              projects = JSON.parse(process.env.PROJECTS_JSON || '[]');
+              if (!Array.isArray(projects)) projects = [];
+            } catch (e) {
+              console.log('Failed to parse projects JSON');
+            }
+            const projectSource = process.env.PROJECT_SOURCE || '';
+
+            console.log('Username (from regex):', username);
             console.log('LLM response:', response);
-            console.log('Deterministic project:', project || 'NONE', `(source: ${projectSource})`);
+            console.log('Projects:', JSON.stringify(projects), `(source: ${projectSource})`);
 
-            let username = null;
+            // --- Validate username (extracted deterministically in Step 1) ---
+            if (!username) {
+              core.setOutput('success', 'false');
+              core.setOutput('error', 'no_username');
+              return;
+            }
+
+            // --- Parse contribution types from LLM response ---
             let types = [];
-
-            // --- Parse LLM JSON response ---
             try {
               const jsonMatch = response.match(/\{[\s\S]*?\}/);
               if (jsonMatch) {
                 const parsed = JSON.parse(jsonMatch[0]);
-
-                if (parsed.username && typeof parsed.username === 'string') {
-                  username = parsed.username.replace(/^@/, '');
-                }
-
                 if (parsed.types && Array.isArray(parsed.types)) {
                   types = parsed.types
                     .map(t => t.toLowerCase().trim())
@@ -276,20 +371,49 @@ jobs:
               console.log('Failed to parse LLM JSON:', e.message);
             }
 
-            // --- Fallback: extract username from @mentions ---
-            if (!username) {
-              const mentions = triggerLine.match(/@([\w][\w-]*)/g);
-              if (mentions && mentions.length > 1) {
-                username = mentions[1].replace(/^@/, '');
-                console.log('Username from @mention fallback:', username);
+            // --- Deterministic fallback / safety net ---
+            // Scan the trigger line directly for whole-word type keywords. This
+            // protects against the LLM dropping a type when the comment is
+            // emoji-prefixed or has tight punctuation (e.g. "🪲 Bug,Code").
+            // We union with the LLM result so we never *lose* a type, but we
+            // still rely on the LLM for ambiguous natural-language phrasing.
+            const stripped = triggerLine
+              .toLowerCase()
+              .replace(/[^a-z0-9\s,/&+]/g, ' ');
+            const tokenRe = /\b(bug|code|doc|design|ideas|review|test|tool)\b/g;
+            const regexTypes = new Set();
+            let m;
+            while ((m = tokenRe.exec(stripped)) !== null) {
+              if (validTypes.includes(m[1])) regexTypes.add(m[1]);
+            }
+            // An explicit "for <types>" clause is the author stating exactly what
+            // they mean, so it wins outright instead of being unioned with the LLM.
+            // Observed 2026-09-16: four of four "... for bug in <project>" comments
+            // came back from the LLM as ["bug","code"], and the union credited code
+            // to reporters who wrote none. Scanning the whole tail after "for" is
+            // safe because no project key is also a contribution-type keyword.
+            const forIdx = stripped.search(/\bfor\b/);
+            const explicitTypes = new Set();
+            if (forIdx !== -1) {
+              const tail = stripped.slice(forIdx + 3);
+              const tailRe = /\b(bug|code|doc|design|ideas|review|test|tool)\b/g;
+              let t;
+              while ((t = tailRe.exec(tail)) !== null) {
+                if (validTypes.includes(t[1])) explicitTypes.add(t[1]);
               }
             }
 
-            // --- Validate username ---
-            if (!username) {
-              core.setOutput('success', 'false');
-              core.setOutput('error', 'no_username');
-              return;
+            if (explicitTypes.size > 0) {
+              const before = JSON.stringify(types);
+              types = [...explicitTypes];
+              console.log(`Explicit "for" clause is authoritative — LLM=${before} -> ${JSON.stringify(types)}`);
+            } else if (regexTypes.size > 0) {
+              // Freeform comment: the LLM is doing the real work here and the regex
+              // is only a safety net, so union rather than replace.
+              const merged = new Set([...types, ...regexTypes]);
+              const before = JSON.stringify(types);
+              types = [...merged];
+              console.log(`Type union — LLM=${before} regex=${JSON.stringify([...regexTypes])} -> ${JSON.stringify(types)}`);
             }
 
             // --- Validate types ---
@@ -300,9 +424,10 @@ jobs:
               return;
             }
 
-            // --- Validate project (deterministic — already resolved in Step 1) ---
-            if (!project || !validProjects.includes(project)) {
-              console.log('No valid project detected — will ask user');
+            // --- Validate projects (one or more, all must be valid) ---
+            const validProjectList = projects.filter(p => p && validProjects.includes(p));
+            if (validProjectList.length === 0) {
+              console.log('No valid project(s) detected — will ask user');
               core.setOutput('success', 'false');
               core.setOutput('error', 'no_project');
               core.setOutput('username', username);
@@ -311,131 +436,63 @@ jobs:
               return;
             }
 
-            // --- All good ---
-            console.log('✅ Final result:', { username, types, project, projectSource });
+            // --- All good (may have multiple projects) ---
+            console.log('Final result:', { username, types, projects: validProjectList, projectSource });
 
             core.setOutput('success', 'true');
             core.setOutput('username', username);
             core.setOutput('types', JSON.stringify(types));
-            core.setOutput('project', project);
+            core.setOutput('projects', JSON.stringify(validProjectList));
+            core.setOutput('project', validProjectList[0]);
             core.setOutput('project_source', projectSource);
 
       # =====================================================================
       # STEP 4: Checkout, update config, generate READMEs, commit
       # =====================================================================
-      - name: Checkout repository
+      # Full checkout. Supersedes the sparse checkout from STEP 0 — at this
+      # point we've passed parse and need every project's .all-contributorsrc,
+      # READMEs, and the generator scripts to update them.
+      #
+      # actions/checkout@v6 does NOT auto-clear sparse-checkout state from a
+      # prior invocation in the same job. The .git/info/sparse-checkout file
+      # and core.sparseCheckout config persist; passing sparse-checkout: ''
+      # is interpreted as "empty include list" rather than "disable sparse",
+      # so the working tree stays restricted to .github/workflows/contributors/.
+      # Every project's .all-contributorsrc then looks missing.
+      #
+      # The reliable fix: explicitly disable sparse mode via the git porcelain
+      # before re-checking out, then full-clone normally.
+      - name: Disable lingering sparse-checkout state
         if: steps.extract.outputs.should_run == 'true' && steps.parse.outputs.success == 'true'
-        uses: actions/checkout@v4
+        shell: bash
+        run: |
+          # No-op if sparse mode isn't active. Tolerant of either path.
+          git sparse-checkout disable 2>/dev/null || true
+          rm -f .git/info/sparse-checkout
+
+      - name: Checkout repository (full)
+        if: steps.extract.outputs.should_run == 'true' && steps.parse.outputs.success == 'true'
+        uses: actions/checkout@v6
         with:
           ref: ${{ env.TARGET_BRANCH }}
           fetch-depth: 0
 
       - name: Setup Python
         if: steps.extract.outputs.should_run == 'true' && steps.parse.outputs.success == 'true'
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.11'
 
-      - name: Get user info from GitHub
-        if: steps.extract.outputs.should_run == 'true' && steps.parse.outputs.success == 'true'
-        id: userinfo
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const username = '${{ steps.parse.outputs.username }}';
-
-            try {
-              const { data: user } = await github.rest.users.getByUsername({
-                username: username
-              });
-
-              core.setOutput('name', user.name || username);
-              core.setOutput('avatar_url', user.avatar_url);
-              core.setOutput('profile', user.html_url);
-              core.setOutput('found', 'true');
-            } catch (error) {
-              console.log(`User ${username} not found, using defaults`);
-              core.setOutput('name', username);
-              core.setOutput('avatar_url', `https://avatars.githubusercontent.com/${username}`);
-              core.setOutput('profile', `https://github.com/${username}`);
-              core.setOutput('found', 'false');
-            }
-
-      - name: Update contributor config
+      - name: Apply contributor credit
+        id: apply
         if: steps.extract.outputs.should_run == 'true' && steps.parse.outputs.success == 'true'
         env:
-          PROJECTS: ${{ env.PROJECTS }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          python3 << 'EOF'
-          import json
-          import os
-
-          project = "${{ steps.parse.outputs.project }}"
-          username = "${{ steps.parse.outputs.username }}"
-          types = json.loads('${{ steps.parse.outputs.types }}')
-          name = "${{ steps.userinfo.outputs.name }}"
-          avatar_url = "${{ steps.userinfo.outputs.avatar_url }}"
-          profile = "${{ steps.userinfo.outputs.profile }}"
-
-          # Build config paths from PROJECTS env var
-          projects = os.environ.get('PROJECTS', 'book').split(',')
-          config_paths = {p: f'{p}/.all-contributorsrc' for p in projects}
-
-          config_path = config_paths[project]
-
-          # Read existing config
-          with open(config_path, 'r') as f:
-              config = json.load(f)
-
-          contributors = config.get('contributors', [])
-
-          # Check if user already exists
-          existing = None
-          for i, c in enumerate(contributors):
-              if c.get('login', '').lower() == username.lower():
-                  existing = i
-                  break
-
-          if existing is not None:
-              # Merge contribution types
-              existing_types = set(contributors[existing].get('contributions', []))
-              new_types = existing_types | set(types)
-              contributors[existing]['contributions'] = sorted(list(new_types))
-              print(f"Updated existing contributor {username} with types: {sorted(list(new_types))}")
-          else:
-              # Add new contributor
-              new_contributor = {
-                  'login': username,
-                  'name': name,
-                  'avatar_url': avatar_url,
-                  'profile': profile,
-                  'contributions': sorted(types)
-              }
-              contributors.append(new_contributor)
-              print(f"Added new contributor {username} with types: {sorted(types)}")
-
-          config['contributors'] = contributors
-
-          # Write updated config
-          with open(config_path, 'w') as f:
-              json.dump(config, f, indent=4)
-              f.write('\n')
-
-          print(f"Updated {config_path}")
-
-          # Save info for later steps
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
-              f.write(f"config_path={config_path}\n")
-          EOF
-
-      - name: Generate README tables
-        if: steps.extract.outputs.should_run == 'true' && steps.parse.outputs.success == 'true'
-        run: |
-          # Generate tables for the specific project
-          python3 ${{ github.workspace }}/.github/workflows/contributors/generate_readme_tables.py --project ${{ steps.parse.outputs.project }} --update
-
-          # Also regenerate the main README
-          python3 ${{ github.workspace }}/.github/workflows/contributors/generate_main_readme.py
+          python3 .github/workflows/contributors/add_contributor.py \
+            --username '${{ steps.parse.outputs.username }}' \
+            --types '${{ steps.parse.outputs.types }}' \
+            --projects '${{ steps.parse.outputs.projects }}'
 
       - name: Configure Git
         if: steps.extract.outputs.should_run == 'true' && steps.parse.outputs.success == 'true'
@@ -445,19 +502,38 @@ jobs:
 
       - name: Commit and push changes
         if: steps.extract.outputs.should_run == 'true' && steps.parse.outputs.success == 'true'
+        env:
+          PROJECT_DIRS: ${{ env.PROJECT_DIRS }}
         run: |
-          PROJECT="${{ steps.parse.outputs.project }}"
+          PROJECTS_JSON='${{ steps.apply.outputs.updated_projects }}'
           USERNAME="${{ steps.parse.outputs.username }}"
           TYPES=$(echo '${{ steps.parse.outputs.types }}' | python3 -c "import sys,json; print(', '.join(json.load(sys.stdin)))")
+          PROJECTS_LIST=$(echo "$PROJECTS_JSON" | python3 -c "import sys,json; print(', '.join(json.load(sys.stdin)))")
 
-          # Stage contributor files
-          git add "${PROJECT}/.all-contributorsrc" "${PROJECT}/README.md" README.md 2>/dev/null || true
+          # Stage contributor files for each project, resolving project key →
+          # on-disk directory via PROJECT_DIRS overrides (e.g. tinytorch → tinytorch).
+          DIRS=$(echo "$PROJECTS_JSON" | PROJECT_DIRS="$PROJECT_DIRS" python3 -c '
+          import json, os, sys
+          projects = json.load(sys.stdin)
+          overrides = {}
+          for pair in os.environ.get("PROJECT_DIRS", "").split(","):
+              pair = pair.strip()
+              if ":" in pair:
+                  proj, _, d = pair.partition(":")
+                  if proj and d:
+                      overrides[proj.strip()] = d.strip()
+          print(" ".join(overrides.get(p, p) for p in projects))
+          ')
+          for dir in $DIRS; do
+            git add "${dir}/.all-contributorsrc" "${dir}/README.md" 2>/dev/null || true
+          done
+          git add README.md 2>/dev/null || true
 
-          # Check if there are changes to commit
           if git diff --staged --quiet; then
             echo "No changes to commit"
           else
-            git commit -m "docs: add @${USERNAME} as ${PROJECT} contributor for ${TYPES}"
+            git commit -m "docs: add @${USERNAME} as contributor for ${TYPES} (${PROJECTS_LIST})"
+            git pull --rebase origin ${{ env.TARGET_BRANCH }}
             git push origin ${{ env.TARGET_BRANCH }}
             echo "Changes committed and pushed!"
           fi
@@ -467,10 +543,11 @@ jobs:
       # =====================================================================
       - name: React to comment
         if: steps.extract.outputs.should_run == 'true' && steps.parse.outputs.success == 'true'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
+        env:
+          PROJECT_DIRS: ${{ env.PROJECT_DIRS }}
         with:
           script: |
-            // Add reaction to the comment
             await github.rest.reactions.createForIssueComment({
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -478,14 +555,23 @@ jobs:
               content: '+1'
             });
 
-            // Post a reply
             const username = '${{ steps.parse.outputs.username }}';
-            const project = '${{ steps.parse.outputs.project }}';
+            const projects = JSON.parse('${{ steps.apply.outputs.updated_projects }}');
             const projectSource = '${{ steps.parse.outputs.project_source }}';
             const types = JSON.parse('${{ steps.parse.outputs.types }}');
             const triggerLine = `${{ steps.extract.outputs.trigger_line }}`;
 
-            // Map source to human-readable explanation
+            // project key → on-disk directory (used in the file paths shown in the
+            // success comment so they actually exist on disk, e.g. tinytorch → tinytorch).
+            const projectDirs = {};
+            if (process.env.PROJECT_DIRS) {
+              process.env.PROJECT_DIRS.split(',').forEach(pair => {
+                const [proj, dir] = pair.split(':');
+                if (proj && dir) projectDirs[proj.trim()] = dir.trim();
+              });
+            }
+            const dirFor = (p) => projectDirs[p] || p;
+
             const sourceLabels = {
               comment: 'explicitly mentioned in comment',
               pr_files: 'detected from PR changed files',
@@ -493,16 +579,18 @@ jobs:
             };
             const sourceNote = sourceLabels[projectSource] || projectSource;
 
+            const projectList = projects.length === 1 ? projects[0] : projects.join(', ');
+            const filesList = projects.map(p => `- \`${dirFor(p)}/.all-contributorsrc\`, \`${dirFor(p)}/README.md\``).join('\n');
+
             const body = [
-              "I've added @" + username + " as a contributor to **" + project + "**! :tada:",
+              "I've added @" + username + " as a contributor" + (projects.length > 1 ? " to **" + projectList + "**" : " to **" + projects[0] + "**") + "! :tada:",
               "",
               "**Recognized for:** " + types.join(', '),
-              "**Project:** " + project + " (" + sourceNote + ")",
+              "**Project(s):** " + projectList + " (" + sourceNote + ")",
               "**Based on:** " + triggerLine,
               "",
               "The contributor list has been updated in:",
-              "- `" + project + "/.all-contributorsrc`",
-              "- `" + project + "/README.md`",
+              filesList,
               "- Main `README.md`",
               "",
               "We love recognizing our contributors! :heart:"
@@ -520,7 +608,7 @@ jobs:
       # =====================================================================
       - name: Handle parsing failure
         if: steps.extract.outputs.should_run == 'true' && steps.parse.outputs.success == 'false'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         env:
           PROJECTS: ${{ env.PROJECTS }}
         with:
@@ -541,28 +629,31 @@ jobs:
               const typesPart = types.length > 0 ? ` for ${types.join(', ')}` : ' for code';
 
               if (projectSource === 'ambiguous') {
-                // PR touches multiple projects
                 body = [
-                  "This PR touches files in **multiple projects**, so I need you to tell me which one. :thinking:",
+                  "This PR touches files in **multiple projects**, so I need you to tell me which one(s). :thinking:",
                   "",
-                  `I detected${userPart}${typesPart}, but which project should I add them to?`,
+                  `I detected${userPart}${typesPart}, but which project(s) should I add them to?`,
                   "",
-                  "Please reply with the project specified:",
-                  ...projects.map(p => `- \`@all-contributors${userPart}${typesPart} in ${p}\``),
+                  "You can specify **one or more** projects in your reply, e.g.:",
+                  "- `@all-contributors" + userPart + typesPart + " in tinytorch`",
+                  "- `@all-contributors" + userPart + typesPart + " in tinytorch, book, kits`",
+                  "",
+                  "Options: " + projects.map(p => `\`${p}\``).join(', '),
                 ].join('\n');
               } else {
-                // No project signal at all (issue with no labels, no PR files)
                 body = [
-                  `I couldn't determine which project to add the contributor to. :thinking:`,
+                  `I couldn't determine which project(s) to add the contributor to. :thinking:`,
                   "",
                   "**Your comment:** " + triggerLine,
                   "",
-                  "This repo has multiple projects, so please specify which one:",
-                  ...projects.map(p => `- \`@all-contributors${userPart}${typesPart} in ${p}\``),
+                  "This repo has multiple projects. Specify one or more explicitly, e.g.:",
+                  "- `@all-contributors" + userPart + typesPart + " in tinytorch`",
+                  "- `@all-contributors" + userPart + typesPart + " in TinyTorch, Book, Kits`",
                   "",
                   "**How project detection works:**",
-                  "- On **PRs**: auto-detected from changed file paths (`tinytorch/` → tinytorch, `book/` → book, etc.)",
-                  "- On **issues**: detected from labels or title, otherwise you need to specify explicitly",
+                  "- **In comment:** Say \"in TinyTorch\", \"for book, labs\", etc. (multiple projects OK)",
+                  "- **On PRs:** Auto-detected from changed file paths when only one project is touched",
+                  "- **On issues:** From labels or title, or specify in the comment",
                 ].join('\n');
               }
             } else {
@@ -582,16 +673,14 @@ jobs:
                 "**Example formats that work:**",
                 "```",
                 "@all-contributors @jane-doe fixed typos in the documentation",
-                "@all-contributors please add @john_smith for reviewing the PR",
-                "@all-contributors @user123 helped verify the fix worked",
+                "@all-contributors please add @john_smith for Doc in TinyTorch",
+                "@all-contributors @user123 for code, doc in tinytorch, book",
                 "@all-contributors @dev42 implemented the new caching feature in tinytorch",
                 "```",
                 "",
-                "**Contribution types I understand:**",
-                "bug, code, doc, design, ideas, review, test, tool",
+                "**Contribution types:** bug, code, doc, design, ideas, review, test, tool",
                 "",
-                `**Projects:** ${projects.join(', ')}`,
-                "On PRs, project is auto-detected from file paths. Otherwise, specify explicitly (e.g., 'in tinytorch')."
+                `**Projects (one or more):** ${projects.join(', ')} — specify in comment (e.g. "in TinyTorch, Book") or auto-detected from PR file paths.`
               ].join('\n');
             }
 

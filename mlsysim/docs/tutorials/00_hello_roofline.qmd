@@ -1,0 +1,265 @@
+---
+title: "Hello, Roofline"
+subtitle: "Five lines of code to predict whether a model is memory-bound or compute-bound."
+description: "Learn to use MLSys·im's analytical roofline model to predict ML model performance on any hardware. The foundation for all ML systems reasoning."
+categories: ["start", "beginner"]
+---
+
+## The Question
+
+An engineer has a model and a GPU. Before writing any code, training anything, or renting any
+cloud instance, **which hardware resource will be the bottleneck?**
+
+This tutorial teaches the single most important skill in ML systems: using the
+**roofline model** to answer that question in under a second.
+
+::: {.callout-note}
+## Prerequisites
+None. This is the starting point for all MLSys·im tutorials.
+:::
+
+::: {.callout-tip}
+## Key Terms for These Tutorials
+
+Readers new to ML will meet the following terms throughout this tutorial series:
+
+| Term | Meaning |
+|:-----|:--------|
+| **Model** | A mathematical function with learned **parameters** (weights) that maps inputs to outputs (e.g., an image to a label) |
+| **Parameters** | The numbers a model learns during training. A "25M parameter" model stores 25 million numbers |
+| **Inference** | Running a trained model on new input to get a prediction (as opposed to *training*, which learns the parameters) |
+| **CNN** | Convolutional Neural Network, a model architecture for images (e.g., ResNet-50) |
+| **LLM** | Large Language Model, a model that generates text one **token** (roughly one word) at a time (e.g., GPT-4, Llama-3) |
+| **FP16** | 16-bit floating point ("half precision"), which uses 2 bytes per parameter. ML often uses reduced precision for speed |
+| **FLOP/s** | Floating-point operations per second, a measure of compute speed. **TFLOP/s** = trillion FLOP/s |
+| **HBM** | High Bandwidth Memory, the fast DRAM attached to a GPU (e.g., HBM2e on A100, HBM3 on H100) |
+| **Batch size** | How many inputs are processed together in one pass. Larger batches amortize the cost of loading weights |
+
+See the [Glossary](../glossary.qmd) for a complete list of terms.
+:::
+
+::: {.callout-note}
+## Learning Objectives
+
+- **Identify** the performance bottleneck (memory-bound vs. compute-bound) for any model-hardware pair
+- **Predict** how batch size shifts the operating point along the roofline
+- **Interpret** the ridge point as the boundary between two performance regimes
+- **Use** `Engine.solve` as the foundational API for all MLSys·im analyses
+:::
+
+::: {.callout-tip}
+## Background: The Roofline Model
+
+The roofline model (Williams, Waterman, and Patterson, 2009) is the foundational
+analytical tool for predicting hardware bottlenecks. Every accelerator has two speed limits:
+
+1. **Compute ceiling**: how fast it can do arithmetic (measured in FLOP/s)
+2. **Memory bandwidth ceiling**: how fast it can load data from memory (measured in bytes/s)
+
+The roofline model reduces to four lines of algebra:
+
+$$T_{\text{compute}} = \frac{\text{FLOPs}}{\text{Peak FLOP/s}}
+\qquad
+T_{\text{memory}} = \frac{\text{Bytes}}{\text{Peak BW}}$$
+
+$$T = \max(T_{\text{compute}},\; T_{\text{memory}})$$
+
+$$\text{Ridge point} = \frac{\text{Peak FLOP/s}}{\text{Peak BW}} \quad [\text{FLOP/byte}]$$
+
+A model's **arithmetic intensity** (FLOPs ÷ Bytes) determines which ceiling it hits. Below the ridge point, the workload is **memory-bound** (starved for data). Above it, the workload is **compute-bound** (saturating the arithmetic units). This single classification drives every optimization decision downstream.
+
+**Caveat:** The roofline is an *upper bound*. Real performance is always below it because of scheduling overhead, memory access patterns, and imperfect utilization. Achieving 40–60% of the roofline ceiling is considered good in practice. The model's value lies not in predicting exact latency but in identifying the **binding constraint** (the resource that limits performance).
+:::
+
+::: {.callout-note}
+## Conventions Used in These Tutorials
+
+- **FLOP counting:** Both the MLSys Zoo and vendor datasheets count one multiply-accumulate (MAC) as **2 FLOPs** (one multiply plus one add). Some academic papers count 1 MAC = 1 FLOP, which halves both model FLOPs and hardware peak FLOP/s. Check which convention a paper uses before comparing raw numbers.
+- **Peak vs. sustained specs:** Passing `efficiency=1.0` to `Engine.solve` evaluates the theoretical roofline ceiling using vendor-published peak Tensor Core throughput and peak HBM bandwidth. Real workloads typically sustain 40–70% of peak (`Engine.solve` defaults to `efficiency=0.5` when `efficiency` is omitted).
+- **Units:** `Q_` creates physical quantities with units (e.g., `Q_("2 TB/s")`). The `~` in format strings like `:~.2f` formats abbreviated unit symbols.
+:::
+
+---
+
+## 1. Setup
+
+```{python}
+#| echo: false
+#| output: false
+# Build-system path setup — hidden from readers
+import mlsysim  # installed via `pip install mlsysim` (see workflow)
+Engine = mlsysim.Engine
+
+_m = mlsysim.Models.Vision.ResNet50
+_hw = mlsysim.Hardware.Cloud.A100
+_params_m = _m.parameters.to("Mparam").magnitude
+_flops_g = _m.inference_flops.to("GFLOPs").magnitude
+_weight_mb = (_m.parameters.to("dimensionless").magnitude * 2) / 1e6
+_peak_tflops = _hw.compute.peak_flops.to("TFLOPs/s").magnitude
+_bw_tbs = _hw.memory.bandwidth.to("TB/s").magnitude
+_bw_gbs = _hw.memory.bandwidth.to("GB/s").magnitude
+_cap_gib = _hw.memory.capacity.to("GiB").magnitude
+_ridge = (_hw.compute.peak_flops / _hw.memory.bandwidth).to("flop/byte").magnitude
+_p1 = Engine.solve(model=_m, hardware=_hw, batch_size=1, precision="fp16", efficiency=1.0)
+_ai_b1 = _p1.arithmetic_intensity.to("flop/byte").magnitude
+_t_mem_ms = ((_m.parameters * mlsysim.Q_("2 byte")) / _hw.memory.bandwidth).to("ms").magnitude
+_t_cmp_ms = (_m.inference_flops / _hw.compute.peak_flops).to("ms").magnitude
+_tax_ms = _hw.dispatch_tax.to("ms").magnitude
+_t_mem_tot_ms = (_p1.latency - _hw.dispatch_tax).to("ms").magnitude
+```
+
+After `pip install mlsysim`, the import is two lines:
+
+```python
+import mlsysim
+from mlsysim import Engine
+```
+
+---
+
+## 2. Pick a Model and a GPU
+
+Pull vetted specifications from the **MLSys Zoo** instead of searching datasheets.
+
+```{python}
+from mlsysim.show import table, info
+
+model = mlsysim.Models.Vision.ResNet50
+hardware = mlsysim.Hardware.Cloud.A100
+
+info("Model",
+     Name=f"{model.name} ({model.architecture})",
+     Parameters=model.parameters,
+     FLOPs_per_inf=model.inference_flops)
+
+info("Hardware",
+     Name=hardware.name,
+     Peak_FP16=hardware.compute.peak_flops.to('TFLOPs/s'),
+     HBM_BW=hardware.memory.bandwidth.to('TB/s'))
+```
+
+In the Zoo, `{python} f"{_m.name}"` has `{python} f"{_params_m:.1f}M"` parameters and `{python} f"{_flops_g:.1f} GFLOP"` per single-image forward pass, while the `{python} f"{_hw.name}"` provides `{python} f"{_peak_tflops:.0f} TFLOP/s"` of FP16 Tensor Core throughput, `{python} f"{_bw_tbs:.2f} TB/s"` (`{python} f"{_bw_gbs:.0f} GB/s"`) of HBM2e bandwidth, and `{python} f"{_cap_gib:.0f} GiB"` of capacity.
+
+---
+
+## 3. Solve: One Line, One Answer
+
+The `Engine.solve` method applies the roofline model. It calculates which of the two
+speed limits the workload hits first and returns latency, throughput, and the bottleneck classification.
+
+```{python}
+# One line: model + hardware + config → theoretical roofline prediction
+profile = Engine.solve(
+    model=model,
+    hardware=hardware,
+    batch_size=1,          # Single image inference
+    precision="fp16",      # Half-precision (16-bit floating point)
+    efficiency=1.0         # Theoretical roofline ceiling
+)
+
+info(Bottleneck=profile.bottleneck,
+     Arithmetic_Intensity=f"{profile.arithmetic_intensity.to('flop/byte'):~.1f}",
+     Latency=profile.latency.to('ms'),
+     Throughput=f"{profile.throughput.to('1/s').magnitude:.0f} images/sec")
+```
+
+At batch size 1, ResNet-50 performs `{python} f"{_flops_g:.1f} GFLOP"` and transfers both model weights (`{python} f"{_weight_mb:.1f} MB"` at 2 bytes per parameter) and intermediate residual feature maps, yielding an arithmetic intensity of `{python} f"{_ai_b1:.1f} FLOP/byte"`. Because `{python} f"{_ai_b1:.1f} FLOP/byte"` sits well below the A100's theoretical ridge point of `{python} f"{_ridge:.1f} FLOP/byte"`, batch-1 inference is **memory-bound**.
+
+**Sanity check:** Comparing the memory-transfer and compute bounds from the Background equations shows why memory traffic governs batch-1 latency:
+
+- $T_{\text{memory (weights)}} = `{python} f"{_weight_mb:.1f}"`\;\text{MB} \div `{python} f"{_bw_tbs:.2f}"`\;\text{TB/s} = `{python} f"{_t_mem_ms:.3f}"`\;\text{ms}$
+- $T_{\text{compute}} = `{python} f"{_flops_g:.1f}"`\;\text{GFLOP} \div `{python} f"{_peak_tflops:.0f}"`\;\text{TFLOP/s} = `{python} f"{_t_cmp_ms:.3f}"`\;\text{ms}$
+- Including intermediate feature-map reads and writes raises total HBM transfer time to $`{python} f"{_t_mem_tot_ms:.3f}"`\;\text{ms} > T_{\text{compute}}$, and adding the GPU's $`{python} f"{_tax_ms:.3f}"`\;\text{ms}$ hardware dispatch overhead gives the reported $`{python} f"{_p1.latency.to('ms').magnitude:.3f}"`\;\text{ms}$ latency.
+
+ResNet-50 at batch 1 sits at roughly half the A100's ridge point (`{python} f"{_ai_b1:.1f}"` vs. `{python} f"{_ridge:.1f} FLOP/byte"`), so a modest increase in batch size (between batch 4 and batch 16) amortizes weight loads enough to cross into the compute-bound regime.
+
+**Computing arithmetic intensity from first principles:** This ratio extends the analysis
+to any model, not only those in the Zoo. The formula is FLOPs ÷ Bytes. Compare two different workloads at batch size 1:
+
+- **ResNet-50 (batch 1):** `{python} f"{_flops_g:.1f} GFLOP"` across weights and feature maps = **`{python} f"{_ai_b1:.1f} FLOP/byte"`** → moderately memory-bound on A100 (`{python} f"{_ridge:.1f} FLOP/byte"` ridge), crossing into compute-bound by batch 16
+- **LLM decode (batch 1):** Each token performs 2 FLOPs per parameter and loads 2 bytes per parameter = **1.0 FLOP/byte** → deeply memory-bound (explored in [Tutorial 2](02_two_phases.qmd))
+
+For an unfamiliar model, compute this ratio first. It reveals the regime
+before any code runs.
+
+---
+
+## 4. Sweep Batch Size: Watch the Regime Shift
+
+Increasing the batch size shows when the bottleneck changes. More images per
+batch means more computation per weight load, which increases arithmetic intensity past the `{python} f"{_ridge:.1f} FLOP/byte"` ridge point.
+
+```{python}
+rows = []
+for batch in [1, 4, 16, 32, 64, 128, 256]:
+    p = Engine.solve(
+        model=model,
+        hardware=hardware,
+        batch_size=batch,
+        precision="fp16",
+        efficiency=1.0
+    )
+    rows.append([
+        batch,
+        p.bottleneck,
+        f"{p.arithmetic_intensity.to('flop/byte'):~.1f}",
+        f"{p.throughput.to('1/s').magnitude:.0f}/s",
+        p.latency.to('ms'),
+    ])
+
+table(["Batch", "Bottleneck", "Arithmetic Intensity", "Throughput", "Latency"], rows)
+```
+
+The roofline plot below shows where batch-1 ResNet-50 sits relative to the ridge point (the crossover between memory-bound and compute-bound regimes).
+
+```{python}
+#| fig-width: 7
+#| fig-height: 4.5
+#| warning: false
+from mlsysim.viz.plots import plot_roofline
+
+# The plot_roofline function takes the hardware node and a list of workloads
+fig, ax = plot_roofline(hardware, workloads=[model])
+```
+
+::: {.callout-important}
+## Key Insight
+
+**The roofline model predicts performance without running a single experiment.**
+The answer is determined by two ratios: the workload's arithmetic intensity and the
+hardware's ridge point. Batch size is the primary knob that moves a workload along the roofline.
+At small batches the workload is memory-bound, and at large batches it is compute-bound. The ridge point is
+the most efficient operating point. Every optimization decision starts with knowing which
+side of the ridge the workload is on.
+:::
+
+::: {.callout-warning}
+## Pitfall: Assuming Peak FLOP/s Determines Inference Speed
+
+A common mistake is selecting hardware based on peak FLOP/s alone. LLM decode at batch
+size 1 performs about 1 FLOP per byte loaded, so it is deeply memory-bound, and the
+`{python} f"{_peak_tflops:.0f} TFLOP/s"` compute ceiling is irrelevant. A GPU with half the FLOP/s but the same
+bandwidth would deliver *identical* decode latency. Always
+check the regime before comparing specs.
+:::
+
+---
+
+## Where This Clicks in the Textbook
+
+```{python}
+#| echo: false
+#| output: asis
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path("../scripts").resolve()))
+from curriculum_links import render_tutorial_links
+print(render_tutorial_links("00_hello_roofline"))
+```
+
+## Next Steps
+
+- **[The Memory Wall](01_memory_wall.qmd)**: Discover why upgrading from A100 to H100 does not give the expected speedup
+- **[Two Phases, One Request](02_two_phases.qmd)**: Learn why LLM serving has two different bottlenecks in the same request
+- **[Silicon Zoo](../zoo/hardware.qmd)**: Browse all vetted hardware specifications
+- **[Math Foundations](../math.qmd)**: The complete equations behind the roofline model

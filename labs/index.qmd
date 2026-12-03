@@ -1,108 +1,77 @@
 ---
-pagetitle: "Co-Labs"
-title: ""
-page-layout: full
+pagetitle: "Interactive Labs"
+title: "Interactive Labs"
+sidebar: false
 toc: false
-format:
-  html:
-    include-in-header:
-      text: ""
 ---
 
+Explore the trade-offs behind an ML system. Follow a continuing project, predict what a design choice will change, and use the evidence to explain your recommendation.
+
 ```{=html}
-<div class="hero-section">
-  <div class="hero-content">
-    <span class="coming-badge">Coming 2026</span>
-    <h1>Co-Labs</h1>
-    <p class="hero-subtitle">See ML Systems in Action</p>
-    <p class="hero-tagline">Watch quantization compress models. Measure memory hierarchies. Profile gradient flow.</p>
-  </div>
-</div>
-
-<div class="content-section">
-
-<h2>Why Another Set of Notebooks?</h2>
-
-<p>There are many excellent Colab notebooks for ML. Most demonstrate <em>algorithms</em>. Few help you understand <em>systems</em>.</p>
-
-<p>When you quantize a model from FP32 to INT8, what actually happens to the weights? When you increase batch size, where does memory go? When you add a layer, how does gradient flow change?</p>
-
-<p>Co-Labs are designed to answer these questions. Each notebook is <strong>systematically aligned with textbook chapters</strong>, letting you experiment with the exact system concepts you just read about. The goal is not to teach you how to use PyTorch. It's to show you <em>why PyTorch works the way it does</em>.</p>
-
-<p><em>— Vijay</em></p>
-
-<h2>The Systems Learning Path</h2>
-
-<p>Co-Labs fit between conceptual understanding and building from scratch.</p>
-
-<div class="journey-cards">
-  <div class="journey-card">
-    <div class="journey-icon">📖</div>
-    <h3>Understand</h3>
-    <p>Learn system design principles: memory, compute, parallelism, efficiency</p>
-    <a href="../book/">Textbook →</a>
-  </div>
-  <div class="journey-card active">
-    <div class="journey-icon">🔬</div>
-    <h3>Experiment</h3>
-    <p>Measure tradeoffs, profile bottlenecks, see system decisions ripple through models</p>
-    <span class="current">Co-Labs</span>
-  </div>
-  <div class="journey-card">
-    <div class="journey-icon">🔥</div>
-    <h3>Build</h3>
-    <p>Implement tensors, autograd, and training loops from scratch</p>
-    <a href="../tinytorch/">TinyTorch →</a>
-  </div>
-</div>
-
-<h2>What You'll Explore</h2>
-
-<p>Each Co-Lab maps directly to textbook chapters, focusing on the <em>systems</em> perspective:</p>
-
-<div class="topic-grid">
-  <div class="topic-card">
-    <h4>Memory Systems</h4>
-    <ul>
-      <li>Batch size vs memory footprint</li>
-      <li>Activation checkpointing tradeoffs</li>
-      <li>Cache hierarchy effects on training</li>
-    </ul>
-  </div>
-  <div class="topic-card">
-    <h4>Numerical Representation</h4>
-    <ul>
-      <li>FP32 → FP16 → INT8 → INT4</li>
-      <li>Quantization error propagation</li>
-      <li>Mixed precision training dynamics</li>
-    </ul>
-  </div>
-  <div class="topic-card">
-    <h4>Compute Efficiency</h4>
-    <ul>
-      <li>Pruning and sparsity patterns</li>
-      <li>Knowledge distillation mechanics</li>
-      <li>Operator fusion benefits</li>
-    </ul>
-  </div>
-  <div class="topic-card">
-    <h4>Deployment Tradeoffs</h4>
-    <ul>
-      <li>Latency vs throughput curves</li>
-      <li>Batching strategy impact</li>
-      <li>Hardware utilization profiling</li>
-    </ul>
-  </div>
-</div>
-
-<h2>Help Shape This</h2>
-
-<p>I'm still figuring out what makes the most sense. If you have ideas for experiments that would help you understand ML systems better:</p>
-
-<div class="cta-section">
-  <a href="https://github.com/harvard-edge/cs249r_book/discussions" class="cta-btn primary">Share Ideas</a>
-  <a href="#subscribe" class="cta-btn secondary">Get Updates</a>
-</div>
-
-</div>
+<style>
+.volume-inventory { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1.1rem; align-items:start; margin:1.25rem 0 2rem; }
+.volume-inventory-card { min-width:0; border:1px solid var(--bs-border-color); border-top:4px solid var(--volume-accent); border-radius:.4rem; padding:1.1rem 1.25rem; }
+.volume-inventory-card h3 { margin:0 0 .25rem; font-size:1.2rem; }
+.inventory-count { font-size:.9rem; color:var(--bs-secondary-color); margin-bottom:.8rem; }
+.inventory-start { display:inline-flex; align-items:center; gap:.7rem; font-weight:600; text-underline-offset:.2em; }
+.volume-inventory-card summary { font-size:.9rem; cursor:pointer; padding:.4rem 0; }
+.inventory-route { list-style:none; margin:.8rem 0 0; padding:0; }
+.inventory-route li { border-top:1px solid var(--bs-border-color); padding:.8rem 0 .4rem; }
+.inventory-route li a { font-weight:600; }
+.inventory-route li p { font-size:.85rem; color:var(--bs-secondary-color); line-height:1.5; margin:.3rem 0; }
+.inventory-lab-number { font-variant-numeric:tabular-nums; margin-right:.35rem; }
+.lab-guide { margin:1rem 0; }
+.lab-guide summary { cursor:pointer; font-weight:600; padding:.5rem 0; }
+.lab-guide[open] summary { margin-bottom:.5rem; }
+@media(max-width:700px) { .volume-inventory { grid-template-columns:1fr; } .volume-inventory-card { padding:1rem; } }
+</style>
 ```
+
+## Start with your volume
+
+Every volume begins with **Lab 00**. Choose or restore your project, try the notebook, and see how the chapter labs build toward a final discussion. No previous saved progress is required.
+
+{{< include config/lab-inventory.qmd >}}
+
+Labs run as full pages in your browser, with the book's navigation. The first launch downloads the runtime and dependencies and may take a few minutes.
+
+## What you will do
+
+1. **Read and predict.** Meet the situation, see the learning goals and complete route, and predict a consequence before opening an investigation.
+2. **Change and compare.** Change one condition and inspect the immediate feedback. Explain what improves, what costs more, and what remains uncertain.
+3. **Capture and discuss.** Keep contrasting evidence, defend a recommendation or hold, and say what would change your mind. Download the discussion to submit through your course's usual system.
+
+The book explains concepts, TinyTorch builds the machinery, these labs explore design trade-offs, and StaffML practices defending decisions. Each chapter lab develops its own concepts within your continuing project.
+
+::: {.lab-guide}
+<details>
+<summary>Saving your work</summary>
+
+Capturing keeps a comparison fixed while you continue experimenting. Saving a discussion is an explicit action; later changes can make that saved evidence stale. The Design Ledger can retain saved decisions when browser storage is available. Keep a downloaded report for a portable record, especially when storage is unavailable. Storage does not synchronize across devices or submit work to your instructor.
+
+LLM assistance can help with hypotheses and drafting. Your claims still need support from the experiment, including its assumptions and limits. Calculation Notes explain the governing models when you want to dig deeper.
+
+</details>
+:::
+
+::: {.lab-guide}
+<details>
+<summary>Local notebooks and hardware</summary>
+
+Browser labs need no local installation. To modify a notebook or run it locally, install the repository dependencies:
+
+```bash
+python3 -m pip install -r labs/requirements.txt
+python3 -m pip install -e mlsysim
+cd labs
+marimo run vol1/lab_00_introduction.py
+```
+
+Install dependencies and launch once while connected before relying on offline use.
+
+<!-- unreleased:start (Volume IV hardware studio, staging only) -->
+For a separate hands-on robotics experience, explore the [Volume IV Physical AI Hardware Studio](vol4/README.md).
+<!-- unreleased:end -->
+
+</details>
+:::

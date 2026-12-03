@@ -1,0 +1,897 @@
+% =============================================================================
+% Lecture 12: ML Operations at Scale
+% Scaling Machine Learning Systems (Volume II), Chapter 12
+% =============================================================================
+% Thesis: at portfolio scale the operational object is the dependency graph of
+% models, features, and owners, so releases, alerts, and costs are contracts on
+% that graph.
+% Running case: a recommendation portfolio (Archetype B) whose shared feature
+% and embedding feed many models; hook and synthesis: Example 12.2.
+%
+% Build: make deck V=2 D=12_ops_scale   (figures: images/make_figs.py)
+% Plan:  lecture_map.yml in this folder.
+% Numbers: the rendered chapter and cited sources; derived values say so.
+% =============================================================================
+
+\documentclass[aspectratio=169, 12pt]{beamer}
+\usepackage{../../assets/beamerthememlsys}
+\mlsyssetup{
+  volume={Volume II},
+  chapter={Chapter 12},
+  chaptertitle={ML Operations at Scale},
+  layer=operations,
+  logo={../../assets/img/logo-mlsysbook.png},
+  instlogo={../../assets/img/logo-harvard.png},
+  dividerstack,
+}
+\usepackage[T1]{fontenc}
+\usepackage[scaled=0.9]{helvet}
+\usepackage{courier}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage{booktabs,amsmath}
+\graphicspath{{images/}}
+\setcounter{mlsystotalsections}{5}
+
+\title{ML Operations at Scale}
+\author{Vijay Janapa Reddi}
+\institute{Harvard University}
+\date{}
+
+% A large answer choice for predict and concept-question slides
+\newcommand{\choice}[2]{\textbf{\textcolor{mlsysaccent}{#1}}\enspace #2}
+% A choice that is highlighted from overlay #1 on (the answer)
+\newcommand{\answerat}[3]{\alt<#1->{\colorbox{mlsysaccent!15}{\choice{#2}{#3}}}{\choice{#2}{#3}}}
+% A goal or takeaway line with its thumbnail
+\newcommand{\thumbline}[2]{%
+  \begin{minipage}[c]{2.6cm}\centering\includegraphics[width=2.5cm,height=0.95cm,keepaspectratio]{#1}\end{minipage}%
+  \hspace{0.3cm}\begin{minipage}[c]{0.74\textwidth}\small #2\end{minipage}}
+% One line of a worked example: shown from overlay #1 on
+\newcommand{\wstep}[2]{\uncover<#1->{#2}\\[0.2cm]}
+
+% Golden thread (D4): the Fleet Law term and C3 axis this lecture acts on, once, on the goals slide
+\newcommand{\fleetterm}[2]{\par\vspace{0.08cm}{\small\textcolor{mlsysaccent}{\textbf{Fleet Law term:}}~#1\qquad\textcolor{mlsysaccent}{\textbf{C$^3$ axis:}}~#2\par}}
+
+\begin{document}
+
+% =============================================================================
+% TITLE AND HOOK
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Lecture 11 closed with adaptive release policies across edge devices. This lecture enters the data-center operations layer, where hundreds of production models share features, pipelines, and release controls as one dependency graph. At portfolio scale, releases, alerts, and costs act as contracts on that graph rather than on isolated models.
+
+  \notecue{Teach}{Read the thesis aloud once. The full lecture runs about 71.5 minutes, and skipping Optional slides gives a 62.5-minute Core path. For a 50-minute session, cut open questions, the burn-rate config, and TCO first, and tighten brief exercises.}
+
+  \notecue{Next}{Predict which monitoring signals moved during a silent 48-hour production failure triggered by an upstream schema change.}
+}
+\mlsystitle{ML Operations at Scale}{At portfolio scale the unit to operate is the dependency graph of models, features, and owners, so releases, alerts, and costs become contracts on that graph.}{cover_ops_scale_blueprint.png}
+
+\begin{frame}{Predict: which signal moved in 48 hours?}
+  \mlsysactivity{Predict}{2 min}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=3.65cm,keepaspectratio]{hook_step}{2}\\[0.05cm]
+  {\small A ranking model at 25,000 queries/s passes every offline and latency check (p99: 99\% of requests are faster). Then an upstream schema change ships.}\\[0.15cm]
+  {\normalsize\choice{A}{HTTP errors}\quad\choice{B}{p99 latency}\quad\answerat{2}{C}{feature nulls and conversion}\quad\choice{D}{all four}}
+  \mlsyscredit{ML Operations at Scale, Example 12.2 (scenario numbers; the timeline shape is illustrative).}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  To see why isolated model checks miss graph-level failures, examine Example 12.2. A product-ranking model serving 25,000 queries/s passes every offline test and stays under its 12 ms latency budget, yet an upstream team deploys a data-schema change. Before reading on, predict whether A, B, C, or D moved over the next 48 hours.
+
+  \notecue{Check}{The answer is C, feature nulls and conversion. One user-affinity feature went null on 8\% of queries, and the server silently substituted 0.0 (float imputation), a valid floating-point number. Conversion fell 3.2\% undetected for 48 hours, while the model, feature, and serving owners each saw healthy local dashboards because the shared feature crossed team boundaries. Tempting answers are A, B, and D, because they assume broken inputs trigger HTTP errors or p99 latency spikes. Silent float imputation kept HTTP status and latency normal.}
+
+  \notecue{Watch for}{The model weights never changed. At fleet scale, ordinary incidents cross team boundaries along shared dependencies.}
+
+  \notecue{Teach}{Collect a show of fingers for A, B, C, or D before revealing answer C.}
+
+  \notecue{Next}{Test whether a healthy fleet summary on mobile devices from Lecture 11 can hide a similar blind spot.}
+}
+\end{frame}
+
+\begin{frame}{Recall: whose health does a federated fleet report?}
+  \mlsysactivity{Retrieval}{1.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.58\textwidth}
+      {\Large\bfseries Question of the day}\\[0.3cm]
+      {\normalsize A phone fleet reports that a new model version is healthy. Why can that report mislead the release?}\\[0.3cm]
+      \uncover<2->{\small Only admitted devices train and report: charging, idle, on an unmetered network.\\[0.1cm]
+      The deployed fleet includes devices that never report, so health evidence covers a selected population.}
+    \end{column}
+    \begin{column}{0.38\textwidth}
+      \centering\mlsysphoto[width=0.75\textwidth,height=2.15cm,keepaspectratio]{smartphone-in-hand.jpg}\\[0.08cm]
+      \uncover<3->{\begin{mlsyscard}{mlsysaccent}\small\textbf{Today:} the same question for a data center. Which models, features, and owners does a release touch, and who sees it fail?\end{mlsyscard}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: Dennis Cort\'es, CC0, Wikimedia Commons.}
+  \note{%
+  \mlsysnotemeta{1.5 min}{Core}%
+  That same visibility question appeared on edge devices in Lecture 11. Suppose a phone fleet reports that a new model version is healthy. Before reading on, explain why that summary can still mislead a release decision.
+
+  \notecue{Check}{The cause is participation selection. On phone fleets, only admitted devices that are charging, idle, and on an unmetered network train and report health. Unreported devices remain unobserved across weeks-long multi-version rollouts, so health evidence covers only the admitted subset rather than the full deployed population. A tempting assumption is that a healthy fleet summary speaks for every device in use. In a data center, the same visibility gap recurs because one release touches every model consuming a modified feature or embedding, so local checks on one component miss downstream impact.}
+
+  \notecue{Teach}{Give 60 seconds to recall participation selection from Lecture 11 before revealing the answer. Learners who missed Lecture 11 need only the revealed explanation.}
+
+  \notecue{Next}{See the four goals for operating hundreds of coupled models without $N^2$ manual coordination.}
+}
+\end{frame}
+
+\begin{frame}{How do we run hundreds of models without $N^2$ work?}
+  \begin{columns}[c]
+    \begin{column}{0.30\textwidth}
+      \centering\mlsyskitfig[width=\textwidth,height=4.7cm,keepaspectratio]{stack_operations}
+    \end{column}
+    \begin{column}{0.66\textwidth}
+      \small
+      \begin{itemize}\setlength{\itemsep}{0.1cm}
+        \item Trace a change through a model registry's dependency graph to its impact set.
+        \item Show how a point-in-time join keeps training and serving features consistent.
+        \item Size a canary stage, an experiment, and an alert policy with numbers.
+        \item Decide when owning a fleet beats renting it, from sustained utilization.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \fleetterm{$T_{\text{sync}}(N)$}{Coordination ($C_3$)}
+  \note{%
+  \mlsysnotemeta{1.5 min}{Core}%
+  Both the data-center failure and the phone-fleet recall point to one driving question. How does an organization operate hundreds of models without coordination work growing as $N^2$? On the fleet stack, Operations sits above Runtime and Serving and below Assurance as the shared control plane for the registry, feature store, release pipeline, monitoring, and cost accounting. The four goals trace the five segments ahead, with segments 3 and 4 (Releases and Alerts) sharing the third goal. Recall from Lecture 1 that the Fleet Law charges synchronization across accelerators; here its $T_{\text{sync}}(N)$ term along the Coordination ($C_3$) axis extends from a single training step to every shared release and rollback.
+
+  \notecue{Teach}{Read the Fleet Law and Coordination line at the bottom aloud once.}
+
+  \notecue{Next}{Section 1 explains why the operational unit at portfolio scale is the dependency graph rather than individual models.}
+}
+\end{frame}
+
+% =============================================================================
+% SECTION: GRAPH
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  This first section answers why running 100 coupled models costs far more than 100 times managing one model in isolation. It shows how shared dependencies make coordination outpace model count and how a dependency-aware model registry turns those edges into a testable impact set.
+
+  \notecue{Next}{Examine a scaling sketch comparing pairwise couplings against linear alert volume on log-log axes.}
+}
+\mlsysdivider{Why does running 100 models cost more than 100 times one?}{ML Operations at Scale, \S12.2 and \S12.3}
+\section{Graph}
+
+\begin{frame}{Pairwise couplings grow as $N^2/2$ while alerts grow as $N$}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=5.3cm,keepaspectratio]{load_step}{3}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  If adding models only multiplied independent work, operations could scale linearly with headcount. To see why load outruns a fixed team instead, compare three illustrative curves against a 2,500-unit team-capacity line on log-log axes (assumed shapes, not measurements). First, alerts grow linearly at 20 units per model ($20N$) as each model adds monitored metrics. Next, deployment coordination uses an illustrative $N \log N$ shape (not a formal bound) because scheduling releases and verifying cross-model ordering add superlinear overhead beyond deploying each model alone. Finally, once models share features, embeddings, pipelines, and GPU pools, any two can conflict, adding up to $N^2/2$ pairwise couplings. At $N=100$, that reaches 5,000 pairs against 2,000 alert units, and total load crosses the 2,500-unit capacity line near 50 models. Operational load therefore follows coupling rather than model count alone.
+
+  \notecue{Watch for}{Recorded dependencies determine which pairs truly interact. A portfolio of 100 isolated models carries almost no conflict term, whereas a dense graph crosses team capacity early, so no universal cutoff can be read off this sketch.}
+
+  \notecue{Next}{A production case study from Meta's FBLearner Flow quantifies this shared-workflow coupling.}
+}
+\end{frame}
+
+\begin{frame}{A million models were trained on workflows from under 150 authors}
+  \begin{columns}[c]
+    \begin{column}{0.68\textwidth}
+      \centering
+      \safeimg[width=\textwidth,height=3.8cm,keepaspectratio]{fbl.pdf}\\[0.12cm]
+      {\small Used by more than 25\% of Meta's engineers; more than 6 million predictions/s.}
+    \end{column}
+    \begin{column}{0.29\textwidth}
+      \centering
+      \safeimg[width=\textwidth,height=3.4cm,keepaspectratio]{meta-prineville-datacenter.jpg}\\[0.05cm]
+      {\scriptsize\textcolor{midgray}{Meta's Prineville data center, where FBLearner Flow serves at scale.}\par}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Meta Engineering, ``Introducing FBLearner Flow,'' 9 May 2016 (runs: one month, April). Photo: Intel Free Press, CC BY 2.0, Wikimedia Commons.}
+  \note{%
+  \mlsysnotemeta{1.5 min}{Optional}%
+  The coupling curve just sketched appears directly in production fleets. In May 2016, Meta Engineering (then Facebook) reported measured numbers from FBLearner Flow, an internal machine learning workflow platform built so engineers could define typed operators compiled into dependency graphs while the platform handled cluster scheduling and data movement. Teams had trained over 1 million models since launch and executed over 500,000 workflow runs in April alone. More than 25\% of Meta's engineers used the platform, and its models served over 6 million predictions/s. Yet fewer than 150 authors wrote those shared workflows. That leverage eliminates redundant pipeline engineering while concentrating coupling, because one edit to a shared workflow can affect thousands of downstream models and therefore requires consumer evidence before approval.
+
+  \notecue{Teach}{For a 50-minute class, skip this case study after noting aloud that shared workflows at Meta coupled thousands of models to fewer than 150 authors, because the previous curve already motivates graph-level control.}
+
+  \notecue{Next}{See how a dependency-aware model registry computes a change's downstream impact set.}
+}
+\end{frame}
+
+\begin{frame}{A dependency-aware registry turns edges into an impact set}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=5.2cm,keepaspectratio]{registry_step}{3}\\[0.05cm]
+  {\footnotesize MLflow records versions: \texttt{mlflow.register\_model(...)}; load \texttt{models:/MyModel@champion}}
+  \mlsyscredit{After ML Operations at Scale, figure 3 and \S12.3.1. Code: MLflow Model Registry documentation (mlflow.org).}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  To control that coupling and enforce consumer evidence before a change ships, a fleet needs an explicit map of who reads what. MLflow, an ML lifecycle platform, tracks versions and aliases in its model registry through \texttt{mlflow.register\_model} and uniform resource identifiers (URIs) such as \texttt{models:/MyModel@champion} atop Lecture 4's versioned artifacts, while fleet operations adds explicit consumer edges. In this recommendation portfolio, embedding model E advances from v3.1 to v3.2 and passes its own tests, which never proves that downstream consumers still work. Traversing registry edges builds the impact set, reaching candidate retrieval (selecting relevant items) at hop 1, three rankers at hop 2, and the ensemble (combining their scores) at hop 3. The release controller re-evaluates every consumer, blocks E until all pass, and promotes one compatible version set with a matched rollback target, because reverting E alone breaks rankers retrained on v3.2. An unrecorded consumer such as the fraud model escapes traversal, leaving an outage to reveal the missing edge.
+
+  \notecue{Next}{Test three common single-model intuitions that fail at portfolio scale.}
+}
+\end{frame}
+
+\begin{frame}{Check: true or false at fleet scale?}
+  \mlsysactivity{Vote}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.71\textwidth}
+      \normalsize
+      \choice{1}{Operational work grows linearly with model count.}\uncover<2->{\enspace\textbf{\textcolor{errorstroke}{False}}}\\[0.25cm]
+      \choice{2}{Per-model metrics such as loss and accuracy are enough.}\uncover<2->{\enspace\textbf{\textcolor{errorstroke}{False}}}\\[0.25cm]
+      \choice{3}{A feature that keeps its name and type is safe to redefine.}\uncover<2->{\enspace\textbf{\textcolor{errorstroke}{False}}}\\[0.35cm]
+      \uncover<2->{\small One redefined shared feature: \textbf{14 models}, \textbf{5 teams}, ranking accuracy down \textbf{12\%}, \textbf{18 hours} of debugging.}
+    \end{column}
+    \begin{column}{0.26\textwidth}
+      \centering
+      \safeimg[width=\textwidth,height=4.0cm,keepaspectratio]{netapp-filer-disk-shelves.jpg}\\[0.05cm]
+      {\scriptsize\textcolor{midgray}{Shared storage and feature pipelines couple downstream models.}\par}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{ML Operations at Scale, \S12.12 (fallacies) and Example 12.3. Photo: Victorgrigas, CC BY-SA 3.0, Wikimedia Commons.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Consolidate Section 1 by testing three single-model beliefs against fleet scale. Judge each claim true or false before reading on.
+
+  \notecue{Check}{All three are false. First, shared features, embeddings, and workflows create up to $N^2/2$ pairwise couplings and wide fan-out, so coordination work grows with graph density rather than linearly with model count. Second, a shift in a shared feature's distribution (feature drift) degrades many models together while per-model metrics hide the common cause. Third, claim 3 is a tempting ``true'' answer because schema checks verify field names and types, never meaning. In Example 12.3, redefining \texttt{user\_engagement\_score} in place from a 30-day z-score (standardized around zero) to a 7-day min-max scale (bounded to a fixed range) kept its float type yet broke 14 models across 5 teams, cutting ranking accuracy 12\% and costing 18 hours of debugging. Semantic changes require immutable versions (\texttt{v2}) and registry edges.}
+
+  \notecue{Teach}{Run peer instruction on all three claims before revealing that all three are false.}
+
+  \notecue{Next}{Section 1 made the dependency graph the operational unit; Section 2 adds feature stores so training and serving compute the same values.}
+}
+\end{frame}
+
+% =============================================================================
+% SECTION: FEATURES
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  This section answers how training pipelines and live servers agree on what a feature meant. A model registry records who reads each feature, whereas a feature store enforces shared definitions, availability-time joins, and quality checks across both paths.
+
+  \notecue{Next}{See how one versioned feature definition populates both an offline training store and a low-latency online store.}
+}
+\mlsysdivider{How do training and serving agree on what a feature meant?}{ML Operations at Scale, \S12.4}
+\section{Features}
+
+\begin{frame}[fragile]{One feature definition feeds two stores with opposite access paths}
+  \begin{columns}[c]
+    \begin{column}{0.55\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{fstore.pdf}
+    \end{column}
+    \begin{column}{0.44\textwidth}
+{\footnotesize Feast, a real feature store:}
+\begin{semiverbatim}\footnotesize
+driver_stats_fv = FeatureView(
+  name="driver_hourly_stats",
+  entities=[driver],
+  ttl=timedelta(days=1),
+  schema=[
+    Field(name="conv_rate",
+          dtype=Float32), ...
+\end{semiverbatim}
+    \end{column}
+  \end{columns}
+  \vspace{0.1cm}
+  {\footnotesize Freshness SLO (service-level objective): days for demographics, seconds for the last click.\\ Lookups get 5 to 10 ms of 50 ms.}
+  \mlsyscredit{After ML Operations at Scale, figure 5, \S12.4.2, \S12.4.6. Code: Feast quickstart, docs.feast.dev (abridged).}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Training and serving impose opposite storage demands on the same feature. Training scans terabytes of history in batch, whereas serving reads one entity's latest vector in milliseconds. Feast splits storage under one definition, using a \texttt{FeatureView} to declare name, entity, schema, and TTL (time to live, how long a value stays valid) once before writing computed values into offline and online stores. Sharing one definition makes training-serving skew (divergent values between training and live serving) testable once for every team. Serving 1 billion recommendations/day that each fetch 100 features creates 100 billion lookups/day, or about 1.16M/s before peaks. Within a 50 ms serving budget, the online store receives only 5 to 10 ms. Freshness SLOs match feature volatility, spanning days for demographics, minutes for session context, and seconds for the last click.
+
+  \notecue{Watch for}{A recent write timestamp does not prove freshness because rewriting stale values updates it. Monitor event-time watermark progress (the event time through which the source stream has been processed) instead; stale features still leave endpoints fast and available.}
+
+  \notecue{Next}{Predict what happens when a training pipeline joins historical labels without point-in-time filtering.}
+}
+\end{frame}
+
+\begin{frame}{Predict: what does a naive join feed the model?}
+  \mlsysactivity{Predict}{2 min}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=3.7cm,keepaspectratio]{pit_step}{3}\\[0.05cm]
+  {\small A training example: prediction at noon. Feature: \texttt{total\_clicks\_today}.}\\[0.05cm]
+  {\footnotesize Feast: \texttt{store.get\_historical\_features(entity\_df=entity\_df, ...)}}\\[0.03cm]
+  \uncover<2->{\small Join on the time the value became \textbf{available}.}
+  \mlsyscredit{After ML Operations at Scale, figure 6 and listing 2. Code: Feast quickstart, docs.feast.dev. Explore: Time Travel (mlsysbook.ai).}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Even one shared definition cannot prevent future leakage during historical joins. For a training prediction at noon, a user clicked 10 times all day, with 4 before noon. Before reading on, predict what \texttt{total\_clicks\_today} a naive join feeds and what belongs there.
+
+  \notecue{Check}{A naive join to the midnight table feeds 10 clicks, a 2.5$\times$ future leak that inflates offline metrics while harming live serving, since serving at noon cannot see afternoon clicks. Training instead needs 4 clicks, returned by a point-in-time join such as Feast's \texttt{get\_historical\_features}, which filters on serving availability at or before noon so late arrivals and later backfills (historical recomputations) cannot leak. Assuming 10 clicks is valid for training is tempting because the midnight total is accurate, even though it was unavailable at noon.}
+
+  \notecue{Watch for}{Retaining full hourly snapshots for point-in-time history carries a steep storage cost. For 100M users $\times$ 1,000 features over one year, hourly snapshots produce 876 trillion rows, or about 28 PB (petabytes) uncompressed (\S12.4.3).}
+
+  \notecue{Teach}{Give one minute for predictions before revealing the point-in-time and naive joins.}
+
+  \notecue{Next}{See how often Google's TensorFlow Extended (TFX) schema checks fire across hundreds of production pipelines.}
+}
+\end{frame}
+
+\begin{frame}{Google's schema checks each fired on up to 10\% of pipelines}
+  \begin{columns}[c]
+    \begin{column}{0.64\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.3cm,keepaspectratio]{breck.pdf}
+    \end{column}
+    \begin{column}{0.33\textwidth}
+      \begin{mlsyscard}{mlsysaccent}\small\textbf{Google Play, measured:} features always present in training, always missing in serving logs. Removing the skew raised app installs \textbf{2\%} (A/B test).\end{mlsyscard}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Breck et al., ``Data Validation for Machine Learning,'' MLSys 2019, Table 1 and \S6.2. Baylor et al., ``TFX,'' KDD 2017, \S7.}
+  \note{%
+  \mlsysnotemeta{2 min}{Optional}%
+  Point-in-time joins block future leakage, yet live pipelines still suffer missing fields and unexpected values. Google's production ML pipeline framework, TensorFlow Extended (TFX), includes TensorFlow Data Validation to check inputs against declared schemas. In a 30-day study across 700+ Google pipelines (Breck et al. 2019), new feature columns fired alerts on 10\% of pipelines, missing columns and unexpected category values each triggered on 6\%, and low presence and missing datasets each fired on 3\%. Missing columns carry far more risk than extra unused columns because servers silently impute missing values, as in Example 12.2. On Google Play, Google's app store (Baylor et al. 2017), removing features present in training yet absent in serving raised app installs by 2\% in an online A/B test comparing two live variants.
+
+  \notecue{Teach}{For a 50-minute class, skip this chart after citing the 2\% Google Play skew fix aloud.}
+
+  \notecue{Next}{Estimate the five-day revenue cost when a feature fails silently despite passing schema and freshness checks.}
+}
+\end{frame}
+
+\begin{frame}{Estimate: what did five days of a broken feature cost?}
+  \mlsysactivity{Estimate}{2 min}
+  \begin{columns}[T]
+    \begin{column}{0.40\textwidth}
+      \begin{mlsyscard}{mlsysaccent}
+        \small\textbf{Given (constructed)}\\[0.05cm]
+        CTR 4.2\% $\rightarrow$ 3.87\%, $-8$\%\\
+        Revenue \$15M/week, tracks CTR\\
+        Undetected for 5 days
+      \end{mlsyscard}
+      \small
+      \wstep{2}{$0.08 \times \$15\text{M} \times 5/7 = \mathbf{\$857\text{K}}$}
+      \uncover<3->{4 h alert (derived): $\approx \$28.6\text{K}$}
+    \end{column}
+    \begin{column}{0.57\textwidth}
+      \centering
+      \uncover<3->{\safeimg[width=\textwidth,height=3.6cm,keepaspectratio]{feature_cost.pdf}}\\[0.1cm]
+      \uncover<3->{\footnotesize Cause: a pipeline version changed the aggregation window; the definition did not change.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{ML Operations at Scale, \S12.4.7 (debugging a data quality incident; constructed values).}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  In this constructed incident (\S12.4.7), click-through rate (CTR) fell 8\%, from 4.2\% to 3.87\%, over 5 days while \$15M/week revenue tracked CTR and every freshness and schema alert stayed quiet. Estimate the five-day loss and diagnose why those checks never fired.
+
+  \notecue{Check}{Five days cost $0.08 \times \$15\text{M} \times 5/7 = \$857\text{K}$. Alerting and containing the fault in 4 hours instead of 120 cuts loss 30$\times$ to about \$28.6K, or 97\% less (derived). Freshness and schema checks are tempting suspects, yet records arrived on time as valid floats. Diagnosis saw the mean of \texttt{user\_engagement\_score} drop from 0.42 to 0.31, traced a 5-day-old pipeline via lineage, and replayed identical records through both versions to expose an altered aggregation window under an unchanged definition. Distribution checks (such as a 10\% band) plus dual-version replay prove semantic defects.}
+
+  \notecue{Teach}{Give pairs two minutes to estimate the loss before revealing the worked arithmetic and chart.}
+
+  \notecue{Next}{With versioned features and availability-time joins securing inputs, Section 3 budgets how much live traffic a candidate may touch.}
+}
+\end{frame}
+
+% =============================================================================
+% SECTION: RELEASES
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  With the dependency graph and feature contracts defined, this section budgets live traffic exposure, experiment sample sizes, and versioned release sign-offs.
+
+  \notecue{Next}{Examine the rollout risk equation comparing all-at-once cutovers against small staged traffic slices.}
+}
+\mlsysdivider{How much live traffic may a candidate touch before we trust it?}{ML Operations at Scale, \S12.5}
+\section{Releases}
+
+\begin{frame}{Rollout risk is regression probability $\times$ harm $\times$ exposure}
+  \begin{columns}[c]
+    \begin{column}{0.36\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.6cm,keepaspectratio]{canary-coal-mine.jpg}\\[0.05cm]
+      {\footnotesize A 1928 canary for carbon monoxide tests. A staged rollout sends a canary release to a small share of traffic first.}
+    \end{column}
+    \begin{column}{0.60\textwidth}
+      \centering
+      \mlsyssteps[width=\textwidth,height=4.3cm,keepaspectratio]{exposure_step}{2}\\[0.05cm]
+      \uncover<2->{\footnotesize A silent 0.5-point CTR loss at 5,000 requests/s costs \textbf{\$1.08M per day}.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: George McCaa, U.S. Bureau of Mines, public domain, Wikimedia Commons. ML Operations at Scale, equation 8 and Napkin Math 12.5, 12.6.}
+  \note{%
+  \mlsysnotemeta{2 min}{Core}%
+  Even a candidate that passes offline and feature checks can still fail on live users, so every release needs an exposure budget. Equation 8 decomposes rollout risk into three factors. Pre-release testing lowers regression probability, validated fallbacks lower harm per exposed unit, and traffic caps with fast rollback lower exposed units. Named after the coal-mine practice of using canaries for early carbon monoxide warning (pictured here in 1928), a canary release sends a small slice of live traffic to the candidate first. An all-at-once blue-green cutover shifts 100\% of traffic to a parallel environment immediately, exposing every user until rollback finishes, whereas a 5\% canary cuts exposure 20$\times$ for the same detection time. Shrinking a canary further stops helping if thinner traffic stretches detection time proportionally. In Napkin Math 12.6, a silent 0.5-point CTR drop at 5,000 req/s loses 2.16M clicks/day, reaching \$1.08M/day at \$0.50/click.
+
+  \notecue{Next}{Trace how shadow traffic, canary guardrails, and staged promotion build evidence before full exposure.}
+}
+\end{frame}
+
+\begin{frame}{Shadow traffic tests a candidate before any user sees it}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=4.65cm,keepaspectratio]{shadow_step}{3}\\[0.08cm]
+  {\footnotesize Shadow mode spends compute for zero user harm; a canary buys live user feedback under guardrails.}
+  \mlsyscredit{ML Operations at Scale, \S12.5.1 and \S12.5.4. Explore: Shadow Deployment (mlsysbook.ai).}
+  \note{%
+  \mlsysnotemeta{2 min}{Core}%
+  Because even a small canary exposes live users, releases first climb a three-stage evidence ladder. Shadow deployment mirrors live production requests asynchronously to candidate v2 while v1 serves 100\% of users, logging outputs for drift, crashes, and tail latency at zero user harm while trading extra inference compute for safety. Next, a 5\% canary routes live traffic to v2 at 20$\times$ lower exposure than a full cutover and measures real outcomes such as conversion under automated guardrails. Finally, a pre-registered evidence check advances v2 up the traffic ladder through 1, 5, 25, 50, and 100\%, or rolls back immediately to validated v1 upon breach.
+
+  \notecue{Watch for}{Shadow traffic cannot measure how users respond to changed predictions because users never see v2's output. Gathering live user feedback requires the canary stage.}
+
+  \notecue{Next}{Calculate how long each canary pause must last to collect its planned evidence sample.}
+}
+\end{frame}
+
+\begin{frame}[fragile]{A canary stage lasts until its planned sample arrives}
+  \begin{columns}[c]
+    \begin{column}{0.64\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=4.2cm,keepaspectratio]{stages_step}{2}
+    \end{column}
+    \begin{column}{0.34\textwidth}
+{\footnotesize Argo Rollouts canary:}
+\begin{semiverbatim}\footnotesize
+strategy:
+  canary:
+    steps:
+      - setWeight: 10
+      - pause:
+          duration: 1h
+      - setWeight: 20
+      - pause: \{\}
+\end{semiverbatim}
+    \end{column}
+  \end{columns}
+  \vspace{0.1cm}\centering
+  {\small $t_{\text{stage}} = n / (r \times p)$:\quad $10{,}000 / (10^{6}\text{/h} \times 0.01) = 1$ h\quad at 5\%: 12 min}\\[0.05cm]
+  \uncover<2->{\small The slowest outcome sets the schedule: 4 h for clicks, 7 to 14 days for delayed effects.}
+  \mlsyscredit{ML Operations at Scale, equation 7, \S12.5.5, table 7 (illustrative durations). Code: Argo Rollouts docs, canary example (abridged).}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Canary pauses must last long enough to gather statistical evidence rather than following arbitrary clocks. A Kubernetes release controller such as Argo Rollouts steps traffic weights forward with timed or manual pauses. Equation 7 sets the minimum stage duration as $t_{\text{stage}} = n / (r \times p)$, dividing required samples by request rate times traffic share. At $r = 10^6$ req/h needing $n = 10{,}000$ guardrail samples per variant, a 1\% share takes 1 hour and a 5\% share takes 12 minutes. An illustrative schedule holds 1\% for 2 h for a 2$\times$ safety margin, then 5\% and 25\% for 30 min each and 50\% for 1 h. Those stages total about 4 hours for immediate clicks, whereas delayed ensemble outcomes require 7 to 14 days of soak, and multi-region rollouts repeat evidence per region.
+
+  \notecue{Watch for}{Elapsed time alone proves nothing. A 10\% canary in a tiny region can collect far fewer samples than a 1\% canary in a high-traffic region.}
+
+  \notecue{Next}{Compute the exact sample size needed to detect a 0.5-point CTR lift reliably.}
+}
+\end{frame}
+
+\begin{frame}{Estimate: users per variant to see a 0.5-point lift?}
+  \mlsysactivity{Estimate}{2 min}
+  \vspace*{-0.12cm}
+  \begin{columns}[T]
+    \begin{column}{0.44\textwidth}
+      \begin{mlsyscard}[top=0.16em,bottom=0.16em]{mlsysaccent}
+        \small\textbf{Given}\\[0.04cm]
+        Baseline CTR $p = 0.05$; lift $\delta = 0.005$\\
+        95\% confidence, 80\% power
+      \end{mlsyscard}
+      \small
+      $n = \dfrac{(1.96 + 0.84)^2 \cdot 2p(1-p)}{\delta^2}$\\[0.1cm]
+      \uncover<2->{$= 7.84 \times 0.095 / 0.000025 = \mathbf{29{,}792}$}\\[0.08cm]
+      \uncover<3->{1\% baseline, 0.05 point: \textbf{620,928}}
+    \end{column}
+    \begin{column}{0.53\textwidth}
+      \centering\uncover<3->{\safeimg[width=\textwidth,height=4.2cm,keepaspectratio]{mde.pdf}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{ML Operations at Scale, equation 4 and \S12.5.3. Netflix Technology Blog, 2017 (interleaving).}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  Stage duration took sample count $n$ as given. Equation 4 sizes two-proportion tests at 95\% confidence ($z=1.96$) and 80\% statistical power (chance of detecting a real lift, $z=0.84$). Compute $n$ for $p=0.05$ and lift $\delta=0.005$.
+
+  \notecue{Check}{That gives $n = 7.84 \times 0.095 / 0.000025 = 29{,}792$ per variant, about 60,000 total (under 2 hours at 1M req/day); a tempting 149 per variant forgets to square $\delta$. At $p=0.01$ and $\delta=0.0005$, $n = 620{,}928$ per variant (620,800 rounded in the chapter, about 30 hours). Because $n$ scales as $1/\delta^2$, halving lift quadruples samples. In 2017, Netflix reported interleaving, merging two rankers into one list for paired clicks, cut some ranking samples over 100$\times$.}
+
+  \notecue{Watch for}{Three pitfalls break power budgets. Twenty uncorrected tests give a 64\% false-win rate ($1 - 0.95^{20}$). Hourly peeking at 1.96 inflates false positives without sequential boundaries. User spillover violates SUTVA's no-interference rule (Stable Unit Treatment Value Assumption: one user's treatment cannot affect another's outcome); in the chapter's sensitivity case, feed sharing lifted control users and halved measured lift.}
+
+  \notecue{Teach}{Give pairs two minutes on equation 4 before revealing the solution.}
+
+  \notecue{Next}{See how Google's TFX enforces automated metric thresholds and isolates model-loading latency.}
+}
+\end{frame}
+
+
+
+\begin{frame}[fragile]{Google's TFX blocks a candidate that misses its thresholds}
+  \begin{columns}[c]
+    \begin{column}{0.51\textwidth}
+{\footnotesize TFX Evaluator check (abridged):}
+\begin{semiverbatim}\footnotesize
+threshold=tfma.MetricThreshold(
+  value_threshold=
+    tfma.GenericValueThreshold(
+      lower_bound=\{'value': 0.5\}),
+  change_threshold=
+    tfma.GenericChangeThreshold(
+      direction=tfma.MetricDirection
+               .HIGHER_IS_BETTER,
+      absolute=\{'value': -1e-10\}))
+\end{semiverbatim}
+    \end{column}
+    \begin{column}{0.47\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.3cm,keepaspectratio]{tfx_load.pdf}\\[0.1cm]
+      {\footnotesize Measured: loading a new model raised p99.9 latency 7 to 10$\times$ until loads got their own thread.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Code: TFX Evaluator guide, tensorflow.org. Data: Baylor et al., ``TFX,'' KDD 2017, \S6.1 (Google Play).}
+  \note{%
+  \mlsysnotemeta{1.5 min}{Optional}%
+  Online experiments test user outcomes, yet automated promotion checks must also verify offline quality and serving behavior under reload. An abridged Evaluator configuration from Google's TFX pipeline framework enforces an absolute metric floor (\texttt{value\_threshold} $\ge 0.5$) alongside a non-regression rule against production (\texttt{change\_threshold}, where higher is better, plus secondary-metric bounds and per-slice checks across user or region subgroups in the chapter). Measured Google Play data (Baylor et al. 2017) shows why system performance belongs beside quality. Extreme tail latency, p99.9, spiked to 500 to 1,500 ms during model reloads when loading competed with serving threads, and dedicating one or two loader threads cut p99.9 by 7 to 10$\times$, down to 75 to 150 ms. Offline behavior and reload-time system performance therefore belong inside one release contract.
+
+  \notecue{Teach}{For a 50-minute class, skip this slide after noting that release checks pair offline metric floors with reload latency, and move straight to the five-plane evaluation contract.}
+
+  \notecue{Next}{Unite offline, system, responsibility, experiment, and recovery checks into one versioned release contract.}
+}
+\end{frame}
+
+\begin{frame}{One versioned record links every plane of release evidence}
+  \centering\footnotesize\renewcommand{\arraystretch}{1.10}
+  \begin{tabular}{@{}P{3.3cm}P{5.8cm}P{3.6cm}@{}}\toprule
+    \textbf{Evidence plane} & \textbf{The contract pins} & \textbf{Accountable owner}\\\midrule
+    Offline behavior & eval set, slices, baseline, floors & model and domain owner\\
+    \uncover<2->{System performance} & \uncover<2->{hardware, load profile, tail latency, cost} & \uncover<2->{serving and SRE owners}\\
+    \uncover<2->{Responsibility} & \uncover<2->{fairness slices, privacy, safety checks} & \uncover<2->{risk owner}\\
+    \uncover<3->{Online experiment} & \uncover<3->{unit, power, stopping, guardrails} & \uncover<3->{experiment owner}\\
+    \uncover<3->{Recovery and audit} & \uncover<3->{tested rollback, versions, approvals} & \uncover<3->{release and platform}\\\bottomrule
+  \end{tabular}\\[0.14cm]
+  \uncover<4->{\small Thresholds and rollback are fixed before exposure; every sign-off names one artifact.}
+  \mlsyscredit{ML Operations at Scale, table 15 and \S12.5.8 (the evaluation contract principle).}
+  \note{%
+  \mlsysnotemeta{2 min}{Core}%
+  Even strong individual checks fail when a model passes offline accuracy on one dataset, passes latency under light synthetic load, and enters A/B testing without a tested rollback, leaving no single check on the actual deployed artifact. An evaluation contract binds five evidence planes to one versioned candidate. Offline behavior pins the evaluation dataset, subpopulation slices, baseline, and metric floors. Production-load system performance, owned by serving and site reliability engineering (SRE) teams, sits beside responsibility slices that enforce fairness criteria (bounded measured gaps across protected groups) as versioned thresholds, which Lecture 16 develops in full. Online experiment specifications and tested recovery and audit records complete the contract. Every sign-off refers to one artifact before exposure so primary-metric gains cannot rewrite thresholds afterward, and drift, feature changes, or exhausted latency headroom invalidate the contract and route the model back to the owning check.
+
+  \notecue{Next}{Section 3 budgeted live exposure and bound all release evidence to one contract; Section 4 follows the promoted model into live monitoring, alert routing, and incident containment.}
+}
+\end{frame}
+
+% =============================================================================
+% SECTION: ALERTS
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Promotion does not end risk. Production traffic and upstream data keep changing, so monitoring must separate actionable incidents from noise and route them to accountable owners.
+
+  \notecue{Next}{Calculate how many false threshold crossings 1,000 independent monitors produce every day.}
+}
+\mlsysdivider{Which of a thousand alarms deserves a page, and who acts?}{ML Operations at Scale, \S12.6 and \S12.7}
+\section{Alerts}
+
+\begin{frame}{Estimate: false alarms per day from 1,000 checks?}
+  \mlsysactivity{Estimate}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.66\textwidth}
+      \centering\safeimg[width=\textwidth,height=1.95cm,keepaspectratio]{grafana-wikidata-maxlag-panel.png}
+    \end{column}
+    \begin{column}{0.31\textwidth}\footnotesize
+      Wikidata's Grafana lag panel, 27 to 28 Feb 2022, 0 to 20 s.\\
+      Red line: 10 s limit.\\
+      Orange line: 5 s limit.
+    \end{column}
+  \end{columns}
+  \vspace{0.1cm}
+  \begin{columns}[c]
+    \begin{column}{0.45\textwidth}
+      \small 100 models $\times$ 10 metrics, every 5 min (288/day); 3-sigma: $p = 0.003$\\[0.05cm]
+      \uncover<2->{$1{,}000 \times 288 \times 0.003 = \mathbf{864}$/day\\
+      2-sigma, $p = 0.05$: \textbf{14,400}/day}
+    \end{column}
+    \begin{column}{0.52\textwidth}
+      \centering\uncover<3->{\safeimg[width=\textwidth,height=3.3cm,keepaspectratio]{alerts.pdf}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Screenshot: Max Lag panel of a Wikidata Grafana dashboard (cropped), Addshore, AGPL, Wikimedia Commons. ML Operations at Scale, Napkin Math 12.7 and equation 9.}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  Even one service breaches limits often, as on the lag panel for Wikidata, a public knowledge base, in Grafana, a time-series dashboard tool, crossing 5 s and 10 s limits. Multiply that setup across 100 models $\times$ 10 metrics checked every 5 minutes (288/day). Estimate daily false crossings at 3-sigma ($p = 0.003$) and 2-sigma ($p=0.05$).
+
+  \notecue{Check}{Multiplying monitors $\times$ checks/day $\times$ $p$ gives $1{,}000 \times 288 \times 0.003 = 864$ false crossings/day at 3-sigma and 14,400/day at 2-sigma ($p=0.05$), leaving 144 pages/day even after 99\% deduplication. Assuming 3-sigma stays quiet is tempting, yet 1,000 monitors drown on-call teams. By equation 9, $1 - (1-p)^M$, 3-sigma at $M=1{,}000$ gives a 0.95 chance of at least one false crossing per 5-minute check, bringing multiple-testing fatigue into operations.}
+
+  \notecue{Watch for}{Equation 9 gives the probability of at least one false crossing, not the false-alarm fraction of pages. Noisy pages train operators to ignore real incidents.}
+
+  \notecue{Teach}{Give pairs two minutes to compute both daily counts before revealing the arithmetic and curve.}
+
+  \notecue{Next}{Replace flat per-model alerts with a four-level routing pyramid and cross-fleet correlation.}
+}
+\end{frame}
+
+\begin{frame}{Alerts route by level, and each level has an owner}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=4.6cm,keepaspectratio]{pyramid_step}{3}\\[0.1cm]
+  {\small 60 of 100 models crossing at once points to a shared cause, so check the shared pipeline first.}
+  \mlsyscredit{After ML Operations at Scale, figure 11, table 17, and listing 6.}
+  \note{%
+  \mlsysnotemeta{2 min}{Core}%
+  Flat per-model alerts drown operators because every breach pages independently. Hierarchical monitoring instead separates routing by ownership, extending Lecture 7's observability triage of metrics, traces, and logs from one service to an entire fleet. Business signals go to the incident lead, portfolio signals to the domain team, model signals to the model owner, and infrastructure signals to platform engineering, while urgent local faults still page owners directly. When an alert storm hits and 60 of 100 models breach simultaneously, cross-fleet correlation from listing 6 collapses those 60 separate model pages above the 60\% threshold into one shared-pipeline incident routed to infrastructure. Input-drift triggers sit here as well, where a Population Stability Index, a histogram score of input shift (PSI $> 0.25$), opens review while Lecture 14 develops shift types and retraining decisions. In the opening ranking incident, a portfolio or model-quality signal should have paged the model owner and traced via shared-feature lineage to the feature's data owner.
+
+  \notecue{Next}{Combine availability, latency, freshness, and quality into an SLO vector where the worst dimension governs.}
+}
+\end{frame}
+
+\begin{frame}{The worst SLO dimension stops promotion}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=4.6cm,keepaspectratio]{slo_vector_step}{2}\\[0.05cm]
+  {\small An endpoint can return HTTP 200 with stale features. Promote only if $\max_k B_k \le 1$.}
+  \mlsyscredit{After ML Operations at Scale, figure 12 and table 18 (illustrative values).}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Routing alerts by level still fails if health is judged by availability alone. Each service therefore tracks a four-dimension SLO vector normalized to budget consumed $B$, computed as observed violations divided by allowed violations so that a breach occurs at $B > 1$. Suppose availability sits at 0.40, latency at 0.60, and quality at 0.50, all looking healthy while HTTP 200 success checks miss freshness completely. Once freshness reaches 1.30, the four-way average of 0.70 still looks safe, yet averaging lets one severe breach hide behind three green metrics, just as in the opening ranking incident. Promotion therefore obeys $\max_k B_k \le 1$, so breaching any dimension freezes promotion and triggers the owning team's fallback, such as falling back to a safe feature path on a freshness breach or rolling back to a validated baseline on a quality breach (table 18).
+
+  \notecue{Watch for}{Unlabeled predictions must never silently count as passing quality. Absent label evidence requires its own explicit policy.}
+
+  \notecue{Next}{Examine Google SRE's multi-window burn-rate rule for turning SLO budgets into actionable pages.}
+}
+\end{frame}
+
+\begin{frame}[fragile]{Google pages when the error budget burns 14.4 times too fast}
+  \begin{columns}[c]
+    \begin{column}{0.58\textwidth}
+\begin{semiverbatim}\footnotesize
+expr: (
+  job:slo_errors_per_request:ratio_rate1h
+      \{job="myjob"\} > (14.4*0.001)
+and
+  job:slo_errors_per_request:ratio_rate5m
+      \{job="myjob"\} > (14.4*0.001)
+)
+severity: page
+\end{semiverbatim}
+    \end{column}
+    \begin{column}{0.39\textwidth}
+      \normalsize
+      \begin{tabular}{@{}lll@{}}\toprule
+        \textbf{Burn} & \textbf{Window} & \textbf{Budget}\\\midrule
+        14.4 & 1 h & 2\% $\to$ page\\
+        6 & 6 h & 5\% $\to$ page\\
+        1 & 3 d & 10\% $\to$ ticket\\\bottomrule
+      \end{tabular}\\[0.2cm]
+      {\footnotesize 99.9\% SLO over 30 days.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Google, \textit{The Site Reliability Workbook}, ch.~5, ``Alerting on SLOs'' (first clause of the recommended rule; sre.google/workbook/alerting-on-slos).}
+  \note{%
+  \mlsysnotemeta{1.5 min}{Optional}%
+  Knowing which SLO dimension breached helps only if paging fires before the error budget disappears. Google's Site Reliability Engineering (SRE) practice, founded by Ben Treynor Sloss in 2003, formalized error budgets, and its SRE Workbook expresses this first clause of a multi-window, multi-burn-rate rule in Prometheus, an open-source time-series monitoring system. Burn rate measures how fast errors spend a 30-day (720 h) 99.9\% SLO budget. A 14.4$\times$ burn over 1 hour spends $14.4/720 = 2\%$ of the monthly budget and pages, while a 6$\times$ burn over 6 hours spends 5\% and pages, and a 1$\times$ burn over 3 days spends 10\% for a ticket. Pairing a 1-hour and a 5-minute window ignores brief blips while resetting promptly once recovery holds. Applied across the SLO vector, fast freshness or quality burn immediately pages its owner.
+
+  \notecue{Teach}{For a 50-minute class, skip this config after noting that burn-rate alerts page based on how fast error budget disappears, and move straight to Meta's 2021 control-plane outage.}
+
+  \notecue{Next}{Examine Meta's October 2021 outage to see why control planes must never share the same failure domain as recovery tools.}
+}
+\end{frame}
+
+\begin{frame}{Meta's 2021 outage also disabled the tools needed to fix it}
+  \begin{columns}[c]
+    \begin{column}{0.40\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.3cm,keepaspectratio]{meta-prineville-datacenter.jpg}\\[0.05cm]
+      {\footnotesize Meta's Prineville, Oregon data center. On 4 October 2021 every Meta data center lost the backbone.}
+    \end{column}
+    \begin{column}{0.57\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.4cm,keepaspectratio]{meta_timeline.pdf}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: Intel Free Press, CC BY 2.0, Wikimedia Commons. Times: Cloudflare blog, 4 Oct.~2021. Janardhan, Meta Engineering postmortem, 5 Oct.~2021.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Alerts and playbooks cannot help if an outage disables the recovery plane itself. War Story 12.1 traces Meta's October 4, 2021 outage, when a capacity-audit command disconnected Meta's global backbone, the private network linking its data centers, after an audit-tool bug failed to block it. Disconnected Domain Name System (DNS) servers, which translate domain names into addresses, withdrew Border Gateway Protocol (BGP) routes advertising how internet traffic reaches a network, with routing updates peaking around 15:40 UTC. Cloudflare observed Meta's domain \texttt{facebook.com} failing resolution from about 15:50 to about 21:20 UTC, about 5.5 hours, alongside 30$\times$ DNS retry traffic. Losing DNS and the backbone also disabled remote access and internal recovery tools, forcing onsite access and gradual power restoration across tens of megawatts. Because ML registries, feature stores, schedulers, and rollback coordinators share authentication, DNS, and network planes, control planes need bounded blast radii (limiting how much of the fleet one fault reaches) and an out-of-band rollback path independent of the failed network.
+
+  \notecue{Next}{Diagnose a live incident in which engagement drops 5\% without any recent model deployment.}
+}
+\end{frame}
+
+\begin{frame}{Diagnose: engagement fell 5\% with no recent deploy}
+  \mlsysactivity{Diagnose}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.36\textwidth}
+      \begin{mlsyscard}{errorstroke}\small
+        Recommendation engagement down 5\% in the last hour. Servers healthy, latency normal, no model deploy in 4 hours.
+      \end{mlsyscard}
+      \vspace{0.15cm}
+      {\footnotesize Contain first: pause promotions, keep a fallback ready. Model unchanged.}
+    \end{column}
+    \begin{column}{0.60\textwidth}
+      \centering
+      \only<1|handout:0>{\phantom{\safeimg[width=\textwidth,height=4.8cm,keepaspectratio]{diagnose_step4.pdf}}}%
+      \only<2|handout:0>{\safeimg[width=\textwidth,height=4.8cm,keepaspectratio]{diagnose_step1.pdf}}%
+      \only<3|handout:0>{\safeimg[width=\textwidth,height=4.8cm,keepaspectratio]{diagnose_step2.pdf}}%
+      \only<4|handout:0>{\safeimg[width=\textwidth,height=4.8cm,keepaspectratio]{diagnose_step3.pdf}}%
+      \only<5-|handout:1>{\safeimg[width=\textwidth,height=4.8cm,keepaspectratio]{diagnose_step4.pdf}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{ML Operations at Scale, \S12.7.2 (attribution analysis, illustrative trace) and table 23.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  With a reachable recovery plane, responders still need a disciplined diagnostic order. Recommendation engagement drops 5\% in the last hour while servers stay healthy, latency is normal, and no model deployed in 4 hours. Decide what to check first and what to avoid.
+
+  \notecue{Check}{Pause promotions to contain blast radius, then check shared dependencies. Rolling back or restarting the unchanged ranker is tempting yet wastes half an hour. Attribution finds user features 3 hours stale against a 1-hour SLO. On Kafka, the event-streaming system carrying updates, consumer lag hits 10 million unread events versus 10,000 normally, and one broker (a server storing the event log) has a 95\% full disk (leading hypothesis). Freeing disk space safely while preserving consumer read positions (offsets) clears lag and restores freshness without touching the model, confirming the hypothesis while responders verify engagement recovers. Responders detect impact, contain harm, localize shared dependencies, escalate by evidence, and close the gap.}
+
+  \notecue{Teach}{Give one minute to name what to check first and what not to do before revealing the diagnostic steps.}
+
+  \notecue{Next}{Section 4 established routed alerts, SLO vectors, and containment; Section 5 prices fleet ownership and total cost of ownership (TCO).}
+}
+\end{frame}
+
+% =============================================================================
+% SECTION: ECONOMICS
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Operating reliable ML infrastructure requires expensive compute. This final section determines when owning hardware pays, which lifecycle cost term dominates optimization, and who answers for spend.
+
+  \notecue{Next}{Revisit Microsoft's Philly cluster traces from Lecture 8 to see how much cluster GPU time goes to failed or killed jobs.}
+}
+\mlsysdivider{When does owning the fleet pay, and who answers for its spend?}{ML Operations at Scale, \S12.8 and \S12.9}
+\section{Economics}
+
+\begin{frame}{Failed and killed jobs used 55\% of a cluster's GPU time}
+  \centering
+  \safeimg[width=0.92\textwidth,height=4.6cm,keepaspectratio]{philly.pdf}\\[0.15cm]
+  {\small In-use GPUs averaged \textbf{52\%} utilization.}
+  \mlsyscredit{Jeon et al., ``Analysis of Large-Scale Multi-Tenant GPU Clusters for DNN Training Workloads,'' USENIX ATC 2019, Tables 3 and 6.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Before comparing hardware ownership against cloud rental, ask how much allocated cluster capacity produces useful work. Recall Microsoft's multi-tenant Philly GPU cluster from Lecture 8, where Jeon et al. (USENIX ATC 2019) measured 52\% average utilization on active GPUs. Looking deeper into those two-month traces of 96,260 deep neural network (DNN) jobs separates job count from GPU time. By job count, 69\% succeeded, 14\% were killed by users, and 17\% failed. By GPU time, killed jobs used 37.7\% and failed jobs used 17.8\%, together consuming about 55\% of total GPU time. Fully allocated clusters can therefore waste most spend because useful utilization is what counts. Building on Lecture 8's utilization tiers and Lecture 9's ML productivity goodput (MPG), platform dashboards report scheduling, runtime, and program goodput per team and workload class so owners can act. Stopping doomed runs early, for instance, is a program-goodput fix owned by training teams.
+
+  \notecue{Next}{Compare cumulative cost curves for owning versus renting a 1,024-H100 cluster.}
+}
+\end{frame}
+
+\begin{frame}{Owning beats renting only above a sustained utilization}
+  \begin{columns}[c]
+    \begin{column}{0.72\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=4.6cm,keepaspectratio]{buyrent_step}{2}
+    \end{column}
+    \begin{column}{0.26\textwidth}
+      \centering\mlsysphoto[width=\textwidth,height=2.2cm,keepaspectratio]{nvidia-h100-pcie.jpg}\\[0.05cm]
+      {\footnotesize An H100 (PCIe card; the cluster uses SXM GPUs, 8 per node).}
+    \end{column}
+  \end{columns}
+  {\small Utilization is the economic invariant; break-even: 42.4\% (one node), 59.7\% (this cluster), 53.9\% (10,000 GPUs).}
+  \mlsyscredit{ML Operations at Scale, figure 13, table 30; 50\% line derived. Photo: Geekerwan, CC BY 3.0, Wikimedia Commons.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Because useful utilization is what counts, sustained utilization decides whether owning a cluster beats renting it. Compare owning versus renting 1,024 H100 GPUs across 128 8-way SXM server-module nodes (distinct from the pictured PCIe card). Owning costs \$59.8M up front (\$44.8M servers at \$350K/node, \$5M InfiniBand, \$10M facility) plus \$1.5M/yr for power and staff. Renting at \$4/GPU-h starts at zero and rises linearly. At 80\% sustained utilization, rent runs \$2.39M/month and crosses ownership at 26.4 months inside a 3-year life; at 50\% (derived), \$1.50M/month stays cheaper across all 36 months. Break-even shifts with cost scope, from 42.4\% for one node (hardware and power only) to 59.7\% for this cluster and 53.9\% at 10,000 GPUs. On this same 1,024-H100 cluster over 3 years, six two-to-four-week runs/year favor renting at \$1.4M to \$2.8M per run versus \$3.6M per run owned (spreading the 3-year total across eighteen runs), and rollback or canary reserves must justify their idle cost through reliability value.
+
+  \notecue{Next}{Work Napkin Math 12.9 by hand to price owning versus renting 10,000 H100s over three years.}
+}
+\end{frame}
+
+\begin{frame}{Estimate: own or rent 10,000 H100s for three years?}
+  \mlsysactivity{Estimate}{2.5 min}
+  \begin{columns}[T]
+    \begin{column}{0.40\textwidth}
+      \vspace*{-0.3cm}
+      \begin{mlsyscard}{mlsysaccent}
+        \small\textbf{Own:} 1,250 nodes $\times$ \$350K\\
+        + \$25M network + \$75M facility\\
+        + (\$4.72M power + \$5M staff)/yr\\[0.05cm]
+        \textbf{Rent:} \$4/GPU-h at 80\% busy
+      \end{mlsyscard}
+      \centering\mlsysphoto[width=\textwidth,height=1.75cm,keepaspectratio]{google-datacenter-dalles-substation.jpg}
+    \end{column}
+    \begin{column}{0.57\textwidth}
+      \small
+      \wstep{2}{Own: $\$537.5\text{M} + 3 \times \$9.72\text{M} = \mathbf{\$566.7\text{M}}$}
+      \wstep{2}{Rent (80\%): $10^{4} \times \$4 \times 8{,}760 \times 0.8 = \$280.3\text{M/yr} \rightarrow \mathbf{\$841.0\text{M}}$}
+      \wstep{3}{100\% rent (3 yr): $10^{4} \times \$4 \times 26{,}280\text{ h} = \$1{,}051.2\text{M}$}
+      \wstep{3}{Save \$274.3M; break-even $566.7 / 1{,}051.2 = \mathbf{53.9\%}$}
+      \uncover<3->{\footnotesize\textcolor{midgray}{Scenario values: GPU-only power; no maintenance or financing.}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{ML Operations at Scale, Napkin Math 12.9 and table 30. Photo: substation, Google data center, The Dalles; Visitor7, CC BY-SA 3.0, Wikimedia Commons.}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  Scaling that break-even math, Napkin Math 12.9 prices 1,250 nodes (10,000 H100s) over 3 years alongside Google's The Dalles substation. Before reading on, compute both 3-year totals at 80\% busy and break-even utilization.
+
+  \notecue{Check}{Up-front ownership totals \$537.5M (\$437.5M hardware, \$25M network, \$75M liquid-cooled hall). Operating cost adds \$9.72M/yr (\$5M staff plus \$4.72M GPU-only power, 10,000 GPUs $\times$ 700 W $\times$ 1.1 PUE, power usage effectiveness or facility-to-IT power ratio developed in Lecture 15, $\times$ 8,760 h $\times$ \$0.07/kWh). Three-year ownership costs \$566.7M versus \$280.3M/yr (\$841.0M) rented at 80\%, saving \$274.3M. A tempting shortcut divides by 80\% rent instead of full-capacity rent. Dividing \$566.7M by 100\% 3-year rent (\$1,051.2M across 26,280 h) yields 53.9\% break-even, below which renting wins.}
+
+  \notecue{Watch for}{These scenario numbers omit host and network power, maintenance, and financing. Substations and halls take 12 to 30 months versus 6 to 12 for GPUs, making late capacity a reliability failure (\S12.9.5).}
+
+  \notecue{Teach}{Give pairs two minutes on both 3-year totals and break-even utilization before revealing the steps.}
+
+  \notecue{Next}{Split total cost of ownership into four lifecycle terms to see how optimization priorities flip with scale.}
+}
+\end{frame}
+
+\begin{frame}{The dominant cost term flips from iteration to inference}
+  \centering
+  \safeimg[width=0.92\textwidth,height=3.6cm,keepaspectratio]{tco.pdf}\\[0.15cm]
+  {\small $\text{TCO} = C_{\text{train}} + C_{\text{infer}} + C_{\text{data}} + C_{\text{iter}}$. Optimize the term that dominates.}
+  \mlsyscredit{ML Operations at Scale, equation 12 and table 31 (constructed budgets).}
+  \note{%
+  \mlsysnotemeta{1.5 min}{Optional}%
+  Once capacity is priced, optimization targets whichever lifecycle cost dominates. Total cost of ownership (TCO) covers developing, deploying, and operating models. Equation 12 sums lifecycle TCO across four non-overlapping terms covering training, inference, data, and iteration. In the chapter's constructed budgets, a 1-model startup spends \$47.5K/month (84\% iteration), whereas a 50-model company spends \$980K/month where inference leads at 41\%, matching Lecture 10's serving-cost dominance while retrieval-augmented generation (RAG), fetching documents into prompts at inference, raises inference and data costs. Spending \$80K on INT8 integer quantization to cut a \$400K/month inference bill by 40\% pays back in 2 weeks, whereas \$80K cutting the \$150K/month training bill by 30\% saves \$45K/month and pays back in 1.8 months. Platform spend scales likewise. At 50 models, saving 20 engineer-hours per model monthly at \$150/h over a \$120K/month platform team gives a 1.25 benefit-cost ratio ($50 \times 20\text{ h} \times \$150 / \$120\text{K}$), whereas at 20 models the platform loses half its cost.
+
+  \notecue{Teach}{For a 50-minute class, skip this TCO breakdown after noting that optimization targets whichever lifecycle cost dominates, and proceed directly to the closing hook retrieval.}
+
+  \notecue{Next}{With utilization deciding ownership and TCO steering optimization, return to the opening 48-hour silent failure to map each segment's control onto it.}
+}
+\end{frame}
+
+% =============================================================================
+% CLOSE
+% =============================================================================
+\begin{frame}{Which control would have stopped the 48 hours?}
+  \mlsysactivity{Retrieval}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.55\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{hook_synth.pdf}
+    \end{column}
+    \begin{column}{0.42\textwidth}\small
+      \only<1|handout:0>{\normalsize Name one control from each segment that would have caught the null feature, and how soon.}%
+      \only<2->{\small
+      \textbf{Graph:} the registry lists every consumer of the feature\\[0.08cm]
+      \textbf{Features:} a contract check on null rate\\[0.08cm]
+      \textbf{Releases:} the change gets its own canary and guardrails\\[0.08cm]
+      \textbf{Alerts:} a model-quality SLO pages the model owner\\[0.08cm]
+      \textbf{Economics:} each hour costs about \$45K at the \$1.08M/day rate}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{ML Operations at Scale, Example 12.2; \$1.08M/day from Napkin Math 12.6 (a different scenario; per-hour figure derived).}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  All five segments now converge on Example 12.2's 48-hour silent null-feature outage, showing how graph contracts replace manual $N^2$ coordination. Name one control from each segment that would have caught it, and ask whether any single control guarantees protection alone.
+
+  \notecue{Check}{Under Graph, registry consumer edges flag the impact set for re-testing. Under Features, an ingestion null-rate check is cheapest to add because pipelines already scan data, blocking the schema change before serving. Under Releases, upstream schema changes run a canary with conversion guardrails. Under Alerts, a model-quality SLO breach pages the model owner within hours and traces via registry edges to the data owner, who owns feature validity (null rates). Under Economics, Napkin Math 12.6's \$1.08M/day rate prices each delayed hour near \$45K (derived from that scenario; Example 12.2 gives no dollar rate). Relying on any one control is tempting, yet none guarantees full protection alone. Layered controls on the shared graph turn a 48-hour loss into pre-serve prevention or minutes of exposure.}
+
+  \notecue{Teach}{Give 90 seconds to name one control from each segment before revealing the five controls.}
+
+  \notecue{Next}{The takeaways distill each of the five segments into one operating contract.}
+}
+\end{frame}
+
+\begin{frame}{Takeaways}
+  \normalsize
+  \begin{itemize}\setlength{\itemsep}{0.18cm}
+    \item The unit to operate is the dependency graph; a release names its impact set and a compatible version set.
+    \item A feature is a versioned interface; join on availability time, version semantic changes.
+    \item Exposure is share times time; one versioned contract links all release evidence.
+    \item Alerts route by level to owners, and the worst SLO dimension stops promotion.
+    \item Owning pays only above a sustained useful utilization; the dominant cost term picks the fix.
+  \end{itemize}
+  \note{%
+  \mlsysnotemeta{1 min}{Core}%
+  Together, these five operating contracts answer how an organization runs hundreds of models without $N^2$ manual coordination. Operate the dependency graph rather than isolated models, version features with availability-time joins, and budget exposure under one versioned evaluation contract. Route alerts hierarchically with worst-SLO promotion freezes, and anchor fleet ownership to sustained useful utilization.
+
+  \notecue{Teach}{If pressed for time, emphasize the first and fourth takeaways.}
+
+  \notecue{Next}{Consider three open organizational and governance questions that remain active in real fleets.}
+}
+\end{frame}
+
+\begin{frame}{Open questions}
+  \begin{columns}[c]
+  \begin{column}{0.66\textwidth}
+  \small
+  \begin{itemize}\setlength{\itemsep}{0.3cm}
+    \item A central platform team enforces invariants once but can become a queue. Where should the boundary sit for 80 models across four domains?
+    \item The evaluation contract fixes thresholds before exposure. Who may change them after a surprising result, and how is that recorded?
+    \item Late capacity is a reliability failure. Should a fleet hold idle GPUs as insurance, and who pays for them?
+  \end{itemize}
+  \end{column}
+  \begin{column}{0.32\textwidth}
+    \centering\mlsysphoto[width=\textwidth,height=3.5cm,keepaspectratio]{datacenter-server-racks.jpg}\\[0.05cm]
+    {\footnotesize Server racks in a data center.}
+  \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: Carl Lender, CC BY 2.0, Wikimedia Commons.}
+  \note{%
+  \mlsysnotemeta{1 min}{Optional}%
+  Even with those five contracts in place, three organizational and governance trade-offs have no single formula. First, teams must draw the boundary between central and embedded platform work, as in \S12.10.4, which examines a hybrid 12 to 15 person platform core plus domain leads for 50 engineers and 80 models. Second, organizations must define governance for changing pre-registered release thresholds after a surprising result. Third, leaders must decide who funds idle insurance GPUs to hedge against 12 to 30 month facility lead times.
+
+  \notecue{Teach}{Pick one question for discussion if time permits. For a 50-minute class, skip these questions after noting that platform boundaries and governance remain active trade-offs, and display the reading list.}
+
+  \notecue{Next}{The reading list maps these mechanisms to Chapter 12 and five classic systems-operations references.}
+}
+\end{frame}
+
+\begin{frame}{Read and explore}
+  \small
+  \begin{itemize}\setlength{\itemsep}{0.02cm}
+    \item \textbf{Read:} ML Operations at Scale, \S12.2 to \S12.9; Napkin Math 12.5, 12.7, 12.9 by hand; the self-check questions.
+    \item \textbf{Explore:} interactive \emph{Time Travel} and \emph{Shadow Deployment} figures on mlsysbook.ai.
+    \item Sculley et al., ``Hidden Technical Debt in Machine Learning Systems,'' NeurIPS 2015.
+    \item Breck et al., ``Data Validation for Machine Learning,'' MLSys 2019.
+    \item Kohavi, Tang, and Xu, \textit{Trustworthy Online Controlled Experiments}, 2020.
+    \item Beyer et al., \textit{Site Reliability Engineering}, 2016, and the SRE Workbook, ch.~5.
+    \item Jeon et al., ``Multi-Tenant GPU Clusters for DNN Training,'' USENIX ATC 2019.
+  \end{itemize}
+  \note{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Read Chapter 12 (\S12.2 to \S12.9), work Napkin Math 12.5, 12.7, and 12.9 by hand, and explore the interactive Time Travel and Shadow Deployment figures on mlsysbook.ai. Five primary sources ground the lecture's mechanisms. Sculley et al. (2015) analyze hidden ML technical debt, showing how maintenance obligations around data, glue code, and configuration compound across production models. Breck et al. (2019) report TFX data validation across 700+ Google pipelines, while Kohavi, Tang, and Xu (2020) formalize online experiment sizing, peeking, and user interference. Beyer et al. (2016) and Google's SRE Workbook formalize error budgets and burn rates, while Jeon et al. (2019) measure Philly multi-tenant cluster waste.
+
+  \notecue{Next}{Step up the fleet stack to see the new threat surface that reliable operations opens in Lecture 13.}
+}
+\end{frame}
+
+\begin{frame}[c]
+  \begin{columns}[c]
+    \begin{column}{0.34\textwidth}
+      \centering\mlsyskitfig[width=\textwidth,height=4.2cm,keepaspectratio]{stack_assurance}
+    \end{column}
+    \begin{column}{0.62\textwidth}
+      {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} SECURITY AND PRIVACY}}\\[0.5cm]
+      {\LARGE\bfseries What can an attacker learn or change through a model that works correctly?}
+    \end{column}
+  \end{columns}
+  \note{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  This lecture made the ML fleet versioned, checked, and observable. Lecture 13 steps up to the Assurance row on the fleet stack and asks what an adversary can learn or change through those exact reliable endpoints, shared feature pipelines, and telemetry stores without breaking any access control.
+
+  \notecue{Next}{Continue to Lecture 13, Security and Privacy, to build threat models, extraction budgets, provenance records, and differential privacy accounts.}
+}
+\end{frame}
+
+\end{document}

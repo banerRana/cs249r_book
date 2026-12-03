@@ -1,0 +1,603 @@
+name: '📊 Slides · 🚀 Publish (Live)'
+
+# =============================================================================
+# Lecture Slides — Production Deploy with PDF Release
+# =============================================================================
+#
+# Builds every Beamer slide deck to PDF + PPTX, creates a GitHub Release
+# with downloadable archives, and deploys the Quarto slides portal.
+#
+# Flow:
+#   1. BUILD_PDFS      — Compile all slide decks (pdflatex + inkscape + pdf2pptx)
+#   2. CREATE_RELEASE  — Package into ZIP archives + GitHub Release
+#   3. DEPLOY_PORTAL   — Build and deploy Quarto HTML portal
+#
+# Triggers:
+#   - push: main branch, slides/** or workflow file changes
+#   - workflow_dispatch: manual
+#
+# Deploys to: mlsysbook.ai/slides/ (portal) + GitHub Release (PDFs)
+# Secrets:    GITHUB_TOKEN
+#
+# Related:
+#   - slides-preview-dev.yml  — Dev preview deploy (portal only)
+#   - slides-validate-dev.yml — Content & build validation
+#   - slides-build-pdfs.yml   — Standalone PDF build for dev branch
+#
+# =============================================================================
+
+on:
+  workflow_dispatch:
+    inputs:
+      description:
+        description: 'What are you publishing? [Content updates and improvements]'
+        required: false
+        default: 'Content updates and improvements'
+      site_only:
+        description: 'Website-only deploy? (no version bump, no tag)'
+        required: false
+        type: boolean
+        default: false
+      release_type:
+        description: 'Release type [patch]'
+        required: true
+        type: choice
+        options:
+          - 'patch'
+          - 'minor'
+          - 'major'
+        default: 'patch'
+      explicit_version:
+        description: 'Override: explicit X.Y.Z. Leave blank to auto-bump.'
+        required: false
+        default: ''
+      confirm:
+        description: 'Type "PUBLISH" to confirm (safety check)'
+        required: true
+        default: ''
+  workflow_call:
+    inputs:
+      description:
+        type: string
+        required: false
+        default: 'Content updates and improvements'
+      site_only:
+        type: boolean
+        required: false
+        default: false
+      release_type:
+        type: string
+        required: false
+        default: 'patch'
+      explicit_version:
+        type: string
+        required: false
+        default: ''
+      confirm:
+        type: string
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+# NB: concurrency is declared per-job (on the deploy step only) so that
+# the 30-min pdflatex build and the Release packaging run in parallel with
+# other publish workflows and aren't blocked by the gh-pages-deploy lock.
+
+# Volumes published live. The dev preview (slides-preview-dev.yml) builds every
+# volume; the live site carries only released ones. Volumes III and IV stay
+# staging-only until their public preview (decided 2026-10-23). To release a
+# volume, add it here and in the shared release gate (shared/config/site-head.html).
+env:
+  LIVE_VOLUMES: "vol1 vol2"
+
+jobs:
+  # Block publish unless the latest dev validate run for slides is green.
+  # See .github/workflows/infra-publish-guard.yml for guard semantics.
+  guard:
+    name: '🛡️ Validate-Dev Green Gate'
+    if: inputs.confirm == 'PUBLISH'
+    uses: ./.github/workflows/infra-publish-guard.yml
+    with:
+      validate_workflow: slides-validate-dev.yml
+
+  prepare:
+    name: '🏷️ Prepare release'
+    uses: ./.github/workflows/_release-prepare.yml
+    with:
+      project: slides
+      tier: B
+      previous_tag_pattern: 'slides-v*'
+      release_type: ${{ inputs.release_type }}
+      explicit_version: ${{ inputs.explicit_version }}
+      description: ${{ inputs.description }}
+      confirm: ${{ inputs.confirm }}
+      site_only: ${{ inputs.site_only }}
+
+  # ===========================================================================
+  # Stage 1: Build all PDFs
+  # ===========================================================================
+  build-pdfs:
+    name: '📄 Build PDFs'
+    needs: [guard]
+    if: inputs.confirm == 'PUBLISH'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v6
+
+      - name: 🔧 Install TeX Live + Inkscape + Poppler
+        run: |
+          # pdflatex + helvet (NimbusSans Helvetica clone) + courier —
+          # all standard PostScript fonts in texlive-fonts-recommended.
+          # See refactor commit 65c27263d8 for the xelatex→pdflatex move
+          # and why (silent-fallback rendering on Ubuntu broke slides
+          # PDFs on 2026-05-12).
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            texlive-latex-extra texlive-latex-recommended \
+            texlive-fonts-recommended lmodern \
+            inkscape poppler-utils
+
+      - name: 🐍 Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ vars.PYTHON_VERSION || '3.12' }}
+
+      - name: 📦 Install PPTX dependencies
+        run: pip install python-pptx Pillow
+
+      - name: 📄 Build All Slides
+        working-directory: slides
+        run: |
+          make svgs
+          for vol in $LIVE_VOLUMES; do
+            mkdir -p _build/$vol
+            for ch_dir in $vol/*_*/; do
+              tex_file=$(ls $ch_dir/*.tex 2>/dev/null | head -1)
+              [ -z "$tex_file" ] && continue
+              tex_name=$(basename "$tex_file" .tex)
+              cd "$ch_dir"
+              pdflatex -interaction=nonstopmode "$tex_name.tex" > /dev/null 2>&1 || true
+              pdflatex -interaction=nonstopmode "$tex_name.tex" > /dev/null 2>&1 || true
+              cd - > /dev/null
+              [ -f "$ch_dir/$tex_name.pdf" ] && cp "$ch_dir/$tex_name.pdf" "_build/$vol/"
+              rm -f $ch_dir/*.aux $ch_dir/*.nav $ch_dir/*.out $ch_dir/*.snm \
+                    $ch_dir/*.toc $ch_dir/*.vrb $ch_dir/*.fls $ch_dir/*.log \
+                    $ch_dir/$tex_name.pdf 2>/dev/null
+            done
+          done
+
+      # The build loop above tolerates per-deck pdflatex failures; this gate
+      # stops the publish before any upload, release, or deploy if a deck
+      # folder with a .tex has no PDF in _build/.
+      - name: 🔍 Verify every deck built a PDF
+        working-directory: slides
+        run: |
+          missing=()
+          for vol in $LIVE_VOLUMES; do
+            for ch_dir in $vol/*_*/; do
+              tex_file=$(ls $ch_dir/*.tex 2>/dev/null | head -1)
+              [ -z "$tex_file" ] && continue
+              tex_name=$(basename "$tex_file" .tex)
+              [ -f "_build/$vol/$tex_name.pdf" ] || missing+=("$vol/$tex_name.pdf")
+            done
+          done
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "❌ ${#missing[@]} deck(s) have no PDF:"
+            for m in "${missing[@]}"; do echo "   - $m"; done
+            exit 1
+          fi
+          echo "✅ Every deck folder with a .tex has its PDF"
+
+      - name: 📊 Convert PDFs to PPTX
+        working-directory: slides
+        run: |
+          # Speaker notes: pdf2pptx copies each slide's note into the PPTX
+          # notes pane when <deck>-notes.pdf sits beside <deck>.pdf. Decks on
+          # the current theme build notes; older decks skip without them.
+          for vol in $LIVE_VOLUMES; do
+            v=${vol#vol}
+            for ch_dir in $vol/*_*/; do
+              d=$(basename "$ch_dir")
+              [ -f "$ch_dir/$d.tex" ] || continue
+              make notes V=$v D=$d > /dev/null 2>&1 || true
+            done
+          done
+          echo "Converting PDFs to PowerPoint..."
+          for vol in $LIVE_VOLUMES; do
+            if ls _build/$vol/*.pdf 1>/dev/null 2>&1; then
+              python3 scripts/pdf2pptx.py _build/$vol/*.pdf --output-dir _build/$vol --dpi 300
+            fi
+          done
+          # 2026-11-23: the release now ships the notes too. <deck>-notes.pdf
+          # (instructor notes, with the gray "In class" cues) stays beside the
+          # deck; <deck>-student-notes.pdf (the same notes without the "In
+          # class" cues) is the public "Slides + notes" download. Both are built
+          # after pdf2pptx so the converter never mistakes them for decks.
+          for vol in $LIVE_VOLUMES; do
+            v=${vol#vol}
+            for ch_dir in $vol/*_*/; do
+              d=$(basename "$ch_dir")
+              [ -f "$ch_dir/$d.tex" ] || continue
+              make student-notes V=$v D=$d > /dev/null 2>&1 || true
+            done
+          done
+
+      # pdf2pptx runs per volume and the PDF gate above cannot see its
+      # failures; this gate stops the publish before the artifact upload
+      # and release if a deck folder with a .tex has no PPTX in _build/.
+      - name: 🔍 Verify every deck has a PPTX
+        working-directory: slides
+        run: |
+          missing=()
+          for vol in $LIVE_VOLUMES; do
+            for ch_dir in $vol/*_*/; do
+              tex_file=$(ls $ch_dir/*.tex 2>/dev/null | head -1)
+              [ -z "$tex_file" ] && continue
+              tex_name=$(basename "$tex_file" .tex)
+              [ -f "_build/$vol/$tex_name.pptx" ] || missing+=("$vol/$tex_name.pptx")
+            done
+          done
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "❌ ${#missing[@]} deck(s) have no PPTX:"
+            for m in "${missing[@]}"; do echo "   - $m"; done
+            exit 1
+          fi
+          echo "✅ Every deck folder with a .tex has its PPTX"
+
+      - name: 🔍 Verify every deck has both notes PDFs
+        working-directory: slides
+        run: |
+          missing=()
+          for vol in $LIVE_VOLUMES; do
+            for ch_dir in $vol/*_*/; do
+              d=$(basename "$ch_dir")
+              [ -f "$ch_dir/$d.tex" ] || continue
+              [ -f "_build/$vol/$d-notes.pdf" ] || missing+=("$vol/$d-notes.pdf")
+              [ -f "_build/$vol/$d-student-notes.pdf" ] || missing+=("$vol/$d-student-notes.pdf")
+            done
+          done
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "❌ ${#missing[@]} notes PDF(s) missing:"
+            for m in "${missing[@]}"; do echo "   - $m"; done
+            exit 1
+          fi
+          echo "✅ Every deck has instructor and student notes"
+
+      - name: 📦 Upload slide artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: all-slide-builds
+          path: slides/_build/
+
+  # ===========================================================================
+  # Stage 2: Create GitHub Release with PDFs
+  # ===========================================================================
+  create-release:
+    name: '🏷️ Create Release'
+    needs: build-pdfs
+    if: inputs.confirm == 'PUBLISH'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 📥 Download slide builds
+        uses: actions/download-artifact@v8
+        with:
+          name: all-slide-builds
+          path: builds/
+
+      - name: 📦 Package slides for release
+        run: |
+          cd builds
+
+          # Per-volume and combined archives for the live volumes only.
+          ALL_PDF=(); ALL_PPTX=(); ALL_NOTES=(); ALL_INST=()
+          for vol in $LIVE_VOLUMES; do
+            V="Vol${vol#vol}"
+            decks=(); notes=(); inst=()
+            for f in $vol/*.pdf; do
+              case "$f" in
+                *-student-notes.pdf) notes+=("$f") ;;
+                *-notes.pdf) inst+=("$f") ;;
+                *) decks+=("$f") ;;
+              esac
+            done
+            zip -r "../MLSysBook-Slides-${V}-PDF.zip" "${decks[@]}"
+            zip -r "../MLSysBook-Slides-${V}-PPTX.zip" $vol/*.pptx
+            zip -r "../MLSysBook-Slides-${V}-Notes.zip" "${notes[@]}"
+            zip -r "../MLSysBook-Slides-${V}-InstructorNotes.zip" "${inst[@]}"
+            ALL_PDF+=("${decks[@]}"); ALL_PPTX+=($vol/*.pptx)
+            ALL_NOTES+=("${notes[@]}"); ALL_INST+=("${inst[@]}")
+          done
+          zip -r ../MLSysBook-Slides-All-PDF.zip "${ALL_PDF[@]}"
+          zip -r ../MLSysBook-Slides-All-PPTX.zip "${ALL_PPTX[@]}"
+          zip -r ../MLSysBook-Slides-All-Notes.zip "${ALL_NOTES[@]}"
+          zip -r ../MLSysBook-Slides-All-InstructorNotes.zip "${ALL_INST[@]}"
+
+          # Per-deck files: GitHub Releases is a flat namespace, so vol1/00_course_overview.pdf
+          # and vol2/00_course_overview.pdf collide. Stage prefixed copies for upload.
+          mkdir -p ../release-flat
+          for vol in $LIVE_VOLUMES; do
+            for f in $vol/*.pdf $vol/*.pptx; do
+              [ -e "$f" ] || continue
+              cp "$f" "../release-flat/${vol}_$(basename "$f")"
+            done
+          done
+
+          cd ..
+
+          # TinyML courseware (fetched from tinyMLx/courseware repo)
+          git clone --depth 1 https://github.com/tinyMLx/courseware.git /tmp/tinyml-courseware
+          cd /tmp/tinyml-courseware/edX
+          zip -r /tmp/MLSysBook-TinyML-Slides.zip slides/
+          zip -r /tmp/MLSysBook-TinyML-Readings.zip readings/
+          zip -r /tmp/MLSysBook-TinyML-All.zip slides/ readings/ other/ README.md
+          cp /tmp/MLSysBook-TinyML-*.zip $GITHUB_WORKSPACE/
+          cd $GITHUB_WORKSPACE
+
+          echo "📦 Archives created:"
+          ls -lh MLSysBook-Slides-*.zip MLSysBook-TinyML-*.zip
+
+      # softprops/action-gh-release@v3 occasionally exits non-zero on a
+      # transient "update release asset metadata" 404 (the asset exists on
+      # the next refresh and the action's own log says "continuing...").
+      # All assets upload regardless. We mark the action continue-on-error
+      # and treat the next step — an explicit gh-CLI verification of the
+      # release state — as the authoritative pass/fail signal.
+      - name: 🏷️ Create or Update Release
+        id: release
+        continue-on-error: true
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: slides-latest
+          name: "Lecture Slides (Latest)"
+          body: |
+            ## ML Systems Lecture Slides
+
+            Lecture decks for the Machine Learning Systems textbook, with the slides site at https://mlsysbook.ai/slides/.
+
+            - **Volume I**, *Introduction to Machine Learning Systems*: one lecture per chapter, from the course overview to the conclusion, with the larger chapters in two parts.
+            - **Volume II**, *Scaling Machine Learning Systems*: one lecture per chapter.
+            - **TinyML**: the courseware from the HarvardX Professional Certificate in Tiny Machine Learning.
+
+            Every deck has speaker notes, class activities, and figures drawn from source.
+
+            ### PDF downloads
+            - **MLSysBook-Slides-All-PDF.zip**: Volumes I and II
+            - **MLSysBook-Slides-Vol1-PDF.zip**: Volume I
+            - **MLSysBook-Slides-Vol2-PDF.zip**: Volume II
+
+            ### Slides with notes
+            Each page shows one slide with its notes below: what the slide shows, the questions it asks with their answers, and common misconceptions.
+            - **MLSysBook-Slides-All-Notes.zip**: Volumes I and II
+            - **MLSysBook-Slides-Vol1-Notes.zip**: Volume I
+            - **MLSysBook-Slides-Vol2-Notes.zip**: Volume II
+            - **MLSysBook-Slides-All-InstructorNotes.zip**, **-Vol1-**, **-Vol2-**: the same notes plus the "In class" cues for running each activity
+
+            ### PowerPoint downloads
+            Each PowerPoint slide is an image of the PDF page, so the text is not editable. The notes pane holds the speaker notes, which appear in presenter view.
+            - **MLSysBook-Slides-All-PPTX.zip**: Volumes I and II
+            - **MLSysBook-Slides-Vol1-PPTX.zip**: Volume I
+            - **MLSysBook-Slides-Vol2-PPTX.zip**: Volume II
+
+            ### TinyML downloads (HarvardX on edX)
+            - **MLSysBook-TinyML-All.zip**: slides, readings, and supplementary material
+            - **MLSysBook-TinyML-Slides.zip**: slides only
+            - **MLSysBook-TinyML-Readings.zip**: readings only
+
+            The slides PDF, slides-with-notes PDF, instructor notes PDF, and PowerPoint file for each lecture are also attached below.
+
+            ### Source
+            - LaTeX source for all four volumes: [slides/](${{ github.server_url }}/${{ github.repository }}/tree/main/slides)
+            - TinyML courseware: [tinyMLx/courseware](https://github.com/tinyMLx/courseware/tree/master/edX)
+          draft: false
+          prerelease: false
+          files: |
+            MLSysBook-Slides-All-PDF.zip
+            MLSysBook-Slides-Vol1-PDF.zip
+            MLSysBook-Slides-Vol2-PDF.zip
+            MLSysBook-Slides-All-PPTX.zip
+            MLSysBook-Slides-Vol1-PPTX.zip
+            MLSysBook-Slides-Vol2-PPTX.zip
+            MLSysBook-Slides-All-Notes.zip
+            MLSysBook-Slides-Vol1-Notes.zip
+            MLSysBook-Slides-Vol2-Notes.zip
+            MLSysBook-Slides-All-InstructorNotes.zip
+            MLSysBook-Slides-Vol1-InstructorNotes.zip
+            MLSysBook-Slides-Vol2-InstructorNotes.zip
+            MLSysBook-TinyML-All.zip
+            MLSysBook-TinyML-Slides.zip
+            MLSysBook-TinyML-Readings.zip
+            release-flat/vol1_*.pdf
+            release-flat/vol2_*.pdf
+            release-flat/vol1_*.pptx
+            release-flat/vol2_*.pptx
+          make_latest: true
+
+      - name: ✅ Verify Release has required archives
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          # The top-level archives for the live volumes are the authoritative set. If each of
+          # these is present, the release is correct regardless of how many
+          # individual per-deck files attached or whether the action exited
+          # non-zero on a transient metadata-update 404.
+          REQUIRED=(
+            MLSysBook-Slides-All-PDF.zip
+            MLSysBook-Slides-Vol1-PDF.zip
+            MLSysBook-Slides-Vol2-PDF.zip
+            MLSysBook-Slides-All-PPTX.zip
+            MLSysBook-Slides-Vol1-PPTX.zip
+            MLSysBook-Slides-Vol2-PPTX.zip
+            MLSysBook-Slides-All-Notes.zip
+            MLSysBook-Slides-Vol1-Notes.zip
+            MLSysBook-Slides-Vol2-Notes.zip
+            MLSysBook-Slides-All-InstructorNotes.zip
+            MLSysBook-Slides-Vol1-InstructorNotes.zip
+            MLSysBook-Slides-Vol2-InstructorNotes.zip
+            MLSysBook-TinyML-All.zip
+            MLSysBook-TinyML-Slides.zip
+            MLSysBook-TinyML-Readings.zip
+          )
+
+          ASSETS=$(gh release view slides-latest \
+            --repo ${{ github.repository }} \
+            --json assets --jq '.assets[].name')
+
+          TOTAL=$(echo "$ASSETS" | wc -l | tr -d ' ')
+          echo "Release slides-latest has $TOTAL assets."
+
+          MISSING=()
+          for f in "${REQUIRED[@]}"; do
+            echo "$ASSETS" | grep -Fxq "$f" || MISSING+=("$f")
+          done
+
+          if [ ${#MISSING[@]} -gt 0 ]; then
+            echo "❌ Required archives missing from slides-latest release:"
+            for m in "${MISSING[@]}"; do echo "   - $m"; done
+            exit 1
+          fi
+
+          if [ "${{ steps.release.outcome }}" = "failure" ]; then
+            echo "🟡 softprops/action-gh-release exited non-zero, but all required"
+            echo "   archives verified present — treating as transient and passing."
+          fi
+
+          echo "✅ Release verified: all ${#REQUIRED[@]} required archives present."
+
+  # ===========================================================================
+  # Stage 3: Deploy Quarto portal
+  # ===========================================================================
+  deploy-portal:
+    name: '🌐 Deploy Portal'
+    needs: [guard, prepare, build-pdfs]   # never deploy a portal whose deck links would 404
+    if: inputs.confirm == 'PUBLISH'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: gh-pages-deploy
+      cancel-in-progress: false
+
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v6
+
+      - name: 🐍 Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ vars.PYTHON_VERSION || '3.12' }}
+
+      - name: 📦 Install generator dependencies
+        run: pip install pyyaml
+
+      - name: 🔧 Setup Quarto
+        uses: quarto-dev/quarto-actions/setup@v2
+
+      - name: 🔨 Build Slides Portal
+        working-directory: slides
+        run: quarto render
+
+      - name: ✂️ Drop unreleased volume pages
+        run: |
+          # The portal renders every volume page; the live site keeps only the
+          # live volumes. Links to the dropped pages are hidden by the release gate.
+          for vol in vol1 vol2 vol3 vol4; do
+            case " $LIVE_VOLUMES " in *" $vol "*) continue ;; esac
+            rm -rf "slides/_build/$vol.html" "slides/_build/$vol"
+            echo "   dropped $vol"
+          done
+          # Keep the sitemap and search index from listing the dropped pages.
+          python3 - <<'PY'
+          import json, pathlib, re
+          build = pathlib.Path("slides/_build")
+          def shipped(url):
+              path = re.sub(r"^https?://[^/]+/slides/", "", url).split("#")[0] or "index.html"
+              return (build / path).exists()
+          sitemap = build / "sitemap.xml"
+          if sitemap.exists():
+              text = sitemap.read_text()
+              kept = re.sub(r"\s*<url>\s*<loc>([^<]*)</loc>.*?</url>",
+                            lambda m: m.group(0) if shipped(m.group(1)) else "", text, flags=re.S)
+              sitemap.write_text(kept)
+          search = build / "search.json"
+          if search.exists():
+              entries = json.loads(search.read_text())
+              search.write_text(json.dumps([e for e in entries if shipped(e.get("href", ""))]))
+          PY
+
+      - name: 🔍 Validate build
+        run: |
+          if [ ! -f "slides/_build/index.html" ]; then
+            echo "❌ Build failed"
+            exit 1
+          fi
+          echo "✅ Portal built: $(find slides/_build -name '*.html' | wc -l) pages"
+          touch slides/_build/.nojekyll
+
+      - name: 📦 Emit release manifest
+        env:
+          NEW_RELEASE_ID: ${{ needs.prepare.outputs.new_release_id }}
+        run: |
+          set -euo pipefail
+          RELEASE_HASH=$(python3 scripts/version/release.py compute-hash \
+            --paths slides \
+            --exclude '_build' '__pycache__' '*.pyc' '.DS_Store' '.quarto')
+          echo "📦 Release: slides v${NEW_RELEASE_ID} (hash ${RELEASE_HASH:0:12})"
+          python3 scripts/version/release.py emit-manifest \
+            --output slides/_build/release-manifest.json \
+            --project slides \
+            --tier B \
+            --release-id "$NEW_RELEASE_ID" \
+            --release-hash "$RELEASE_HASH"
+
+      - name: 🚀 Deploy to GitHub Pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./slides/_build
+          destination_dir: slides
+          publish_branch: gh-pages
+          keep_files: true
+          commit_message: '📊 Deploy Slides live - ${{ github.sha }}'
+
+  # ===========================================================================
+  # Stage 4: Tag the versioned release (unified versioning convention)
+  # ===========================================================================
+  create-tag:
+    name: '🏷️ Create Tag & Release'
+    needs: [deploy-portal, prepare]
+    if: needs.deploy-portal.result == 'success' && inputs.site_only != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: 🏷️ Create and push tag
+        env:
+          NEW_TAG: ${{ needs.prepare.outputs.new_tag }}
+          DESCRIPTION: ${{ inputs.description }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -a "$NEW_TAG" -m "Slides $NEW_TAG: $DESCRIPTION"
+          git push origin "$NEW_TAG"
+      - name: 📦 Create GitHub Release (draft)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEW_TAG: ${{ needs.prepare.outputs.new_tag }}
+          NEW_RELEASE_ID: ${{ needs.prepare.outputs.new_release_id }}
+          DESCRIPTION: ${{ inputs.description }}
+        run: |
+          gh release create "$NEW_TAG" \
+            --title "Slides v${NEW_RELEASE_ID}: ${DESCRIPTION}" \
+            --notes "${DESCRIPTION}" \
+            --draft

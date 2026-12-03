@@ -21,6 +21,7 @@ WHAT WE TEST:
 
 import pytest
 import numpy as np
+rng = np.random.default_rng(7)
 import sys
 from pathlib import Path
 
@@ -61,8 +62,8 @@ class TestKVCacheBasics:
 
         # Store some K,V pairs (cache expects one token at a time during generation)
         layer_idx = 0
-        K = Tensor(np.random.randn(1, 4, 1, 16))  # (batch, heads, 1, dim) - one new token
-        V = Tensor(np.random.randn(1, 4, 1, 16))
+        K = Tensor(rng.standard_normal((1, 4, 1, 16)))  # (batch, heads, 1, dim) - one new token
+        V = Tensor(rng.standard_normal((1, 4, 1, 16)))
 
         cache.update(layer_idx, K, V)
         cache.advance()  # Must advance after update to make values retrievable
@@ -178,3 +179,29 @@ class TestKVCacheAdvanced:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+@pytest.mark.parametrize('dimension', range(5))
+def test_cache_rejects_nonpositive_dimensions(dimension):
+    dimensions = [1, 4, 1, 2, 8]
+    dimensions[dimension] = 0
+    with pytest.raises(ValueError, match='positive integer'):
+        KVCache(*dimensions)
+
+
+def test_invalid_update_is_atomic_and_does_not_broadcast():
+    cache = KVCache(2, 2, 2, 2, 4)
+    key = Tensor(np.ones((2, 2, 1, 4)))
+    bad_value = Tensor(np.ones((1, 2, 1, 4)))
+    with pytest.raises(ValueError, match='shape'):
+        cache.update(0, key, bad_value)
+    assert not np.any(cache.caches[0][0].data)
+    with pytest.raises(ValueError, match='layer index'):
+        cache.update(-1, key, key)
+    with pytest.raises(ValueError, match='layer index'):
+        cache.get(-1)
+    cache.advance()
+    cache.advance()
+    with pytest.raises(ValueError, match='full'):
+        cache.advance()
+    assert cache.seq_pos == 2

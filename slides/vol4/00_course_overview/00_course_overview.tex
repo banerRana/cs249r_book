@@ -1,0 +1,806 @@
+% =============================================================================
+% Lecture 0: Course Overview
+% Physical AI: Machine Learning Systems That Sense and Act (Volume IV)
+% =============================================================================
+% The first day of class and the hook for the whole course: what is happening
+% in the world (driverless fleets, factory and warehouse robots, models that
+% emit robot actions), what physical AI is, what students will be able to do,
+% and how the course runs. Lecture 0 owns no concepts and teaches no mechanism.
+% Lecture 1 owns the causal boundary, the stopping budget and crossover speed,
+% the scope test, the history, the machine classes, the five levels, the four
+% laws, and the record chain; this deck names each at most once, as a promise.
+%
+% Running case: the warehouse mobile manipulator (the running machine), shown
+% as a real machine of its class by an ER-FLEX (MiR250 base, UR16e arm).
+%
+% Build: make deck V=4 D=00_course_overview   (figures: images/make_figs.py)
+% =============================================================================
+
+\documentclass[aspectratio=169, 12pt]{beamer}
+\usepackage{../../assets/beamerthememlsys}
+\mlsyssetup{
+  volume={Volume IV},
+  chapter={Lecture 0},
+  chaptertitle={Course Overview},
+  logo={../../assets/img/logo-mlsysbook.png},
+  instlogo={../../assets/img/logo-harvard.png},
+  dividerstack,
+}
+\usepackage[T1]{fontenc}
+\usepackage[scaled=0.9]{helvet}
+\usepackage{courier}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage{booktabs,amsmath}
+\graphicspath{{images/}}
+\setcounter{mlsystotalsections}{5}
+
+\title{Physical AI}
+\author{Vijay Janapa Reddi}
+\institute{Harvard University}
+\date{}
+
+% A large answer choice for predict and vote slides
+\newcommand{\choice}[2]{\textbf{\textcolor{mlsysaccent}{#1}}\enspace #2}
+% Volume IV roles (volumes/vol4/palette.md)
+\definecolor{plantcol}{HTML}{334155}
+\definecolor{nervecol}{HTML}{059669}
+\definecolor{conseq}{HTML}{DC2626}
+\definecolor{brainnavy}{HTML}{1F407A}
+
+\newcommand{\tk}[2]{\begin{minipage}[c]{1.5cm}\centering\safeimg[width=1.5cm,height=0.85cm,keepaspectratio]{#1}\end{minipage}\hspace{0.3cm}\begin{minipage}[c]{0.8\textwidth}\raggedright\small #2\end{minipage}}
+
+\begin{document}
+
+% =============================================================================
+% TITLE
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{1 min}{Core}%
+  This opening lecture establishes why physical AI warrants a full semester. It traces where learned machines already work among people, what separates them from fenced robots, what engineering skills you will build, and how the eighteen lectures fit together. Representing the warehouse mobile manipulator class followed throughout the term is an ER-FLEX mobile manipulator, pairing a wheeled base with a robot arm. This lecture introduces no technical mechanisms; Lecture 1 begins the formal material.
+
+  \notecue{Teach}{The full deck runs about 71 minutes. Teaching only the Core slides forms a complete path of about 57 minutes.}
+
+  \notecue{Next}{Section 1 opens by asking why physical AI commands a full semester now, starting from present-day deployment evidence.}
+}
+\mlsystitle{Physical AI}{Learned models now move machines that work among people, and motion cannot be taken back. The course teaches how to build such a machine so that every action is timed, checked, and allowed on evidence.}{erflex-mobile-manipulator.jpg}
+
+% =============================================================================
+% SECTION 1: WHY NOW
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Before studying how to engineer a learned machine, Section 1 grounds the course in working deployments rather than hypothetical prototypes. Against a large baseline of programmed factory robots behind safety fences, commercial driverless fleets on public roads and learned routing in warehouses show that learned machines already operate among people, while pretrained action models show that web-scale models now propose robot motion directly.
+
+  \notecue{Next}{Begin with road vehicles by estimating how many driverless miles one commercial fleet logged in a single year.}
+}
+\mlsysdivider{Why does physical AI deserve a semester now?}{The Causal Boundary, \S1.2 and \S1.3}
+\section{Why Now}
+
+\begin{frame}{How far did driverless cars go in one year?}
+  \mlsysactivity{Predict}{3 min}
+  \begin{columns}[c]
+    \begin{column}{0.48\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.1cm,keepaspectratio]{waymo-jaguar-sf.jpg}\\[0.05cm]
+      {\footnotesize A Waymo car in San Francisco, 2023, with no one in the driver's seat}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \small Waymo publishes the miles its cars drive with no human driver. How many from July 2025 to June 2026?\\[0.3cm]
+      \large
+      \choice{A}{1.75 million}\\[0.1cm]
+      \choice{B}{17.5 million}\\[0.1cm]
+      \alt<2->{\colorbox{mlsysaccent!15}{\choice{C}{175 million}}}{\choice{C}{175 million}}\\[0.1cm]
+      \choice{D}{1.75 billion}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: Dllu, CC BY 4.0, Wikimedia Commons. Miles: Waymo Safety Impact Data Hub, rider-only releases, via MLSysIM; difference computed.}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  Commercial fleets give the clearest measure of how far driverless operation has moved beyond demonstrations. Waymo operates driverless taxis, or robotaxis, on public streets in San Francisco with no human in the driver's seat, publishing this travel as rider-only miles. Waymo's published figures are recorded in MLSysIM, the textbook's modeling framework and data registry. The four choices span four orders of magnitude, from 1.75 million to 1.75 billion miles between July 2025 and June 2026. Before reading on, choose the annual total.
+
+  \notecue{Check}{The answer is C, 175.4 million rider-only miles in twelve months, or roughly 480,000 miles per day. That difference is computed from Waymo's unrounded June 2025 and June 2026 cumulative releases (rounded individually to 96.0 million and 271.3 million) before rounding the result. Choice C holds because commercial fleets run across multiple cities. A tempting answer is A or B, reflecting a small single-city pilot.}
+
+  \notecue{Watch for}{Driverless vehicles are no longer research demonstrations; commercial fleets already run hundreds of thousands of miles per day.}
+
+  \notecue{Teach}{Take an individual vote before revealing C, then let pairs discuss and vote again.}
+
+  \notecue{Next}{Trace how steeply those rider-only miles grew across two years of public releases.}
+}
+\end{frame}
+
+\begin{frame}{Waymo's driverless miles grew twelvefold in two years}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=5.4cm,keepaspectratio]{waymo_miles_step}{2}
+  \mlsyscredit{Waymo Safety Impact Data Hub (waymo.com/safety/impact), cumulative rider-only miles by release, June 2024 to June 2026; derived.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  That annual total did not come from steady pilot service; it reflects rapid fleet growth. Across Waymo's public releases of cumulative rider-only miles, the total climbs from 22.2 million in June 2024 to 271.3 million in June 2026, a 12.2-fold increase in two years. Highlighting the final twelve months isolates the 175 million miles from the opening prediction. Every one of those miles required the vehicle to detect pedestrians and cross traffic and stop in time without a human backup behind the wheel.
+
+  \notecue{Watch for}{Mileage measures operational exposure, meaning how much field operation a fleet has accumulated on public roads, rather than proven safety. Whether accumulated miles show that a fleet is safe enough is a separate statistical question addressed in Lecture 7.}
+
+  \notecue{Next}{With commercial fleets operating at this scale, turn to the central question organizing the course.}
+}
+\end{frame}
+
+\begin{frame}{What does it take to let a learned model move a machine?}
+  \begin{columns}[c]
+    \begin{column}{0.64\textwidth}
+      \small
+      Today you will see
+      \begin{itemize}\setlength{\itemsep}{0.12cm}
+        \item where learned machines already work among people;
+        \item what makes a machine physical AI, and why it is hard to build;
+        \item what you will be able to do by the end of the course;
+        \item how the eighteen lectures fit together.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.33\textwidth}
+      \centering
+      \safeimg[width=\textwidth,height=4.2cm,keepaspectratio]{erflex-mobile-manipulator.jpg}
+    \end{column}
+  \end{columns}
+  \vspace{0.1cm}
+  {\footnotesize\textcolor{midgray}{Thread: irreversibility at the causal boundary. Record: none yet; Lecture 1 shows the chain.}}
+  \mlsyscredit{Photo: ER-FLEX mobile manipulator (MiR250 base, UR16e arm), Auledas, CC BY 4.0, Wikimedia Commons.}
+  \note{%
+  \mlsysnotemeta{1.5 min}{Core}%
+  That commercial scale leads directly to the question on the slide, asking what it takes to let a learned model move a physical machine safely among people. Four segments carry today's overview from present deployments to what defines physical AI, what you will build, and how the course runs. Every lecture follows the same thread, irreversibility at the causal boundary, meaning the point where a command becomes physical motion that cannot be undone. Lecture 1 states the four organizing laws that follow and introduces the chain of engineering records built across the semester. Beside the outline, the ER-FLEX mobile manipulator, pairing a MiR250 base with a UR16e arm, represents the warehouse mobile manipulator class followed all term.
+
+  \notecue{Next}{Road vehicles are only part of the picture; look next at the global scale of industrial robots already operating in factories.}
+}
+\end{frame}
+
+\begin{frame}{Factories worldwide run 4.66 million industrial robots}
+  \begin{columns}[c]
+    \begin{column}{0.54\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{kuka-spot-welding-line.jpg}\\[0.05cm]
+      {\footnotesize KUKA robots spot-weld car bodies, BMW Leipzig}
+    \end{column}
+    \begin{column}{0.43\textwidth}
+      \centering
+      {\fontsize{40}{44}\selectfont\bfseries\textcolor{mlsysaccent}{4.66}}\\[0.1cm]
+      {\small million robots in operation, 2024}\\[0.5cm]
+      {\fontsize{24}{28}\selectfont\bfseries\textcolor{plantcol}{542,000}}\\[0.1cm]
+      {\small installed in 2024, more than twice as many as ten years earlier}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{International Federation of Robotics, World Robotics 2025 press release, 25 September 2025 (ifr.org). Photo: BMW Werk Leipzig, CC BY-SA 2.0 de, Wikimedia Commons.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Factories already deploy robots at far larger numbers than road fleets. According to the World Robotics 2025 report from the International Federation of Robotics (IFR), 4.66 million industrial robots operated worldwide in 2024, and factories installed 542,000 new units that year, more than twice the annual rate a decade earlier. Industrial spot-welding arms built by KUKA on a car-body assembly line at the BMW Leipzig automotive plant show how classic factory automation works. Those arms repeat pre-programmed motion paths while people stay outside a fenced perimeter, and opening the safety-interlocked door cuts power to the actuators, the motors that move the arms.
+
+  \notecue{Watch for}{Most of these 4.66 million factory robots run no learned model; they replay engineered paths. The subject of this course begins when a learned model selects the motion itself, as the next two slides illustrate.}
+
+  \notecue{Next}{See how large warehouse fleets are moving from fixed routing rules to learned coordination at million-robot scale.}
+}
+\end{frame}
+
+\begin{frame}{Amazon reported its millionth warehouse robot in 2025}
+  \begin{columns}[c]
+    \begin{column}{0.54\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{amazon-drive-unit.jpg}\\[0.05cm]
+      {\footnotesize An Amazon drive unit at a fulfillment center in England}
+    \end{column}
+    \begin{column}{0.43\textwidth}
+      \centering
+      {\fontsize{36}{40}\selectfont\bfseries\textcolor{mlsysaccent}{1,000,000}}\\[0.1cm]
+      {\small robots in Amazon's network}\\[0.5cm]
+      \raggedright\small A generative AI model, DeepFleet, now plans how the fleet moves. Amazon expects 10\% less robot travel time.
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Amazon, ``Amazon launches a new AI foundation model to power its robotic fleet and deploys its 1 millionth robot,'' aboutamazon.com, July 2025. Photo: Auledas, CC BY 4.0, Wikimedia Commons.}
+  \note{%
+  \mlsysnotemeta{2 min}{Optional}%
+  Warehouses show where learned models are beginning to replace fixed rules at fleet scale. In July 2025, Amazon reported deploying its one-millionth warehouse robot at a fulfillment center in Japan. The photograph shows a wheeled drive unit that carries inventory pods to workers. Alongside that milestone, the company announced DeepFleet, a generative AI foundation model, meaning a large model trained on broad data, that coordinates fleet routing across its network. When a learned model replaces fixed routing rules across thousands of moving units, no engineer can inspect every route in advance, yet every unit must still stop reliably for people and neighboring robots.
+
+  \notecue{Watch for}{Amazon's 10\% travel-time reduction is an unmeasured company projection rather than a published empirical, or observation-based, measurement. The 1,000,000 figure counts total fleet units and does not mean every drive unit runs a learned motion controller on the robot itself.}
+
+  \notecue{Teach}{In a 50-minute class, skip this slide and mention Amazon's one-million warehouse robot figure briefly on the industrial-robots slide.}
+
+  \notecue{Next}{Move from fleet-level routing to models trained on broad web data that emit physical robot actions directly.}
+}
+\end{frame}
+
+\begin{frame}{Since 2023, models pretrained on web data emit robot actions}
+  \begin{columns}[c]
+    \begin{column}{0.60\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.6cm,keepaspectratio]{aloha2-fleet.jpg}\\[0.05cm]
+      {\footnotesize A fleet of ALOHA 2 two-arm workcells, Google DeepMind, 2024}
+    \end{column}
+    \begin{column}{0.37\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.6cm,keepaspectratio]{unitree-g1.jpg}\\[0.05cm]
+      {\footnotesize A Unitree G1 humanoid}
+    \end{column}
+  \end{columns}
+  \vspace{0.2cm}
+  {\centering\small The kind of model that writes text now proposes motion for arms, bases, and humanoids.\par}
+  \mlsyscredit{Photos: ALOHA 2 Team, arXiv:2405.02292, figure 1 (top); Sayanesy, CC0, Wikimedia Commons. Claim: The Causal Boundary, \S1.2.}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  Beyond fenced arms and warehouse routing, learned models now generate robot motion directly. Between 2023 and 2025, research groups showed that pretrained models, meaning models first trained on broad data such as web images and text, can be fine-tuned, or adapted, into vision-language-action models that emit motion commands. Teams collect two-arm demonstrations on platforms like Google DeepMind's 2024 ALOHA 2 teleoperation workcells, robot stations where operators remotely guide arms, while vision-language-action models target bodies ranging from stationary arms to humanoids like the Unitree G1. When a text model is uncertain, it writes a plausible sentence; when an arm emits a merely plausible motion, it can strike a fixture or a person.
+
+  \notecue{Watch for}{High scores on offline image or text tests do not guarantee fast enough execution on a robot's onboard processor. Lecture 3 tests that limit through hardware latency measurements, timing how long onboard hardware takes to compute each action. Lecture 1 traces how learned outputs moved from perception, meaning interpreting sensor readings, down to motors over sixty years.}
+
+  \notecue{Next}{Put that contrast to the test across four real machines you might work beside.}
+}
+\end{frame}
+
+\begin{frame}{Which machine would you work beside, and why?}
+  \mlsysactivity{Discuss}{3 min}
+  \begin{columns}[b]
+    \begin{column}{0.24\textwidth}
+      \centering\safeimg[width=\textwidth,height=2.4cm,keepaspectratio]{amazon-drive-unit.jpg}\\[0.05cm]
+      {\Large\choice{A}{}}
+    \end{column}
+    \begin{column}{0.24\textwidth}
+      \centering\safeimg[width=\textwidth,height=2.4cm,keepaspectratio]{waymo-jaguar-sf.jpg}\\[0.05cm]
+      {\Large\choice{B}{}}
+    \end{column}
+    \begin{column}{0.24\textwidth}
+      \centering\safeimg[width=\textwidth,height=2.4cm,keepaspectratio]{erflex-mobile-manipulator.jpg}\\[0.05cm]
+      {\Large\choice{C}{}}
+    \end{column}
+    \begin{column}{0.24\textwidth}
+      \centering\safeimg[width=\textwidth,height=2.4cm,keepaspectratio]{unitree-g1.jpg}\\[0.05cm]
+      {\Large\choice{D}{}}
+    \end{column}
+  \end{columns}
+  \vspace{0.35cm}
+  {\centering\small With a neighbor, write the one thing you would want to know before standing next to it.\par}
+  \mlsyscredit{Photos (Wikimedia Commons): Auledas, CC BY 4.0 (drive unit, ER-FLEX); Dllu, CC BY 4.0 (Waymo); Sayanesy, CC0 (Unitree G1).}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  Seeing learned models move real machines puts engineering trust to an immediate test. Before reading on, choose one of the four machines, a warehouse drive unit (A), a driverless car (B), a mobile manipulator (C), or a humanoid (D), and write down the single engineering fact you would demand before standing next to it.
+
+  \notecue{Check}{There is no single right machine. Any machine you pick leads to four categories of engineering questions rather than one isolated metric. Those questions sort into physical limits and stopping time, training data and testing evidence, live mechanisms that can overrule the model, and operational authorization and expiration. Together, those four categories correspond directly to Parts I through IV of the course.}
+
+  \notecue{Teach}{Give pairs two minutes to pick one machine and write one question, then collect six to eight questions on the board and keep that list for the closing synthesis.}
+
+  \notecue{Next}{Section 1 showed that learned machines already run at commercial scale and raise these four question groups; Section 2 next defines physical AI and explains why shared space changes engineering.}
+}
+\end{frame}
+
+% =============================================================================
+% SECTION 2: THE SUBJECT
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  The questions raised by working beside those machines point directly to what Section 2 answers, namely what separates physical AI from fenced industrial robots and why letting a learned model move physical mass demands coupled hardware, software, and timing subsystems.
+
+  \notecue{Next}{Start by contrasting a fenced robotic work area with an open warehouse aisle shared with workers.}
+}
+\mlsysdivider{What is physical AI, and why is it hard to build?}{The Causal Boundary, \S1.1 and \S1.3}
+\section{The Subject}
+
+\begin{frame}{Fenced robots replay motion; learned machines share space}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.9cm,keepaspectratio]{robot-cell-fence.jpg}\\[0.05cm]
+      {\footnotesize A fenced robotic work area. Motion is programmed in advance; people stay outside.}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.9cm,keepaspectratio]{warehouse-aisle-racks.jpg}\\[0.05cm]
+      {\footnotesize A warehouse aisle. A learned model chooses each motion; people walk the same floor.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photos: PEO ACWA (robotic operating area, Pueblo plant), CC BY 2.0; W.carter (IKEA Torp warehouse aisle), CC0; Wikimedia Commons.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  A steel fence solves robot safety by exclusion, whereas sharing a floor with people removes that barrier. Inside a fenced work area, industrial arms repeat motions programmed in advance while physical barriers keep people outside their reach. Down an open aisle, by contrast, a warehouse mobile manipulator shares the floor with workers while a learned model selects motions that no engineer scripted beforehand. A machine belongs to physical AI when a learned model's output moves physical mass without a person approving every command. Internal stopping checks and operational evidence must then replace the fence.
+
+  \notecue{Watch for}{Being a robot does not make a machine physical AI. The fenced cell holds industrial robots with no learned authority over their motion; Lecture 1 establishes the exact three-part scope test that decides which machines belong to physical AI.}
+
+  \notecue{Next}{Break a shared-space mobile manipulator into its three functional subsystems, the body, the brain, and the nervous system.}
+}
+\end{frame}
+
+\begin{frame}{A learned machine has a body, a brain, and a nervous system}
+  \begin{columns}[c]
+    \begin{column}{0.36\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.0cm,keepaspectratio]{erflex-mobile-manipulator.jpg}
+    \end{column}
+    \begin{column}{0.61\textwidth}
+      \begin{mlsyscard}{plantcol}\footnotesize
+        \textbf{Body}: a MiR250 base, 94 kg, rated for 250 kg; a UR16e arm, 6 joints, 16 kg payload, 900 mm reach.
+      \end{mlsyscard}\par\vspace{0.08cm}
+      \begin{mlsyscard}{brainnavy}\footnotesize
+        \textbf{Brain}: learned models that see the scene and propose the next motion.
+      \end{mlsyscard}\par\vspace{0.08cm}
+      \begin{mlsyscard}{nervecol}\footnotesize
+        \textbf{Nervous system}: the paths that carry, check, and can refuse each command; the base has two safety laser scanners.
+      \end{mlsyscard}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Datasheets: Universal Robots, UR16e; Mobile Industrial Robots, MiR250 specifications (2025-04-14). Photo: ER-FLEX, Auledas, CC BY 4.0, Wikimedia Commons.}
+  \note{%
+  \mlsysnotemeta{3.5 min}{Core}%
+  Replacing a fence splits the machine into three subsystems, illustrated by the ER-FLEX mobile manipulator's two commercial units. Its Mobile Industrial Robots MiR250 base weighs 94 kg, is rated for a 250 kg payload, and uses two SICK safety laser scanners, industrial laser sensors that detect obstacles to halt the base, plus two distance-measuring depth cameras. Above it sits a six-joint Universal Robots UR16e arm rated for a 16 kg payload and 900 mm reach. Part I studies each role in turn. The Body delivers force and motion in Lecture 2, the Brain holds learned models proposing actions in Lecture 3, and the Nervous System carries, checks, and can refuse commands before energizing motors in Lecture 4. Software-only machine learning addresses only the Brain.
+
+  \notecue{Watch for}{These datasheet numbers describe the commercial ER-FLEX, which ships with conventional navigation rather than a learned policy, a trained model mapping sensor readings to proposed actions. The course's warehouse mobile manipulator receives its own specification card in Lecture 1.}
+
+  \notecue{Next}{Trace every step between spotting a worker in that aisle and bringing the wheels to rest.}
+}
+\end{frame}
+
+\begin{frame}{What must happen before the wheels stop?}
+  \mlsysactivity{Discuss}{3 min}
+  \begin{columns}[c]
+    \begin{column}{0.36\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.0cm,keepaspectratio]{warehouse-aisle-racks.jpg}
+    \end{column}
+    \begin{column}{0.61\textwidth}
+      \normalsize A loaded base drives down this aisle. A person steps out at the far rack end.\\[0.35cm]
+      With a neighbor, list every step from light reaching the camera to the base standing still.\\[0.35cm]
+      \small\textcolor{midgray}{Keep your list. The course puts a distance on each step.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: W.carter, CC0, Wikimedia Commons.}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  Body, brain, and nervous system must act in sequence before the wheels stop. Picture a loaded base in this aisle as a worker steps out at the far rack end. Before reading on, list every step from light hitting the camera to standing still.
+
+  \notecue{Check}{A complete chain captures an image (exposing the camera and reading its pixels) and copies it to memory so perception detects the worker. A policy or motion planner proposes a new motion, the permission check evaluates it, and the internal communication bus commands the wheel motor drives, followed by brake onset (when braking force begins) and physical deceleration to rest. A tempting oversight is stopping at detection; the base keeps moving through capture, model inference, and braking.}
+
+  \notecue{Watch for}{No timings are assigned yet. Lecture 1 turns this chain into a stopping-distance budget pricing each delay in milliseconds and millimeters; Lecture 8 measures the front-end sensing stages.}
+
+  \notecue{Teach}{Give pairs two minutes to list steps, then build a combined board list without numbers. Hold exact timings for Lecture 1.}
+
+  \notecue{Next}{Meet the three disciplines that combine to build and verify such a machine.}
+}
+\end{frame}
+
+\begin{frame}{Three kinds of engineers build these machines}
+  \begin{columns}[T]
+    \begin{column}{0.32\textwidth}
+      \centering\safeimg[width=\textwidth,height=2.3cm,keepaspectratio]{aloha2-fleet.jpg}\\[0.08cm]
+      {\small\textbf{Machine learning}}\\[0.03cm]
+      {\footnotesize starts from the model and learns the mechanics and timing}
+    \end{column}
+    \begin{column}{0.32\textwidth}
+      \centering\safeimg[width=\textwidth,height=2.3cm,keepaspectratio]{jetson-agx-orin.png}\\[0.08cm]
+      {\small\textbf{Embedded systems}}\\[0.03cm]
+      {\footnotesize starts from a deadline and learns how data shape the workload}
+    \end{column}
+    \begin{column}{0.32\textwidth}
+      \centering\safeimg[width=\textwidth,height=2.3cm,keepaspectratio]{bldc-stator-winding.jpg}\\[0.08cm]
+      {\small\textbf{Robotics and control}}\\[0.03cm]
+      {\footnotesize starts from the plant and learns what a learned proposer changes}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Reader Guide, ``Learning across disciplinary boundaries.'' Photos: ALOHA 2 Team, arXiv:2405.02292; Auledas, CC BY 4.0 (Jetson AGX Orin); Medvedev, CC BY-SA 3.0 (BLDC stator); Wikimedia Commons.}
+  \note{%
+  \mlsysnotemeta{3 min}{Optional}%
+  No discipline owns that camera-to-brake chain, so engineers enter physical AI from three complementary backgrounds, represented by an ALOHA 2 demonstration fleet, an NVIDIA Jetson AGX Orin onboard computer module, and brushless direct-current (BLDC) motor stator windings, the stationary copper coils inside an electric motor. Machine learning engineers start from the policy and learn the mechanics and timing that constrain it. Embedded systems engineers start from hard real-time deadlines, timing limits that cannot be missed, and learn how data and policies shape workloads. Robotics and control engineers start from the plant, meaning the physical machine being controlled, and its dynamics, and learn what changes when a learned proposer supplies target motions. A learned proposer is a trained model that suggests candidate actions. Building a real machine requires all three perspectives.
+
+  \notecue{Watch for}{Every background meets unfamiliar foundations in one part of the course. The book's appendices on machine learning, control, and systems supply the missing vocabulary.}
+
+  \notecue{Teach}{In a 50-minute class, skip this slide and take a quick show of hands by background on the learning-outcomes slide.}
+
+  \notecue{Next}{With physical AI defined across its subsystems and disciplines, Section 3 turns to what you will learn to build.}
+}
+\end{frame}
+
+% =============================================================================
+% SECTION 3: WHAT YOU WILL DO
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Knowing what a physical AI machine is made of and why its camera-to-brake chain spans multiple disciplines raises a practical question about what skills this course delivers. Section 3 states what you will be able to design, calculate, and defend by the end of the term, and previews the real-world systems that anchor those skills.
+
+  \notecue{Next}{Review the five capabilities you will build across the semester.}
+}
+\mlsysdivider{What will you be able to do by the end?}{Reader Guide; The Causal Boundary, \S1.11}
+\section{What You Will Do}
+
+\newcommand{\outcome}[2]{\begin{minipage}[c]{1.8cm}\centering\safeimg[width=1.8cm,height=0.95cm,keepaspectratio]{#1}\end{minipage}\hspace{0.3cm}\begin{minipage}[c]{0.78\textwidth}\raggedright\small #2\end{minipage}}
+
+\begin{frame}{By the end of the course, you will be able to}
+  \outcome{erflex-mobile-manipulator.jpg}{predict the physical response when a learned proposal is wrong, late, or silent;}\\[0.16cm]
+  \outcome{warehouse-aisle-racks.jpg}{size the time and distance budgets that bound that response;}\\[0.16cm]
+  \outcome{aloha2-fleet.jpg}{state what a dataset, training run, and test campaign do and do not support;}\\[0.16cm]
+  \outcome{pilz-safety-controller.jpg}{design the permission path that admits, corrects, or refuses live proposals;}\\[0.16cm]
+  \outcome{waymo-jaguar-sf.jpg}{write the safety argument for where a machine operates, who answers, and when permission ends.}
+  \mlsyscredit{Outcomes: Volume IV course plan. Photos (Wikimedia Commons): Auledas, CC BY 4.0; W.carter, CC0; Helfmann, CC BY-SA 4.0 (Pilz safety controller); Dllu, CC BY 4.0. ALOHA 2 Team, arXiv:2405.02292.}
+  \note{%
+  \mlsysnotemeta{3.5 min}{Core}%
+  Each capability maps onto a part of the book and pairs with a real hardware anchor. First, in Lecture 1 and Part I, you predict how a warehouse mobile manipulator responds when a learned proposal is wrong, late, or silent. Second, in Part I, you size the time and distance budgets bounding that response in a shared aisle. Third, in Part II, you state what a demonstration fleet like ALOHA 2, its training run, and its test campaign do and do not support. Fourth, in Part III, you design the live permission path, pictured by a wired Pilz safety controller, a hardware unit built to stop machinery safely, that admits, corrects, or refuses commands. Fifth, in Part IV, you write an operational safety argument specifying where a fleet may run, who holds accountability, and when permission lapses.
+
+  \notecue{Watch for}{None of the five outcomes stops at training a more accurate model. The engineering assumes any learned model will occasionally fail and designs bounded mechanisms around that fact.}
+
+  \notecue{Next}{Preview six real-world systems and accidents whose public records open lectures across the semester.}
+}
+\end{frame}
+
+\newcommand{\casecell}[3]{\centering\safeimg[width=\textwidth,height=1.4cm,keepaspectratio]{#1}\\[0.04cm]{\footnotesize\textbf{\textcolor{mlsysaccent}{#2}}}\\{\footnotesize #3}}
+
+\begin{frame}{The course opens most lectures on a real system}
+  \begin{columns}[T]
+    \begin{column}{0.31\textwidth}\casecell{schiaparelli_model_esoc.jpg}{Lecture 2 \textperiodcentered{} Schiaparelli, 2016}{Which part failed?}\end{column}
+    \begin{column}{0.31\textwidth}\casecell{pathfinder_apod.jpg}{Lecture 4 \textperiodcentered{} Pathfinder, 1997}{Why did it keep resetting?}\end{column}
+    \begin{column}{0.31\textwidth}\casecell{fig06_real_sim2real_dactyl.jpg}{Lecture 6 \textperiodcentered{} OpenAI Dactyl}{What does simulation miss?}\end{column}
+  \end{columns}
+  \vspace{0.4cm}
+  \begin{columns}[T]
+    \begin{column}{0.31\textwidth}\casecell{spirit-troy-crust.jpg}{Lecture 9 \textperiodcentered{} Spirit rover, 2009}{What did the cameras miss?}\end{column}
+    \begin{column}{0.31\textwidth}\casecell{camry_2005.jpg}{Lecture 15 \textperiodcentered{} Toyota Camry}{What can road tests miss?}\end{column}
+    \begin{column}{0.31\textwidth}\casecell{challenger-srb-smoke.jpg}{Lecture 16 \textperiodcentered{} Challenger, 1986}{What did 24 safe flights prove?}\end{column}
+  \end{columns}
+  \mlsyscredit{Wikimedia Commons: Gerbil, CC BY-SA 4.0 (Schiaparelli); NASA/JPL, NASA, Brad E. Williams, public domain. Dactyl: OpenAI; Andrychowicz et al., IJRR 2020.}
+  \note{%
+  \mlsysnotemeta{3.5 min}{Core}%
+  Those skills are grounded in real systems and failures rather than synthetic exercises, so six documented cases open lectures across the term, holding each question open for its lecture. Lecture 2 opens on the European Space Agency (ESA) 2016 Schiaparelli Mars lander, which crashed onto Mars during descent. Lecture 4 covers the 1997 computer resets on NASA's Mars Pathfinder lander, and Lecture 6 examines OpenAI's Dactyl robotic hand trained in simulation and moved to hardware. Lecture 9 covers NASA's Spirit Mars rover trapped in loose Martian soil in 2009. Lecture 15 examines the 2005 Toyota Camry unintended-acceleration case decided in 2013, and Lecture 16 opens on NASA's 1986 Space Shuttle Challenger disaster, showing gray booster-joint smoke at ignition.
+
+  \notecue{Watch for}{Only Dactyl ran a learned model. The other five failed in sensor measurement limits, software timing, terrain observability, meaning what sensors reveal about ground support, verification, or release judgment. Failures rarely stay inside the neural network.}
+
+  \notecue{Teach}{Walk through the six cases row by row and hold back every answer until its lecture.}
+
+  \notecue{Next}{Vote on which source of failure appears most often in deployed physical machines.}
+}
+\end{frame}
+
+\begin{frame}{Vote: which part of a machine fails most often?}
+  \mlsysactivity{Vote}{2.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.55\textwidth}
+      \Large
+      \choice{A}{the learned model}\\[0.2cm]
+      \choice{B}{the software around it}\\[0.2cm]
+      \choice{C}{the hardware and its limits}\\[0.2cm]
+      \choice{D}{the people and their decisions}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.2cm,keepaspectratio]{pathfinder_apod.jpg}\\[0.05cm]
+      {\footnotesize Mars Pathfinder lander, 4 July 1997}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: NASA/JPL, public domain, Wikimedia Commons.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Optional}%
+  Those previewed cases raise a diagnostic question about where failures originate in physical machines, pictured beside the 1997 Mars Pathfinder lander. Four candidates compete for what fails most often. Choose among A, the learned model, B, the surrounding software, C, hardware and physical limits, and D, people and operational decisions, and commit to one answer before reading on.
+
+  \notecue{Check}{This question stays open until Lecture 18 rather than closing today. A tempting answer is A, because model mistakes receive heavy recent attention. Choice D reflects formal accident reports that trace failures to human decisions. Notice the clue from the previous slide, where five of the six cases ran no learned model at all.}
+
+  \notecue{Teach}{Take a quick single-pass vote, record the tally for Lecture 18, and ask one voter for A and one for D to explain. In a 50-minute class, skip the tally and pose the question aloud.}
+
+  \notecue{Next}{Holding that failure-source vote open until Lecture 18, Section 4 turns from course goals to how the semester is organized.}
+}
+\end{frame}
+
+% =============================================================================
+% SECTION 4: HOW THE COURSE RUNS
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Turning those outcomes and real systems into a semester plan is the focus of Section 4. It lays out the eighteen-lecture sequence, introduces the single warehouse machine and three scenes followed all term, pauses mid-section on irreversibility and a test-evidence check, and explains the weekly class rhythm and prerequisites.
+
+  \notecue{Next}{Begin with the four-part order of the syllabus across the semester.}
+}
+\mlsysdivider{How does the course run?}{The Causal Boundary, \S1.11; Reader Guide}
+\section{How It Runs}
+
+\begin{frame}{Eighteen lectures follow the book's four parts}
+  \centering
+  \only<1|handout:0>{%
+  \begin{tikzpicture}[every node/.style={draw=mlsysaccent, fill=mlsysaccent!8, line width=1.2pt, rounded corners=4pt, align=center, minimum height=2.4cm, text width=2.9cm, font=\normalsize}]
+    \node at (0,0) {\textbf{Part I}\\[0.1cm] The Machine Anatomy\\[0.1cm]{\small L2 to L4}};
+    \node at (3.4,0) {\textbf{Part II}\\[0.1cm] Teaching the Machine\\[0.1cm]{\small L5 to L7}};
+    \node at (6.8,0) {\textbf{Part III}\\[0.1cm] Running the Machine\\[0.1cm]{\small L8 to L13}};
+    \node at (10.2,0) {\textbf{Part IV}\\[0.1cm] Governing the Machine\\[0.1cm]{\small L14 to L17}};
+    \node[draw=none, fill=none, text width=12cm, minimum height=0.6cm, font=\small] at (5.1,-1.9) {L1 opens on the causal boundary; L18 engineers the whole stack.};
+  \end{tikzpicture}}%
+  \only<2-|handout:1>{\mlsyskitfig[width=\textwidth,height=6.0cm,keepaspectratio]{course_order}}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  Physical limits constrain every later design choice, so the syllabus places machine anatomy before model training. Across eighteen lectures, Lecture 1 establishes the causal boundary, four parts build the stack in order, and Lecture 18 integrates the whole system. Part I, Machine Anatomy (L2 to L4), quantifies the body, brain, and nervous system. Part II, Teaching the Machine (L5 to L7), covers data, training, and closed-loop evaluation, meaning testing a model while its actions shape what it observes next. Part III, Running the Machine (L8 to L13), traces perception, memory, intent, planning, enforcement, and compute placement, meaning which processor runs each task. Part IV, Governing the Machine (L14 to L17), covers human takeover, fault testing under deliberate failures, release, and responsibility.
+
+  \notecue{Watch for}{Do not expect neural-network training in week two. Learning physical actuator and stopping bounds first ensures later proposers are designed to satisfy them.}
+
+  \notecue{Next}{Meet the single warehouse mobile manipulator and the three recurring scenes that keep numbers consistent all term.}
+}
+\end{frame}
+
+\begin{frame}{One machine and three scenes run through the term}
+  \begin{columns}[c]
+    \begin{column}{0.34\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.9cm,keepaspectratio]{erflex-mobile-manipulator.jpg}\\[0.05cm]
+      {\footnotesize A real machine of the class}
+    \end{column}
+    \begin{column}{0.63\textwidth}
+      \begin{mlsyscard}{mlsysaccent}\small
+        \textbf{The aisle run}: the base drives toward a rack end where a person may step out.
+      \end{mlsyscard}\par\vspace{0.1cm}
+      \begin{mlsyscard}{plantcol}\small
+        \textbf{The cage door}: the arm opens a spring-latched door without forcing the latch.
+      \end{mlsyscard}\par\vspace{0.1cm}
+      \begin{mlsyscard}{brainnavy}\small
+        \textbf{The mug}: the arm takes a mug off a moving conveyor and hands it to a person.
+      \end{mlsyscard}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{The Causal Boundary, \S1.3 and \S1.4.2. Photo: ER-FLEX, Auledas, CC BY 4.0, Wikimedia Commons; the course's machine is a reference design of this class.}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  To keep calculations comparable across the syllabus rather than swapping robots each week, every lecture works on one shared warehouse mobile manipulator, a wheeled base with an arm, wrist cameras, and navigation lidar, a laser sensor that measures distances to surrounding obstacles. A single machine card defines it so that numbers in Lecture 4 and Lecture 16 describe the same robot. Three recurring scenes expose distinct engineering budgets. The aisle run tracks stopping distance and pre-brake delay, the time from sensing an obstacle until the brakes engage, in Lectures 1 through 12. The spring-latched cage door tracks contact force, data coverage (which conditions demonstrations include), and evaluation in Lectures 5 through 10. Picking a mug off a moving conveyor tracks the timing from seeing the mug to grasping it in Lectures 2 and 3. None of the three tasks can be solved by a vision model alone.
+
+  \notecue{Watch for}{The ER-FLEX photograph illustrates a real commercial product of this class. The course's reference machine carries explicitly labeled measured, derived, and illustrative parameters.}
+
+  \notecue{Next}{See how the syllabus lectures map onto the five-level architectural stack of the machine.}
+}
+\end{frame}
+
+\begin{frame}{Each lecture lights the level of the machine it studies}
+  \centering
+  \mlsyskitfig[width=\textwidth,height=6.3cm,keepaspectratio]{stack_roadmap}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Optional}%
+  Following one warehouse mobile manipulator lets the course locate each mechanism inside a five-level architectural stack, adding two bottom layers to the three subsystems. From top to bottom sit Brain, Nervous System, Body, Boundary (the sensing and actuation interface), and World (the physical environment), enclosed by Governance across Lectures 14 to 17. Each mapped lecture sits on its layer, with Lecture 8 spanning Boundary and Brain, while Lecture 18 integrates the whole stack. Future section dividers highlight the active layer. Software-only machine learning works almost exclusively in the Brain, whereas physical AI spans every level and its governance.
+
+  \notecue{Watch for}{This roadmap shows only where each lecture belongs. Lecture 1 formally defines the split between the Brain and the Nervous System, along with the proposal boundary, which separates proposing an action from permitting it, and the causal boundary.}
+
+  \notecue{Teach}{Defer the formal split between Brain and Nervous System until Lecture 1. In a 50-minute class, skip this slide and point briefly to the four-part progression on the preceding lecture map.}
+
+  \notecue{Next}{Pause on the single physical fact that unites every layer of that stack.}
+}
+\end{frame}
+
+\mlsysnote{%
+  \mlsysnotemeta{1.5 min}{Core}%
+  Across every scene and every layer of the warehouse mobile manipulator, the governing physical fact is that motion cannot be taken back. A wrong token, or piece of text, from a language model costs a retry, whereas a wrong motor command injects kinetic energy of motion and thermal energy as heat into a physical world that does not roll back. Every lecture therefore asks what its mechanisms cost at the instant a command becomes motion. Lecture 1 formally defines that interface as the causal boundary and states the four organizing laws that follow.
+
+  \notecue{Teach}{State the principle plainly and pause to let it sit without elaboration.}
+
+  \notecue{Next}{Test your intuition about empirical safety evidence on the cage-door task.}
+}
+\mlsysfocus{Motion cannot be taken back}{%
+  {\small\textcolor{white!80}{A wrong word costs a retry.\\ A wrong motor command delivers energy that the world keeps.}}\\[0.4cm]
+  {\small\textcolor{white!70}{Every lecture asks what its subject costs where a command becomes motion.}}%
+}
+
+\begin{frame}{Would you stand beside run 21?}
+  \mlsysactivity{Discuss}{3 min}
+  \begin{columns}[c]
+    \begin{column}{0.42\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{franka-arm.jpg}
+    \end{column}
+    \begin{column}{0.55\textwidth}
+      \normalsize An arm opens a spring-latched door 20 times in a row with no failure.\\[0.3cm]
+      Would you stand beside it for run 21?\\[0.3cm]
+      What else would you want to know?
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: Franka Emika arm, Ims, CC BY-SA 4.0, Wikimedia Commons. Scenario: the running machine's cage door.}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  Because motion cannot be undone, standing beside a robot demands scrutiny of empirical evidence. Beside a Franka Emika research arm photograph, consider the cage-door scenario: an arm opens a spring-latched door twenty times in a row with zero failures. Before reading on, decide whether you would stand beside it for run 21 and list what additional evidence you would demand first.
+
+  \notecue{Check}{A tempting answer is yes, treating twenty clean runs as proof of a 100\% success rate. Even under identical conditions, statistical confidence bounds, the failure rates not ruled out at a chosen confidence level, leave substantial failure probability unresolved, which Lecture 7 computes explicitly. Beyond trial count, ask whether run 21 faces the same conditions as the tested runs (Part II), what runtime mechanism stops the arm if it jams (Part III), and who verified the tests (Part IV).}
+
+  \notecue{Teach}{Give pairs two minutes to decide and list what additional evidence they would demand. Hold back the 13.9\% upper failure bound today so the intuition gap stands until Lecture 7 computes it.}
+
+  \notecue{Next}{See how each week combines preparation, active class work, and cumulative records.}
+}
+\end{frame}
+
+\begin{frame}{Each lecture opens on a real system and asks you to act}
+  \begin{columns}[c]
+    \begin{column}{0.58\textwidth}
+      \begin{mlsyscard}{mlsysaccent}\small
+        \textbf{Before}: read the chapter.
+      \end{mlsyscard}\par\vspace{0.08cm}
+      \begin{mlsyscard}{OrangeLine}\small
+        \textbf{During}: a real case, then a vote, an estimate, or a discussion at least every 15 minutes.
+      \end{mlsyscard}\par\vspace{0.08cm}
+      \begin{mlsyscard}{BlueLine}\small
+        \textbf{After}: one record the machine needs, added to a chain that grows all term.
+      \end{mlsyscard}\par\vspace{0.12cm}
+      {\small\textcolor{midgray}{Schedule, grading, and labs: the course page.}}
+    \end{column}
+    \begin{column}{0.39\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{tiago-mobile-manipulator.jpg}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: TIAGo++ mobile manipulator, PAL Robotics, CC BY-SA 4.0, Wikimedia Commons.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Active questions like the cage-door exercise reflect the three-step rhythm of every class meeting, pictured beside a PAL Robotics TIAGo++ dual-arm mobile manipulator. Before class, you read the assigned chapter so lecture time builds on shared definitions. During class, each lecture opens on a real system and poses a prediction, estimate, or diagnosis at least every 15 minutes, as this lecture has done five times so far, with a final recall check ahead. After class, starting from Lecture 2, you add one structured record stating what the machine can do and on what evidence, building a cumulative chain that later decisions check.
+
+  \notecue{Teach}{Replace the course-page line on the slide with local grading, lab, and office-hour details.}
+
+  \notecue{Next}{Review the technical background assumed on day one and the topics the course teaches from first principles.}
+}
+\end{frame}
+
+\begin{frame}{The course assumes programming, ML intuition, and $F = ma$}
+  \begin{columns}[T]
+    \begin{column}{0.31\textwidth}
+      \begin{mlsyscard}{mlsysaccent}
+        \textbf{You need}\\[0.1cm]
+        Python; training versus inference; algebra and probability; force, speed, and power.
+      \end{mlsyscard}
+    \end{column}
+    \begin{column}{0.31\textwidth}
+      \begin{mlsyscard}{BlueLine}
+        \textbf{Taught here}\\[0.1cm]
+        Control, kinematics, real-time scheduling, accelerators.
+      \end{mlsyscard}
+    \end{column}
+    \begin{column}{0.31\textwidth}
+      \begin{mlsyscard}{OrangeLine}
+        \textbf{Backup}\\[0.1cm]
+        Appendices on machine learning, control, and systems.
+      \end{mlsyscard}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Reader Guide and Prerequisites, ``The Technical Starting Point.''}
+  \note{%
+  \mlsysnotemeta{1.5 min}{Optional}%
+  Following that weekly rhythm rests on a clear split across three categories, separating assumed prerequisites from course content and appendix backup. You need working Python, basic probability, algebra, vectors, derivatives, and introductory mechanics relating force, speed, distance, and power. You also need the distinction between training and inference, including why field deployment degrades relative to held-out test splits kept separate from training data. The course teaches control theory for regulating physical systems, robot kinematics linking joint angles to robot pose and motion, real-time scheduling for meeting timing deadlines, and onboard accelerator architecture for running models within timing and power limits. Book appendices on machine learning, control, and systems provide backup, and no earlier volume of the series is required.
+
+  \notecue{Teach}{In a 50-minute class, skip this slide and point to the Reader Guide for prerequisite details.}
+
+  \notecue{Next}{With the syllabus, shared machine, and prerequisites clear, Section 5 turns to the closing synthesis.}
+}
+\end{frame}
+
+% =============================================================================
+% SECTION 5: FOUR QUESTIONS
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Section 5 circles back to the opening 175 million driverless miles and the questions from the machine-choice discussion to show why the semester forms one connected engineering argument rather than separate topics. Every machine operating among people must answer four governing questions.
+
+  \notecue{Next}{Step through those four demands in sequence, from physical reaction limits to operating permission.}
+}
+\mlsysdivider{What does it take to let a learned model move a machine?}{The Causal Boundary, \S1.11}
+\section{Four Questions}
+
+\begin{frame}{Every deployed machine must answer four questions}
+  \begin{columns}[c]
+    \begin{column}{0.34\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{waymo-jaguar-sf.jpg}\\[0.05cm]
+      {\footnotesize 175 million driverless miles in a year}
+    \end{column}
+    \begin{column}{0.63\textwidth}
+      \small
+      \uncover<1->{\textbf{\textcolor{plantcol}{Part I}}\quad What can the body do, and how fast must it react?}\\[0.18cm]
+      \uncover<2->{\textbf{\textcolor{GreenLine}{Part II}}\quad What have its data, training, and tests shown?}\\[0.18cm]
+      \uncover<3->{\textbf{\textcolor{nervecol}{Part III}}\quad What may refuse a proposal while it runs?}\\[0.18cm]
+      \uncover<4->{\textbf{\textcolor{brainnavy}{Part IV}}\quad Who grants permission, and when does it end?}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Parts: The Causal Boundary, \S1.11. Miles: Waymo Safety Impact Data Hub via MLSysIM; derived. Photo: Dllu, CC BY 4.0, Wikimedia Commons.}
+  \note{%
+  \mlsysnotemeta{3.5 min}{Core}%
+  Each part of the course supplies the engineering answer to one of those four demands. Part I asks what the body can deliver and how fast the machine must react. Part II asks what its data, training runs, and tests have established. Part III asks what independent mechanism may refuse a proposal while the machine runs. Part IV asks who grants operating permission and under what conditions it expires. Every one of Waymo's 175 million rider-only miles depended on all four answers at once, whereas twenty clean cage-door runs speak only partially to Part II.
+
+  \notecue{Watch for}{Model accuracy is not a standalone pillar; it enters Part II as one bounded piece of empirical evidence.}
+
+  \notecue{Teach}{As each part appears, point back to the matching question group from the earlier board list.}
+
+  \notecue{Next}{Check what you remember from today's overview before looking at the closing takeaways.}
+}
+\end{frame}
+
+\begin{frame}{Question of the day: what did today show?}
+  \mlsysactivity{Retrieval}{2.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.62\textwidth}
+      \small Write down:\\[0.15cm]
+      \choice{a}{one number that shows physical AI is here now}\\[0.08cm]
+      \uncover<2->{\textcolor{mlsysaccent}{175 million driverless miles in a year; DeepFleet routing 1,000,000 robots}}\\[0.15cm]
+      \choice{b}{what a fenced robot cell lacks}\\[0.08cm]
+      \uncover<2->{\textcolor{mlsysaccent}{a learned model choosing motion among people}}\\[0.15cm]
+      \choice{c}{the question each part answers}\\[0.08cm]
+      \uncover<2->{\textcolor{mlsysaccent}{react in time; evidence; refusal; permission}}
+    \end{column}
+    \begin{column}{0.35\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.4cm,keepaspectratio]{warehouse-aisle-racks.jpg}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Waymo Safety Impact Data Hub via MLSysIM; Amazon (aboutamazon.com, July 2025). Photo: W.carter, CC0, Wikimedia Commons.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Without looking back, write down your own answers to the three prompts on deployment scale, the fenced-cell contrast, and the four parts of the course before reading on.
+
+  \notecue{Check}{For prompt (a), learned-motion deployments such as Waymo's 175 million rider-only miles in twelve months or Amazon's DeepFleet coordinating its 1,000,000-robot warehouse network show physical AI operating now, while the 4.66 million industrial robots in 2024 mark the large pre-learned factory baseline. For prompt (b), a fenced cell replays programmed motion while excluding people, whereas physical AI puts learned motion into shared space where internal checks and evidence replace the fence. For prompt (c), Parts I through IV answer reaction budgets, empirical evidence, runtime refusal while operating, and operating permission.}
+
+  \notecue{Teach}{Give ninety seconds for quiet writing on paper before revealing the answers.}
+
+  \notecue{Next}{Distill today's overview into four enduring takeaways.}
+}
+\end{frame}
+
+\begin{frame}{Takeaways}
+  \tk{waymo-jaguar-sf.jpg}{Driverless cars logged 175 million miles in a year; factories run 4.66 million robots.}\\[0.12cm]
+  \tk{warehouse-aisle-racks.jpg}{Physical AI puts learned motion among people with no fence.}\\[0.12cm]
+  \tk{pilz-safety-controller.jpg}{This course teaches how to size, test, refuse, and release live actions.}\\[0.12cm]
+  \tk{erflex-mobile-manipulator.jpg}{Eighteen lectures follow one machine whose motion cannot be taken back.}
+  \mlsyscredit{Photos (Wikimedia Commons): Dllu, CC BY 4.0; W.carter, CC0; Helfmann, CC BY-SA 4.0; Auledas, CC BY 4.0.}
+  \note{%
+  \mlsysnotemeta{1.5 min}{Core}%
+  Pulling together today's four segments answers the driving question in four claims. Robotic deployment is already at commercial scale, from a baseline of 4.66 million industrial robots in factories to 175 million driverless miles in a year on public roads. Physical AI removes the safety fence by placing learned motion among people, so the course teaches how to size, test, refuse, and release live actions. All eighteen lectures test those methods on one warehouse mobile manipulator whose motion cannot be taken back.
+
+  \notecue{Next}{Consider three open engineering questions to carry through the semester and revisit in Lecture 18.}
+}
+\end{frame}
+
+\begin{frame}{Open questions to carry through the course}
+  \begin{columns}[c]
+  \begin{column}{0.64\textwidth}
+  \small
+  \begin{itemize}\setlength{\itemsep}{0.3cm}
+    \item If a model is right 999 times in 1,000, what should the machine do on the thousandth, and who decides?
+    \item Which will limit physical AI first: computation on the robot, data from robots, or evidence about robots?
+    \item When a robot and a person share an aisle, should the robot's uncertainty cost the robot speed or the person attention?
+  \end{itemize}
+  \end{column}
+  \begin{column}{0.33\textwidth}
+    \centering\safeimg[width=\textwidth,height=3.8cm,keepaspectratio]{unitree-g1.jpg}
+  \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: Unitree G1, Sayanesy, CC0, Wikimedia Commons.}
+  \note{%
+  \mlsysnotemeta{1.5 min}{Optional}%
+  Alongside those takeaways, three open engineering questions remain unsettled across the field. The first asks how a machine should handle a one-in-a-thousand failure and who decides. The second asks whether onboard compute, meaning processing power on the robot, robot data, or safety evidence will limit physical AI first. The third asks whether a robot's uncertainty in a shared aisle should cost the robot speed or the person attention. Write one sentence answering one of these questions and save it to revisit in Lecture 18.
+
+  \notecue{Teach}{Give a brief pause for each person to write one sentence for Lecture 18. In a 50-minute class, skip this slide and assign the one-sentence reflection with the Chapter 1 reading.}
+
+  \notecue{Next}{Review the Chapter 1 reading, interactive figures, and primary deployment data sources.}
+}
+\end{frame}
+
+\begin{frame}{Read and explore}
+  \begin{columns}[T]
+    \begin{column}{0.56\textwidth}
+      \footnotesize
+      \begin{itemize}\setlength{\itemsep}{0.06cm}
+        \item \textbf{Read:} the Reader Guide; The Causal Boundary, \S1.1 to \S1.13, before Lecture 1.
+        \item \textbf{Explore:} 27 interactive figures across Chapters 1 to 18 on mlsysbook.ai.
+        \item International Federation of Robotics, \emph{World Robotics 2025} press release.
+        \item Waymo, Safety Impact Data Hub, waymo.com/safety/impact.
+        \item Open X-Embodiment Collaboration, ``Open X-Embodiment: Robotic Learning Datasets and RT-X Models,'' ICRA 2024.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.41\textwidth}
+      {\footnotesize\textbf{Explore}: Waymo's own releases}\par\vspace{0.1cm}
+      \footnotesize
+      \begin{tabular}{@{}lr@{}}
+        \toprule
+        Data through & Rider-only miles \\
+        \midrule
+        June 2024 & 22.2 million \\
+        June 2025 & 96.0 million \\
+        Dec.\ 2025 & 170.7 million \\
+        June 2026 & 271.3 million \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Waymo Safety Impact Data Hub, rider-only mileage releases.}
+  \note{%
+  \mlsysnotemeta{2 min}{Core}%
+  To prepare for the formal material ahead, read the Reader Guide and Chapter 1 (The Causal Boundary, \S1.1 to \S1.13) before Lecture 1, and explore the 27 interactive figures on the course textbook website, mlsysbook.ai. The IFR World Robotics 2025 release and Waymo's Safety Impact Data Hub supply today's live deployment figures. The 2024 ICRA paper by the Open X-Embodiment Collaboration documents the shared multi-robot datasets and RT-X models that helped prepare the ground for pretrained robot policies. Four cumulative Waymo releases in the table, rising from 22.2 million miles in June 2024 to 271.3 million in June 2026, let you check the annual increase directly, with the 175.4 million figure computed from Waymo's unrounded Data Hub totals before rounding to one decimal place.
+
+  \notecue{Next}{Preview Lecture 1's opening case and central question.}
+}
+\end{frame}
+
+\begin{frame}[c]
+  \begin{columns}[c]
+    \begin{column}{0.62\textwidth}
+      {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} THE CAUSAL BOUNDARY}}\\[0.5cm]
+      {\Large\bfseries Why can a better prediction still produce a worse physical action?}
+    \end{column}
+    \begin{column}{0.34\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.6cm,keepaspectratio]{bldc-stator-winding.jpg}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: stator winding of a brushless motor, Medvedev, CC BY-SA 3.0, Wikimedia Commons.}
+  \note{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Lecture 1 opens with the 2018 Tempe automated-vehicle collision and recalls today's aisle-stopping chain before tracing a digital command down to the copper stator windings of a brushless motor, the stationary coils where electrical current produces irreversible torque, the turning effort that drives rotation.
+
+  \notecue{Next}{Read The Causal Boundary (\S1.1 to \S1.13) before Lecture 1, which opens on Tempe to ask why a better prediction can still produce a worse physical action.}
+}
+\end{frame}
+
+\end{document}

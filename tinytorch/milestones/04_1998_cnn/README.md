@@ -5,7 +5,7 @@
 After backpropagation revived neural networks (1986), researchers still struggled with image recognition. MLPs treated pixels independently, requiring millions of parameters and ignoring spatial structure.
 
 Then in 1998, **Yann LeCun's LeNet-5** revolutionized computer vision with **Convolutional Neural Networks (CNNs)**. By using:
-- **Shared weights** (convolution) → 100× fewer parameters
+- **Shared weights** (convolution) → parameter count set by filter size, not image size
 - **Local connectivity** → preserves spatial structure
 - **Pooling** → translation invariance
 
@@ -21,31 +21,39 @@ CNNs that exploit spatial structure in images:
 
 **Run after Module 09** (Convolutions: Conv2d + Pooling)
 
-| Module | Component | What It Provides |
-|--------|-----------|------------------|
-| Module 01 | Tensor | YOUR data structure |
-| Module 02 | Activations | YOUR ReLU activation |
-| Module 03 | Layers | YOUR Linear layers |
-| Module 04 | Losses | YOUR CrossEntropyLoss |
-| Module 05 | DataLoader | YOUR data batching |
-| Module 06 | Autograd | YOUR automatic differentiation |
-| Module 07 | Optimizers | YOUR SGD/Adam optimizers |
-| Module 08 | Training | YOUR end-to-end training loop |
-| **Module 09** | **Convolutions** | **YOUR Conv2d + MaxPool2d** |
+<table width="100%">
+  <thead>
+<tr>
+<th width="25%"><b>Module</b></th>
+<th width="25%">Component</th>
+<th width="50%">What It Provides</th>
+</tr>
+</thead>
+<tbody>
+<tr><td><b>Module 01</b></td><td>Tensor</td><td>YOUR data structure</td></tr>
+<tr><td><b>Module 02</b></td><td>Activations</td><td>YOUR ReLU activation</td></tr>
+<tr><td><b>Module 03</b></td><td>Layers</td><td>YOUR Linear layers</td></tr>
+<tr><td><b>Module 04</b></td><td>Losses</td><td>YOUR CrossEntropyLoss</td></tr>
+<tr><td><b>Module 05</b></td><td>DataLoader</td><td>YOUR data batching</td></tr>
+<tr><td><b>Module 06</b></td><td>Autograd</td><td>YOUR automatic differentiation</td></tr>
+<tr><td><b>Module 07</b></td><td>Optimizers</td><td>YOUR SGD/Adam optimizers</td></tr>
+<tr><td><b>Module 09</b></td><td>Convolutions</td><td>YOUR Conv2d + MaxPool2d</td></tr>
+</tbody>
+</table>
 
 ## Milestone Structure
 
 This milestone has **two parts** that progressively showcase your TinyTorch modules:
 
-### Part 1: TinyDigits (works offline)
+### Part 1: TinyDigits (works offline, default)
 
 **Script:** `01_lecun_tinydigits.py`
 
-**Purpose:** Prove CNNs > MLPs on same data
+**Purpose:** Compare a CNN with the Milestone 03 MLP on the same digits
 
 - **Dataset:** TinyDigits (8x8 handwritten digits, ships with repo)
-- **Architecture:** Conv(1->8) -> Pool -> Conv(8->16) -> Pool -> Linear(->10)
-- **Comparison:** CNN ~90% vs MLP ~80% (Milestone 03)
+- **Architecture:** Conv(1->8, 3×3) -> ReLU -> MaxPool(2) -> Linear(72->10), 810 parameters
+- **Comparison:** at a matched training budget the Milestone 03 MLP (2,410 parameters) is as accurate or slightly better, about 90% at 100 epochs for both; the CNN's gain on 8×8 images is parameter count, and it trains about 87× slower per epoch because Module 09's convolution runs in Python loops
 - **Key Learning:** "Convolution preserves spatial structure!"
 
 **Why This Comparison Matters:**
@@ -53,7 +61,7 @@ This milestone has **two parts** that progressively showcase your TinyTorch modu
 - Direct proof that spatial operations help
 - ~10% accuracy gain from exploiting locality
 
-### Part 2: CIFAR-10 (requires download)
+### Part 2: CIFAR-10 (optional scale-up, requires download)
 
 **Script:** `02_lecun_cifar10.py`
 
@@ -74,10 +82,35 @@ This milestone has **two parts** that progressively showcase your TinyTorch modu
 
 ## Expected Results
 
-| Script | Dataset | Image Size | Architecture | Accuracy | Training Time | vs MLP |
-|--------|---------|------------|--------------|----------|---------------|--------|
-| 01 (TinyDigits) | 1K train | 8×8 gray | Simple CNN | ~90% | 5-7 min | +10% improvement |
-| 02 (CIFAR-10) | 50K train | 32×32 RGB | Deeper CNN | 65-75% | 30-60 min | MLPs struggle here |
+<table width="100%">
+  <thead>
+<tr>
+<th width="18%"><b>Script</b></th>
+<th width="12%">Dataset</th>
+<th width="12%">Image Size</th>
+<th width="15%">Architecture</th>
+<th width="12%">Accuracy</th>
+<th width="15%">Training Time</th>
+<th width="18%">vs MLP</th>
+</tr>
+</thead>
+<tbody>
+<tr><td><b>01 (TinyDigits)</b></td><td>1K train</td><td>8×8 gray</td><td>Simple CNN</td><td>86-87% (50 epochs)</td><td>~2 min</td><td>3× fewer parameters, not higher accuracy</td></tr>
+<tr><td><b>02 (CIFAR-10)</b></td><td>50K train</td><td>32×32 RGB</td><td>Deeper CNN</td><td>65-75%</td><td>30-60 min</td><td>MLPs struggle here</td></tr>
+</tbody>
+</table>
+
+## How the Milestone Is Graded
+
+**Part 1** first checks YOUR `CrossEntropyLoss` on one batch against a NumPy computation and exits 1 if they disagree: training can still converge while every printed loss is wrong, because the gradient comes from Module 06's backward. After training, it exits 0 only when all of these hold, and exits 1 otherwise:
+
+- Test accuracy is at least 75%.
+- YOUR `Conv2d` received a non-zero filter gradient during training.
+- The filters moved at least 25% (relative norm) from their random start.
+
+Accuracy alone is not enough here. With the filter gradients zeroed, the Linear head still reaches about 81% on random filters. A correct run moves the filters about 76%.
+
+**Part 2** exits 0 only when every conv and linear weight moved from its initial value and test accuracy is at least 25% (20% with `--quick-test`; chance is 10%). These floors are not yet calibrated on the full dataset. `--test-only` is a smoke check: one forward pass on synthetic data, no training, and no milestone result.
 
 ## Key Learning: Why Convolution Dominates Vision
 
@@ -85,7 +118,7 @@ CNNs exploit three key principles:
 
 ### 1. Local Connectivity
 **MLP:** Every pixel connects to every neuron (millions of parameters)
-**CNN:** Only local regions connect (shared filters, 100× fewer params)
+**CNN:** Only local regions connect (shared filters, so parameters do not grow with image size)
 
 ### 2. Translation Invariance
 **MLP:** "Cat in top-left" ≠ "Cat in bottom-right" (different weights!)
@@ -102,12 +135,14 @@ This is why CNNs remained state-of-the-art for vision until Vision Transformers 
 ## Running the Milestone
 
 ```bash
-cd milestones/04_1998_cnn
+# Default milestone path from the TinyTorch project root
+tito milestone run 04
 
-# Step 1: Prove CNNs > MLPs (run after Module 09)
+# Or run the default script directly
+cd milestones/04_1998_cnn
 python 01_lecun_tinydigits.py
 
-# Step 2: Scale to natural images (run after Module 09)
+# Optional scale-up to natural images
 python 02_lecun_cifar10.py
 ```
 

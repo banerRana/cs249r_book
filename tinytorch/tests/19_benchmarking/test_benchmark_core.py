@@ -21,6 +21,8 @@ WHAT WE TEST:
 
 import pytest
 import numpy as np
+rng = np.random.default_rng(7)
+import statistics
 import sys
 from pathlib import Path
 
@@ -47,7 +49,7 @@ class TestBenchmarkBasics:
                 return x
 
         models = [DummyModel()]
-        datasets = [[(Tensor(np.random.randn(10, 10)), Tensor(np.zeros(10)))]]
+        datasets = [[(Tensor(rng.standard_normal((10, 10))), Tensor(np.zeros(10)))]]
 
         bench = Benchmark(models, datasets)
         assert bench is not None
@@ -68,7 +70,7 @@ class TestBenchmarkBasics:
 
         model = SimpleModel()
         models = [model]
-        datasets = [[(Tensor(np.random.randn(10, 10)), Tensor(np.zeros(10)))]]
+        datasets = [[(Tensor(rng.standard_normal((10, 10))), Tensor(np.zeros(10)))]]
 
         bench = Benchmark(models, datasets)
         results = bench.run_latency_benchmark(input_shape=(1, 10))
@@ -92,12 +94,14 @@ class TestMLPerf:
         # Create and run minimal benchmark
         mlperf = MLPerf()
 
-        # Should at least be able to list available benchmarks
-        if hasattr(mlperf, 'list_benchmarks'):
-            benchmarks = mlperf.list_benchmarks()
-            assert isinstance(benchmarks, (list, dict)), (
-                "list_benchmarks should return a list or dict"
-            )
+        class Classifier:
+            def forward(self, x):
+                return Tensor([[0.0, 1.0]])
+        result = mlperf.run_standard_benchmark(
+            Classifier(), 'keyword_spotting', test_inputs=[Tensor([[1.0]])], labels=np.array([1]))
+        assert result['accuracy'] == 1.0
+        assert result['num_runs'] == 1
+        assert result['p99_latency_ms'] > 0
 
 
 class TestBenchmarkMetrics:
@@ -110,7 +114,7 @@ class TestBenchmarkMetrics:
                 return x * 2
 
         model = SimpleModel()
-        x = Tensor(np.random.randn(10))
+        x = Tensor(rng.standard_normal(10))
         datasets = [[(x, None)]]
 
         bench = Benchmark([model], datasets)
@@ -126,6 +130,15 @@ class TestBenchmarkMetrics:
 
         WHY: Benchmarks should be reproducible. Large variance
         means we can't trust the measurements.
+
+        NOTE: raw coefficient of variation (std/mean) on wall-clock latency
+        of a sub-millisecond forward pass is dominated by OS scheduling
+        jitter on shared/virtualized CI runners: a single delayed sample
+        can spike std enough to fail a mean-based check even though every
+        other measurement was tight. Using the median and median absolute
+        deviation instead is standard practice for exactly this kind of
+        noisy, outlier-prone timing data, and still fails on genuinely
+        inconsistent (not just occasionally-delayed) measurements.
         """
         class SimpleModel:
             def __init__(self):
@@ -135,21 +148,24 @@ class TestBenchmarkMetrics:
                 return self.layer.forward(x)
 
         model = SimpleModel()
-        x = Tensor(np.random.randn(1, 10))
+        x = Tensor(rng.standard_normal((1, 10)))
         datasets = [[(x, None)]]
 
-        bench = Benchmark([model], datasets, measurement_runs=10)
+        bench = Benchmark([model], datasets, measurement_runs=20)
         results = bench.run_latency_benchmark(input_shape=(1, 10))
 
-        # Check that we get results with reasonable variance
+        # Check that we get results with reasonable variance, using a
+        # robust (outlier-resistant) statistic rather than raw std/mean.
         for name, result in results.items():
-            # Coefficient of variation should be reasonable (std/mean < 100%)
-            if result.mean > 0:
-                cv = result.std / result.mean
-                assert cv < 1.0, (
+            if result.median > 0:
+                deviations = sorted(abs(v - result.median) for v in result.values)
+                mad = statistics.median(deviations)
+                robust_cv = mad / result.median
+                assert robust_cv < 1.0, (
                     f"Benchmark results too variable!\n"
-                    f"  Mean: {result.mean}, Std: {result.std}, CV: {cv}\n"
-                    "Coefficient of variation should be < 100%."
+                    f"  Median: {result.median}, MAD: {mad}, Robust CV: {robust_cv}\n"
+                    f"  Raw values: {result.values}\n"
+                    "Median absolute deviation relative to median should be < 100%."
                 )
 
 

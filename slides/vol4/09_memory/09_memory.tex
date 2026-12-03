@@ -1,0 +1,880 @@
+% =============================================================================
+% Lecture 9: Spatial Memory
+% Physical AI: Machine Learning Systems That Sense and Act (Volume IV), Chapter 9
+% =============================================================================
+% Thesis: a remembered scene supports motion only until its error bound, grown
+% from the motion the sensors cannot see, reaches the task tolerance; memory
+% adds a deadline to evidence and adds no distance.
+% Running case: the warehouse mobile manipulator at the rack end (aisle run),
+% with the latch slot and the mug as the two manipulation beliefs.
+% Hook and synthesis: Spirit at Troy (War Story 9.1) and Napkin Math 9.2.
+%
+% Build: make deck V=4 D=09_memory   (figures: images/make_figs.py; numbers:
+% =============================================================================
+
+\documentclass[aspectratio=169, 12pt]{beamer}
+\usepackage{../../assets/beamerthememlsys}
+\mlsyssetup{
+  volume={Volume IV},
+  chapter={Chapter 9},
+  chaptertitle={Spatial Memory},
+  layer=brain,
+  logo={../../assets/img/logo-mlsysbook.png},
+  instlogo={../../assets/img/logo-harvard.png},
+  dividerstack,
+}
+\usepackage[T1]{fontenc}
+\usepackage[scaled=0.9]{helvet}
+\usepackage{courier}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage{booktabs,amsmath}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\graphicspath{{images/}}
+\setcounter{mlsystotalsections}{6}
+
+\title{Spatial Memory}
+\author{Vijay Janapa Reddi}
+\institute{Harvard University}
+\date{}
+
+% A large answer choice for predict and concept-question slides
+\newcommand{\choice}[2]{\textbf{\textcolor{mlsysaccent}{#1}}\enspace #2}
+% A goals or takeaways line with its text-free thumbnail
+\newcommand{\thumbline}[2]{%
+  \begin{minipage}[c]{0.15\textwidth}\centering
+    \safeimg[width=\textwidth,height=0.95cm,keepaspectratio]{#1}\end{minipage}%
+  \hspace{0.02\textwidth}%
+  \begin{minipage}[c]{0.81\textwidth}\raggedright #2\end{minipage}}
+
+\begin{document}
+
+% =============================================================================
+% TITLE
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Lecture 8 ended with an observation contract that attaches capture time, calibrated frame, and measured error to every sensor reading. Lecture 9 asks how long a remembered scene stays valid once sensors lose sight of it. Because unseen physical motion expands the error bound until it reaches the task tolerance, spatial memory adds a deadline to evidence without adding stopping distance.
+
+  \notecue{Teach}{The full deck runs 70 minutes; skipping the 12 minutes of Optional slides leaves a 58-minute Core lecture. A two-lecture split falls naturally at the Maps divider (\S9.5).}
+
+  \notecue{Next}{Section 1 opens with two cases of acting on remembered scenes, the Mars rover Spirit at Troy and our warehouse mobile manipulator approaching a rack end.}
+}
+\mlsystitle{Spatial Memory}{A remembered scene supports motion only until its error bound, grown from the motion the sensors cannot see, reaches the task tolerance. Memory adds a deadline to evidence and adds no distance.}{cover_memory_blueprint.png}
+
+% =============================================================================
+% SECTION: THE RACK END
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  These two opening cases test what a robot can know about terrain or space when direct sensing stops, whether no sensor observes the physical property that matters or a rack upright hides the corridor. Section 1 frames that puzzle and recalls the dated observation contract that spatial memory inherits from Lecture 8.
+
+  \notecue{Next}{Examine why NASA's Mars rover Spirit became trapped at Troy in 2009 despite healthy cameras.}
+}
+\mlsysdivider{What does a robot know about a place it can no longer see?}{Spatial Memory, \S9.1 and War Story 9.1}
+\section{Rack End}
+
+\begin{frame}{Spirit drove onto soil that looked like ground it had crossed}
+  \begin{columns}[c]
+    \begin{column}{0.46\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.4cm,keepaspectratio]{spirit-troy-crust.jpg}
+    \end{column}
+    \begin{column}{0.50\textwidth}
+      \small
+      \textbf{Troy, Mars, April 2009.} Spirit's front hazard camera took this view.\\[0.3cm]
+      The bright soil is loose sand. A wheel broke through the darker crust above it.\\[0.3cm]
+      \uncover<2->{The cameras saw the surface. Nothing on the rover measured the soil's strength.\\[0.3cm]
+      \textcolor{RedLine}{\textbf{Spirit never left. In January 2010 it became a stationary platform.}}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: NASA/JPL-Caltech, public domain, Wikimedia Commons (``Spirit's Robotic Stretch''). Story: Spatial Memory, War Story 9.1; Arvidson et al., JGR Planets 2010.}
+  \note{%
+  \mlsysnotemeta{1.5 min}{Core}%
+  A robot can hold a well-formed belief about the ground ahead and still fail when its sensors never measure the property that supports motion. In April 2009, at a Martian site west of Home Plate that the team named Troy, NASA's rover Spirit (previewed in Lecture 0) had driven backward for three years while dragging an inoperative right-front wheel. On a dark crust matching earlier ground, its left-front wheel broke through into bright, loose sand. Cameras record surface appearance rather than soil shear strength, the soil's internal resistance to shearing under a wheel's load, so no reading contradicted the terrain belief until the wheels sank. After months of failed extrication attempts, NASA declared Spirit a stationary platform in January 2010.
+
+  \notecue{Watch for}{Do not treat Troy as a camera malfunction. The optics worked as designed while supporting a belief about soil shear strength, a property no sensor observed. The wrap-up returns to Troy alongside the warehouse case.}
+
+  \notecue{Next}{Shift from an unobserved property to hidden (occluded) space and predict how long one empty camera frame certifies a warehouse cross aisle.}
+}
+\end{frame}
+
+\begin{frame}{How long does a seen-empty aisle stay empty?}
+  \mlsysactivity{Predict}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.30\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.3cm,keepaspectratio]{warehouse-aisle-racks.jpg}
+    \end{column}
+    \begin{column}{0.66\textwidth}
+      \small
+      The navigation camera sees the cross aisle empty. Then the rack end hides it.\\[0.15cm]
+      The robot is 1.10 m from the rack end. A person may walk out at 1.6 m/s.\\[0.25cm]
+      {\normalsize How long may that one frame vouch for the space ahead?}\\[0.3cm]
+      {\large\choice{A}{0 ms}\qquad\choice{B}{50 ms}\qquad\choice{C}{0.6 s}}\\[0.15cm]
+      {\large\choice{D}{until a frame shows a person}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: W.carter, CC0, Wikimedia Commons (pallet-rack aisle, IKEA Torp). Scenario: Spatial Memory, \S9.7.1 and Napkin Math 9.2 (1.6 m/s is the ISO 13855 walking speed).}
+  \note{%
+  \mlsysnotemeta{2 min}{Core}%
+  Unlike soil strength at Troy, a cross aisle is visible until steel rack uprights hide it. Our warehouse mobile manipulator sits 1.10 m from the rack end, and a hidden person may walk out at 1.6 m/s under ISO 13855, the industrial safeguarding standard for sizing protective distance from hazards. Before reading on, choose how long one empty frame vouches for the space ahead.
+
+  \notecue{Check}{The answer is C, 593.75 ms, for space ahead, and A, 0 ms, for space abreast of the rack end, derived in Section 5. A tempting answer is D, assuming a map stays empty until contradicted. Option B is also tempting because it substitutes a sensor update period (such as one spinning lidar sweep, or a few camera frames) for physical travel time.}
+
+  \notecue{Watch for}{The 1.6 m/s figure is an ISO 13855 convention for walking. A running person invalidates that premise unless site design covers higher speeds.}
+
+  \notecue{Teach}{Have students vote and record their choice, holding back the calculation until the Expiry segment.}
+
+  \notecue{Next}{Before building memory on that frame, recall Lecture 8's three mandatory observation fields and how old the aisle frame is when perception dispatches it.}
+}
+\end{frame}
+
+\begin{frame}{Recall: what must an observation state?}
+  \mlsysactivity{Retrieval}{1 min}
+  \begin{columns}[c]
+    \begin{column}{0.30\textwidth}
+      \centering\safeimg[width=\textwidth,height=2.6cm,keepaspectratio]{thumb_epochs.pdf}
+    \end{column}
+    \begin{column}{0.66\textwidth}
+      {\Large\bfseries Question of the day}\\[0.2cm]
+      {\normalsize Write the three things an observation must state to serve a moving robot, and how old the aisle frame is when perception dispatches it.}\\[0.35cm]
+      \uncover<2->{{\normalsize When it was captured, in which frame, and with what measured error.\\[0.1cm]
+      Age at dispatch: 51.6 ms, or 77.4 mm of travel at 1.5 m/s.}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Observation contract and latency waterfall: Lecture 8 (Spatial Memory, Napkin Math 9.2, cites the 51.6 ms age). 77.4 mm $=$ 1.5 m/s $\times$ 51.6 ms (derived).}
+  \note{%
+  \mlsysnotemeta{1 min}{Core}%
+  Memory is only as trustworthy as the observations feeding it. Before checking the answer, write down the three mandatory fields from Lecture 8 that every observation must carry for a moving robot, along with the aisle frame's age at dispatch.
+
+  \notecue{Check}{Every observation must state its capture epoch (when the sensor took the reading), its calibrated coordinate frame, and its measured error. The aisle navigation frame is 51.6 ms old at dispatch, which already spends 77.4 mm of travel at 1.5 m/s. A tempting mistake is reporting dispatch (publication) time instead of capture epoch, which hides that full 77.4 mm shift, while even stamping at host arrival already hides the pre-inference lag examined in Section 2. Lecture 8 ended at the qualified measurement; Lecture 9 begins when new measurements stop arriving.}
+
+  \notecue{Teach}{Give students 45 seconds to write the three fields and the dispatch age before revealing the answer.}
+
+  \notecue{Next}{Review Lecture 9's driving question, its four goals, the role of the third law, and the belief record.}
+}
+\end{frame}
+
+\begin{frame}{How long can a robot act on a scene it no longer sees?}
+  \small
+  By the end of today, you will be able to:\\[0.15cm]
+  \thumbline{thumb_kalman_step3.pdf}{Fuse dated measurements and test the spread the filter reports.}\\[0.12cm]
+  \thumbline{thumb_lever_step3.pdf}{Date every belief and every transform by the evidence behind it.}\\[0.12cm]
+  \thumbline{thumb_reads.pdf}{Choose a map by the query the permission path must answer in 2 {\textmu}s.}\\[0.12cm]
+  \thumbline{thumb_erosion_step3.pdf}{Set each belief's expiry from its error growth and the task tolerance.}\\[0.2cm]
+  {\footnotesize\textcolor{midgray}{Thread: the third law, proposal is not permission. Record: the belief record.}}
+  \note{%
+  \mlsysnotemeta{1 min}{Core}%
+  With the opening puzzle and Lecture 8's observation contract in place, four segments answer how long a robot may act on a scene it no longer sees. They cover fusing dated readings while testing filter covariance (the filter's reported uncertainty spread), dating every belief and coordinate transform (the geometric mapping between frames) by its evidence epoch, choosing a map that answers a 2 $\mu$s permission query, and deriving physical expiry horizons. Under Part III's third law, proposal is not permission, spatial memory sits on the proposal side and can never certify its own freshness. The permission path verifies evidence age through the belief record, the seventh artifact in Lecture 1's record chain.
+
+  \notecue{Next}{Section 2 opens with recursive state estimation, combining a motion prediction with dated readings on one scalar quantity, the distance to the rack-end upright.}
+}
+\end{frame}
+
+% =============================================================================
+% SECTION: ESTIMATION
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Every spatial belief that ages later in this lecture starts inside a recursive estimator, a filter that updates a state estimate and its uncertainty spread as new data arrive. Section 2 shows how a robot turns dated measurements into one estimate by building the Kalman filter on one scalar range, tracing how misdated updates corrupt it, auditing reported covariance with residual tests (comparing new readings against predictions), and separating raw occupancy from track identity.
+
+  \notecue{Next}{Trace how prediction widens range uncertainty over one sweep and how lidar and stereo updates narrow it.}
+}
+\mlsysdivider{How does a robot turn dated measurements into one estimate?}{Spatial Memory, \S9.2}
+\section{Estimation}
+
+\begin{frame}{A filter predicts, then each update narrows its spread}
+  \begin{columns}[c]
+    \begin{column}{0.60\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=5.2cm,keepaspectratio]{kalman_step}{3}
+    \end{column}
+    \begin{column}{0.37\textwidth}
+      \centering\safeimg[width=\textwidth,height=2.2cm,keepaspectratio]{ouster-os1-pointcloud.jpg}\\[0.1cm]
+      {\footnotesize Ouster OS1-64 lidar: 30 mm range precision (datasheet).\\Stereo at 1.10 m: 3.8 mm.\\[0.15cm]
+      \textbf{Gain}: how far the estimate moves toward a reading, between 0 and 1.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Point cloud: Daniel L. Lu, CC BY 4.0, Wikimedia Commons. Numbers: Spatial Memory, \S9.2 (odometry disturbance 0.1 m/s is illustrative). Bars: $\pm$1 standard deviation; gray bars are the sensors' own spreads.}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  Formulated by Kalman in 1960 and carried by MIT's Instrumentation Laboratory into Apollo lunar navigation, the Kalman filter keeps only the latest estimate and covariance rather than a full log. On the rack-end range ($\pm 1\sigma$, one standard deviation), the prior (starting belief) sits at $\pm 20$ mm. Predicting across one 50 ms lidar sweep under an illustrative 0.1 m/s odometry (self-motion) disturbance adds 5 mm in quadrature (root sum of squares), widening spread to 20.6 mm. Each scalar update sets gain $K=\sigma_{\text{pred}}^2/(\sigma_{\text{pred}}^2+\sigma_{\text{meas}}^2)$ and scales variance by $(1-K)$, weighting sharper readings higher while setting both from modeled spreads alone, independent of the measured value. Lecture 8's Ouster OS1-64 lidar (30 mm datasheet precision) gives gain 0.32 and 17.0 mm spread. Active stereo depth at 1.10 m (3.8 mm precision) earns gain 0.95 and 3.7 mm spread; doubling stereo noise to 7.6 mm leaves gain 0.83 and spread 6.9 mm.
+
+  \notecue{Watch for}{A zero-mean Gaussian filter cannot remove the Ouster's 25 mm datasheet accuracy bias; systematic bias (fixed offset) must be calibrated out before fusion.}
+
+  \notecue{Next}{See what happens to that 3.7 mm filter when the stereo update arrives stamped at host arrival instead of capture.}
+}
+\end{frame}
+
+\begin{frame}{A misdated update moves the estimate and keeps the spread}
+  \begin{columns}[c]
+    \begin{column}{0.58\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.3cm,keepaspectratio]{kalman_step4.pdf}
+    \end{column}
+    \begin{column}{0.39\textwidth}
+      \small
+      Stamped on arrival, the stereo frame is paired with a pose 39.9 mm farther along the aisle.\\[0.25cm]
+      \uncover<2->{The filter reports $\pm$3.7 mm and sits 38.0 mm off.\\[0.25cm]
+      \textbf{Fix:} apply the reading at its capture epoch. A 52-slot buffer covers 51.6 ms at 1 kHz.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Spatial Memory, \S9.2 and \S9.2.3. 39.9 mm arrival-stamp travel: the observation contract (Lecture 8). 38.0 mm and 52 slots (derived).}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  That high 0.95 stereo gain makes the filter acutely sensitive to timing errors. Applying Lecture 8's 39.9 mm arrival-stamp slip inside the update pairs the stereo frame with a pose 39.9 mm farther along the aisle, pulling the range estimate 38.0 mm off truth. Because the covariance formula depends only on modeled spreads rather than the actual residual (the gap between reading and prediction), the filter still reports $\pm 3.7$ mm. The estimate now sits about ten reported standard deviations from truth, whereas dropping the frame would leave an honest $\pm 17.0$ mm. Out-of-sequence replay prevents this error by buffering 52 ticks of 1 kHz predictions to cover 51.6 ms, rolling back to the capture epoch to apply the update, replaying inertial measurement unit (IMU) inputs forward, and rejecting any reading older than the buffer.
+
+  \notecue{Watch for}{Timestamp errors are not minor software blemishes. On a moving robot they turn directly into silent 10$\sigma$ spatial biases.}
+
+  \notecue{Next}{Predict whether a single-step residual test catches that misdated update reliably.}
+}
+\end{frame}
+
+\begin{frame}{Does a residual test catch a misdated update?}
+  \mlsysactivity{Vote}{3 min}
+  \small
+  \textbf{Innovation}: reading minus prediction. \textbf{NIS}: innovation$^2$ over predicted variance (mean 1 when honest).\\[0.06cm]
+  Misdated update raises expected NIS to 6.25; test rejects NIS $>$ 3.84.\\[0.04cm]
+  {\normalsize\choice{A}{Always caught}\qquad\choice{B}{About 2 in 3}\qquad\choice{C}{Never}}\\[0.04cm]
+  \uncover<2->{\centering\safeimg[width=0.86\textwidth,height=2.65cm,keepaspectratio]{gates.pdf}\\}
+  \uncover<3->{\footnotesize Over 50 innovations the mean NIS sits near 6.25, far above the honest 0.65 to 1.43.}
+  \mlsyscredit{Spatial Memory, \S9.2.1 (NIS, NEES, chi-square tests; Bar-Shalom et al. 2001). Probabilities from the noncentral chi-square distribution (derived).}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  Because covariance misses misdating, online audits check residuals. Normalized innovation squared (NIS) divides squared innovation by predicted variance (prior plus sensor variance). One normalized unbiased Gaussian residual squared (a chi-square variable) averages 1 with 95\% threshold 3.84 (nearly two spreads squared). The misdated offset raises expected NIS to 6.25; predict how often 3.84 catches it.
+
+  \notecue{Check}{The answer is B, about 2 in 3. Option A is tempting because 6.25 exceeds 3.84, yet biased residuals still fluctuate randomly (a noncentral chi-square distribution). When noise opposes the offset, draws fall below threshold, catching only 63\% at 3.84 (95\%) and 39\% at 6.63 (99\%), so over one third pass. Averaging 50 independent innovations separates honest filters (95\% band 0.65 to 1.43) from persistent misdating near 6.25. Offline against ground truth, normalized estimation error squared (NEES) checks state error against covariance; online, NIS checks innovations (Bar-Shalom et al. 2001).}
+
+  \notecue{Watch for}{Filters can absorb steady errors and quiet NIS, so residual tests never replace capture-epoch validation.}
+
+  \notecue{Teach}{Vote, discuss 30 seconds in pairs, and revote before showing the bars and 50-sample band.}
+
+  \notecue{Next}{Check how fast an uncalibrated IMU drifts between external range fixes.}
+}
+\end{frame}
+
+\begin{frame}{Over one second, the IMU's bias outgrows its noise}
+  \centering
+  \safeimg[width=0.92\textwidth,height=4.2cm,keepaspectratio]{imu.pdf}\\[0.15cm]
+  \small Bosch BMI088, uncalibrated: gyro bias 1$^\circ$/s, accelerometer offset 20 mg (datasheet). Bias grows as $t$ (gyro) and $t^2$ (accel.\ position); noise as $\sqrt{t}$ and $t^{3/2}$.
+  \mlsyscredit{Bosch Sensortec BMI088 data sheet, rev.\ 1.9 (2024), via Spatial Memory, \S9.2. Errors after 1 s (derived).}
+  \note{%
+  \mlsysnotemeta{1.5 min}{Optional}%
+  Between external range fixes, the filter coasts on Lecture 2's Bosch BMI088 IMU, whose datasheet figures show why inertial prediction bridges only short gaps. Over 1 second, uncorrelated random (white) gyroscope noise grows with the square root of time to 0.014$^\circ$ of heading spread, whereas its uncalibrated $1^\circ$/s bias grows linearly to $1^\circ$, shifting a point at 1.10 m sideways by 19.2 mm. Because acceleration integrates twice into position, accelerometer white noise grows faster than a square root (with time to the three-halves power, reaching 0.9 mm at 1 second), whereas its 20 mg offset (thousandths of Earth gravity) grows quadratically (half acceleration times time squared), reaching 98.1 mm at 1 second (nearly twice Lecture 2's 50 mm localization allowance) and quadrupling whenever coasting time doubles. Estimating offsets online helps only while motion makes them observable (distinguishable from true motion, Section 5).
+
+  \notecue{Teach}{For a 50-minute class, skip this IMU breakdown and state in one sentence that inertial prediction alone drifts rapidly without periodic external fixes.}
+
+  \notecue{Next}{Move from one static upright to dynamic obstacles and see why a multi-object tracker's confirmation delay must never hold up occupancy checks.}
+}
+\end{frame}
+
+\begin{frame}{A tracker's identity must not delay occupancy}
+  \begin{columns}[T]
+    \begin{column}{0.97\textwidth}
+      {\footnotesize\ttfamily\bfseries
+      def \_\_init\_\_(self, \textcolor{BlueLine}{max\_age=1, min\_hits=3}, ...):\\
+      \hspace*{1em}...\\
+      \hspace*{1em}if (...) and (\textcolor{BlueLine}{trk.hit\_streak >= self.min\_hits} or ...):\\
+      \hspace*{2em}ret.append(...)\hspace*{1em}\textcolor{black!60}{\# only confirmed, currently seen tracks}}
+    \end{column}
+  \end{columns}
+  \vspace{0.15cm}
+  \centering\safeimg[width=0.92\textwidth,height=3.3cm,keepaspectratio]{sort_timeline.pdf}
+  \mlsyscredit{Code: abewley/sort, sort.py @ 2236dff (GPL-3.0), shortened; Bewley et al., ICIP 2016. Timeline: illustrative frames. Spatial Memory, \S9.2.2.}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  In an active aisle, multiple moving people need separate filters and consistent identities across frames. In 2016, Bewley and colleagues published Simple Online and Realtime Tracking (SORT), a standard multi-object tracker baseline; its \texttt{abewley/sort} defaults (\texttt{min\_hits=3}, \texttt{max\_age=1}) withhold a new track until three consecutive frames match and drop output once occluded. When a worker enters view on frame 1, SORT withholds frames 1 and 2; at 60 Hz, that two-frame delay costs 33.3 ms, or 50.0 mm at 1.5 m/s, and SORT drops occluded frame 5. Planners using tracker velocity must charge that delay to their budget. Architecturally, raw occupied geometry enters permission checks on frame 1, occluded space reverts to unknown (treated as occupied), and tracking supplies identity and velocity only for planning.
+
+  \notecue{Watch for}{Deleting a coasting track (one predicted forward without fresh detections) never clears physical space. Across Section 2, test every covariance claim, apply updates at capture epoch, and send raw occupancy ahead of track identity.}
+
+  \notecue{Next}{With dated estimates established, Section 3 defines the timestamps and metadata every remembered pose and transform must carry.}
+}
+\end{frame}
+
+% =============================================================================
+% SECTION: RECORDS AND FRAMES
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Downstream planners and safety controllers never inspect a Kalman filter's internals. Section 3 answers what metadata every belief record and coordinate transform must carry so consumers can verify validity independently, and examines how moving frames and odometry drift age remembered geometry.
+
+  \notecue{Next}{Contrast a standard Robot Operating System 2 (ROS 2) stamped pose against the three distinct timestamps and expiry fields of a belief record.}
+}
+\mlsysdivider{What must a remembered value carry so a consumer can check it?}{Spatial Memory, \S9.3 to \S9.5}
+\section{Records}
+
+\begin{frame}{A stamped pose carries one time and no expiry}
+  \begin{columns}[c]
+    \begin{column}{0.46\textwidth}
+      {\footnotesize\ttfamily\bfseries
+      \textcolor{black!60}{\# PoseWithCovarianceStamped.msg}\\
+      std\_msgs/Header header\\
+      \hspace*{1em}builtin\_interfaces/Time \textbf{\textcolor{BlueLine}{stamp}}\\
+      \hspace*{1em}string \textbf{\textcolor{BlueLine}{frame\_id}}\\
+      PoseWithCovariance pose\\
+      \hspace*{1em}Pose pose\\
+      \hspace*{1em}float64[36] covariance\par}
+      \vspace{0.3cm}
+      \uncover<2->{\footnotesize\textbf{The belief record adds} an evidence epoch, an error-growth law, a validity region, and an expiry.}
+    \end{column}
+    \begin{column}{0.52\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{epochs.pdf}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{ROS 2 common\_interfaces, geometry\_msgs and std\_msgs @ 56be9f3 (Apache-2.0), nested fields expanded. Spatial Memory, \S9.3, \S9.4, \S9.10.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Standard robotics messages defeat evidence-freshness checks by collapsing distinct times into one field. ROS 2's \texttt{PoseWithCovarianceStamped} carries one \texttt{stamp}, a \texttt{frame\_id}, a pose, and a 36-element covariance. Separating three instants shows what is missing, distinguishing the acquisition or evidence epoch (when photons hit the sensor), the estimate epoch (the time predicted to), and the publication epoch (when sent). Collapsing them lets a republished prediction disguise stale evidence as fresh. The belief record, seventh in Lecture 1's record chain, adds an evidence epoch, an error-growth law, a validity region (the operating conditions where that law holds), and an expiry. Small clock slips cost real distance; Lecture 8's 0.2 ms clock-conversion bound costs 0.3 mm at 1.5 m/s, and a 2.5 ms camera-encoder timing skew costs 4.25 mm at 1.7 m/s.
+
+  \notecue{Watch for}{Softmax confidence (a classifier's probability-like score from Lecture 3) specifies neither millimeters nor error growth over time.}
+
+  \notecue{Next}{Coordinate transforms age too; predict whether chaining a 16.7 ms stale camera edge with a live moving wrist pose misses a 1 mm latch slot.}
+}
+\end{frame}
+
+\begin{frame}{Does one stale frame miss a 1 mm slot?}
+  \mlsysactivity{Predict}{2.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.36\textwidth}
+      \begin{mlsyscard}{mlsysaccent}
+        \footnotesize
+        Finger 0.15 m beyond the wrist.\\
+        Wrist turning at 0.30 rad/s.\\
+        Unseen drift at most 12 mm/s.\\
+        Initial error 0.1 mm.\\
+        Camera frame 16.7 ms.\\
+        Slot tolerance 1 mm.
+      \end{mlsyscard}
+      \vspace{0.02cm}
+      {\footnotesize Chains cached camera-to-slot edge with live wrist pose.}
+    \end{column}
+    \begin{column}{0.60\textwidth}
+      \centering
+      \mlsyssteps[width=\textwidth,height=4.0cm,keepaspectratio]{lever_step}{3}\\[0.1cm]
+      \uncover<3->{{\small The lever arm, at 0.75 mm, sets the error; a faster clock does not.}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Spatial Memory, \S9.5, fig.\ 4 (illustrative; derived). Explore: Frame Staleness Error on mlsysbook.ai.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  A finger 0.15 m past a wrist rotating at 0.30 rad/s enters a 1 mm cage-door latch slot. With 0.10 mm initial error, 12 mm/s unseen drift, and a 16.7 ms camera period, the code chains a cached camera-to-slot transform with the live wrist pose. Predict whether it stays inside 1 mm.
+
+  \notecue{Check}{It misses. A tempting answer is yes, because drift adds only $12\text{ mm/s} \times 0.0167\text{ s} = 0.20$ mm. Rotating the 0.15 m lever arm swings the cached edge by $0.15\text{ m} \times 0.30\text{ rad/s} \times 16.7\text{ ms} = 0.75$ mm. Adding the 0.10 mm initial error reaches 1.05 mm, 5\% past tolerance into the strike plate. Composing every edge at capture epoch removes the 0.75 mm lever term, leaving 0.30 mm.}
+
+  \notecue{Watch for}{Matrix multiplication raises no software exception. Every transform edge is a dated belief sized at the fingertip.}
+
+  \notecue{Teach}{Have students predict before showing the error bars.}
+
+  \notecue{Next}{Inspect ROS 2 \texttt{tf2} source code showing how the transform library refuses future extrapolation.}
+}
+\end{frame}
+
+\begin{frame}{tf2 refuses to compose a chain past its newest sample}
+  \vspace{0.02cm}
+  {\small\ttfamily\bfseries
+  \} else \{\hspace{1em}\textcolor{black!60}{// Catch cases that would require extrapolation}\\
+  \hspace*{1em}if (\textbf{\textcolor{BlueLine}{target\_time > latest\_time}}) \{\\
+  \hspace*{2em}cache::createExtrapolationException2(...);\\
+  \hspace*{2em}return 0;\\[0.08cm]
+  \textcolor{RedLine}{"Lookup would require extrapolation into the future. ..."}\par}
+  \vspace{0.12cm}
+  \centering
+  \begin{tikzpicture}[font=\scriptsize, ar/.style={-{Stealth[length=2mm]}, thick}]
+    \draw[thick, gray] (0,0) -- (11.6,0) node[right] {time};
+    \foreach \x/\lab in {1.5/$t_0$, 4.5/$t_1$, 7.2/{\textbf{\textcolor{BlueLine}{latest\_time}}}} {
+      \fill[BlueLine] (\x,0) circle (2.2pt);
+      \node[below=2pt] at (\x,0) {\lab};
+    }
+    \fill[RedLine] (9.8,0) circle (2.4pt);
+    \node[below=2pt, text=RedLine, font=\scriptsize\bfseries] at (9.8,0) {target\_time};
+    \draw[ar, RedLine, dashed] (7.35,0.28) -- (9.65,0.28) node[midway, above, font=\scriptsize\bfseries, text=RedLine] {extrapolation refused};
+  \end{tikzpicture}\\[0.10cm]
+  \raggedright\small Every edge is evaluated at one query time. The hybrid pose appears only when application code caches an edge and pairs it with a live lookup.
+  \mlsyscredit{ros2/geometry2, tf2/src/cache.cpp @ d2b2b74 (BSD-3-Clause), TimeCache::findClosest and createExtrapolationException2, shortened. Foote, TePRA 2013. Spatial Memory, \S9.5.}
+  \note{%
+  \mlsysnotemeta{1.5 min}{Optional}%
+  Preventing that hybrid-pose mismatch requires evaluating every edge in a transform chain at one common time. ROS 2's \texttt{tf2} transform library (introduced by Foote in 2013) enforces this rule in \texttt{tf2/src/cache.cpp} by evaluating all edges at \texttt{target\_time} and throwing an extrapolation exception whenever \texttt{target\_time > latest\_time}. The lever-arm miss from the preceding slide occurs only when application code caches a stale edge manually or republishes it with a fresh timestamp. On the permission path, a failed lookup must never block waiting for new samples. Like Lecture 4's non-blocking one-slot mailbox, it returns without waiting and lets the last validated transform age out, failing closed by denying motion once validity expires.
+
+  \notecue{Teach}{For a 50-minute class, skip this C++ excerpt and state verbally that every edge in a transform chain must be queried at one common epoch.}
+
+  \notecue{Next}{Move from arm-joint transforms to wheeled base odometry and estimate how far it can travel before spending Lecture 2's 50 mm localization allowance.}
+}
+\end{frame}
+
+\begin{frame}{How far can wheel odometry drive before 50 mm?}
+  \mlsysactivity{Estimate}{3 min}
+  \begin{columns}[c]
+    \begin{column}{0.35\textwidth}
+      \begin{mlsyscard}{mlsysaccent}
+        \footnotesize
+        UMBmark: 4 m square, 16 m path.\\[0.04cm]
+        Return error: 317 mm raw, 21 mm calibrated.\\[0.04cm]
+        Bound: 50 mm; aisle 30 m at 1.3 m/s.
+      \end{mlsyscard}
+      \vspace{0.12cm}
+      \uncover<2->{\footnotesize Raw: $50 / (317/16) = \mathbf{2.5\text{ m}}$\\[0.05cm]
+      Calibrated: $50 / (21/16) = \mathbf{38.1\text{ m}}$}
+    \end{column}
+    \begin{column}{0.62\textwidth}
+      \centering
+      \only<1|handout:0>{\safeimg[width=\textwidth,height=4.3cm,keepaspectratio]{umbmark_step1.pdf}}%
+      \only<2-|handout:1>{\safeimg[width=\textwidth,height=4.3cm,keepaspectratio]{umbmark_step2.pdf}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Borenstein and Feng, IEEE T-RA 1996, via Spatial Memory \S9.5.1 (derived).}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  Unlike bolted arm encoders, a wheeled base has no floor anchor. In 1996, Borenstein and Feng introduced the University of Michigan Benchmark (UMBmark), a bidirectional 4 m square (16 m total) isolating wheel errors, giving 317 mm raw error and 21 mm calibrated. Compute how far each runs before spending Lecture 2's 50 mm localization allowance.
+
+  \notecue{Check}{Raw odometry drifts $317\text{ mm} / 16\text{ m} = 2.0\%$ of distance, spending 50 mm in 2.5 m (1.9 s at 1.3 m/s) and reaching 594.4 mm over a 30 m aisle, 11.9$\times$ the bound. A tempting guess is that raw encoders span an aisle, yet calibrating wheel diameters and wheelbase (wheel spacing) cuts drift 15.1$\times$ to 0.13\%, reaching 38.1 m, barely past one aisle.}
+
+  \notecue{Watch for}{UMBmark ran unloaded at 0.2 m/s (6.5$\times$ slower than warehouse speed) with about 25 mm run-to-run spread, exceeding the 21 mm calibrated mean. Odometry only bridges between map fixes under that 50 mm allowance.}
+
+  \notecue{Teach}{Give pairs two minutes to compute both distances before revealing the answers.}
+
+  \notecue{Next}{Test all 127 ranked KITTI camera- and lidar-odometry methods against that 30 m aisle and examine map-correction jumps.}
+}
+\end{frame}
+
+\begin{frame}{Every ranked odometry method spends 50 mm within one aisle}
+  \centering
+  \safeimg[width=0.94\textwidth,height=5.0cm,keepaspectratio]{kitti.pdf}\\[0.1cm]
+  \small A loop closure then moves remembered cells without renewing their evidence.
+  \mlsyscredit{KITTI odometry leaderboard, 127 ranked methods (cvlibs.net, verified 2026-10-12); Geiger et al., CVPR 2012. Road driving. Spatial Memory, \S9.5.1.}
+  \note{%
+  \mlsysnotemeta{1.5 min}{Optional}%
+  Laboratory calibration removes only systematic error, whereas road tracking faces real slip and vibration. Across all 127 ranked methods on Lecture 8's KITTI driving benchmark (100 to 800 m stretches), every method spends the 50 mm allowance inside one 30 m aisle; the best drifts 0.53\% (9.4 m), median lidar 0.68\% (7.4 m), and median stereo 1.23\% (4.0 m). When simultaneous localization and mapping (SLAM) closes a loop on revisiting a place, re-optimizing its pose graph (linked past poses) shifts remembered obstacle geometry (map cells) without new evidence. The local safety map that the permission path queries (built in Section 4) therefore stays in Lecture 8's continuous \texttt{odom} frame, tagged with its pose-graph revision so loop closure triggers an explicit rebuild. Across Section 3, every belief and transform carries its evidence epoch and frame, renewed only by fresh measurements.
+
+  \notecue{Teach}{For a 50-minute class, skip this plot, note that every belief and transform carries its evidence epoch and frame, and enter Section 4.}
+
+  \notecue{Next}{With poses and frames dated, Section 4 selects a scene map that answers clearance queries inside one permission tick.}
+}
+\end{frame}
+
+% =============================================================================
+% SECTION: MAPS
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Section 4 scales spatial memory from single points to full 3D scene maps, working backward from the safety microcontroller's microsecond query budget and on-chip static random-access memory (SRAM) limit.
+
+  \notecue{Next}{Budget the collision-check time and memory reads available per body sphere on the 1 kHz permission microcontroller.}
+}
+\mlsysdivider{Which map answers a clearance query inside one permission tick?}{Spatial Memory, \S9.6}
+\section{Maps}
+
+\begin{frame}{The permission controller gets 2 {\textmu}s per body sphere}
+  \begin{columns}[c]
+    \begin{column}{0.42\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.0cm,keepaspectratio]{er-flex-mobile-manipulator.jpg}
+    \end{column}
+    \begin{column}{0.55\textwidth}
+      \small
+      The body is covered by 50 spheres. Each tick asks: how far is each sphere from anything not known to be free?\\[0.25cm]
+      1 kHz tick, 100 {\textmu}s for collision checks:\\
+      100 {\textmu}s $\div$ 50 spheres $=$ \textbf{2 {\textmu}s per sphere}.\\[0.15cm]
+      \uncover<2->{On-chip SRAM at 3.2 GB/s, 8-byte cells:\\
+      \textbf{800 reads per query}, before any arithmetic.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: Auledas, CC BY 4.0, Wikimedia Commons (ER-FLEX: MiR250 base, UR16e arm). Allocation: Spatial Memory, \S9.6.1 (illustrative). 800 reads: derived.}
+  \note{%
+  \mlsysnotemeta{1.5 min}{Core}%
+  To size the query budget, cover the warehouse mobile manipulator's hull and arm (shown on the ER-FLEX platform) with 50 bounding spheres, turning collision verification into asking how far each sphere sits from any space not known to be free. Allocating 100 $\mu$s of the 1 kHz tick, 40\% of Lecture 4's declared 250 $\mu$s worst-case execution time (WCET), leaves 2 $\mu$s per sphere. Converting that time into memory traffic sets the hardware ceiling. Streaming 8-byte cells from on-chip microcontroller SRAM at 3.2 GB/s permits at most 800 reads per sphere before any arithmetic, so the map representation's read count sets the limit.
+
+  \notecue{Watch for}{These 2 $\mu$s and 800-read figures are design allocations that require hardware measurement on the target safety microcontroller unit (MCU).}
+
+  \notecue{Next}{Test occupancy grids, octrees, and Euclidean signed distance fields against that 800-read ceiling.}
+}
+\end{frame}
+
+\begin{frame}{Only a distance field answers a sphere query in 8 reads}
+  \centering
+  \safeimg[width=0.90\textwidth,height=4.35cm,keepaspectratio]{reads.pdf}\\[0.06cm]
+  \small The representation follows the query. \textbf{ESDF} (Euclidean signed distance field): each cell stores the distance to the nearest obstacle.
+  \mlsyscredit{Spatial Memory, \S9.6.1, table 1 and figure 7: counts for a 0.25 m sphere plus 0.10 m clearance; octree depth $\lceil\log_2(10\,\text{m}/\text{pitch})\rceil$. Read counts (derived); latencies are unmeasured.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  Testing each representation against the 800-read ceiling for a 0.25 m body sphere plus 0.10 m clearance (a 0.35 m radius) across three voxel pitches (the side lengths of 3D grid cells) separates query cost sharply. An occupancy grid inspects every cell inside that 0.35 m ball, taking 1,437 reads at 5 cm pitch and 22,449 at 2 cm. A coarse 10 cm grid fits under 800 reads, yet its 87 mm quantization error (rounding to cell centers) consumes the clearance. An octree, a hierarchical 3D tree such as OctoMap (Hornung and colleagues' 2013 probabilistic mapper), adds 8 dependent tree-descent levels at 5 cm and hits 11,494 reads. Only a Euclidean signed distance field (ESDF), storing nearest-obstacle distance per cell, answers in 8 corner reads via trilinear interpolation (blending surrounding corners) at any pitch. Truncated signed distance fields measure distance only along sensor rays and miss off-axis obstacles, while Gaussian splats render pixels rather than clearance bounds.
+
+  \notecue{Next}{Check whether the safety microcontroller can build that ESDF itself or must read a host-built snapshot.}
+}
+\end{frame}
+
+\begin{frame}{The host builds the distance field outside the tick}
+  \begin{columns}[c]
+    \begin{column}{0.50\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.4cm,keepaspectratio]{nvblox-fig8-corridor.png}\\[0.05cm]
+      {\footnotesize nvblox on a ground robot: a distance-field slice and a person (blue).}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.4cm,keepaspectratio]{nvblox_esdf.pdf}
+    \end{column}
+  \end{columns}
+  \vspace{0.15cm}
+  \centering\small The tick reads a frozen snapshot; it never waits on the map.
+  \mlsyscredit{Millane et al., ``nvblox,'' ICRA 2024 (arXiv 2311.00626): Fig.~8 cropped; Table II, average incremental ESDF runtime (Redwood and Cow and Lady sequences). Spatial Memory, \S9.6.1.}
+  \note{%
+  \mlsysnotemeta{1.5 min}{Optional}%
+  Answering a query takes microseconds, yet rebuilding the distance field is too slow for a 1 ms safety tick. Built as a GPU-accelerated mapping library that constructs ESDFs incrementally from depth streams, \texttt{nvblox} (Millane et al., ICRA 2024) still averages 1.9 ms per update. Two central-processor (CPU) incremental ESDF builders run slower still, Fiesta at 13 ms and Voxblox (Oleynikova and colleagues' 2017 mapper) at 58 ms, so all three exceed one tick. The host therefore updates and validates the map, extracts a bounded stopping-corridor snapshot, and hands it to the safety MCU, which reads it without waiting and ages it locally if the host stalls. Lecture 13 examines the competing memory traffic (shared-memory contention) involved.
+
+  \notecue{Teach}{For a 50-minute class, skip this runtime chart and note verbally on the ray-update slide that the host builds ESDF snapshots outside the tick.}
+
+  \notecue{Next}{With the host supplying frozen ESDF snapshots, size microcontroller SRAM and host storage to set voxel resolution.}
+}
+\end{frame}
+
+\begin{frame}{A 5 cm snapshot of the stopping corridor fits in 1.05 MB}
+  \centering
+  \safeimg[width=0.95\textwidth,height=4.15cm,keepaspectratio]{snapshot.pdf}\\[0.08cm]
+  {\footnotesize Host map: dense 1 cm grid (300 m$^3$) takes 2.4 GB; hashed band takes 76.8 MB (31$\times$ less).}\\[0.02cm]
+  {\footnotesize\textcolor{midgray}{MCU SRAM context: STM32H7 1 MB; Infineon AURIX TC397 6.9 MB.}}
+  \mlsyscredit{Snapshot: 2.86 m$^3$ corridor, 8 B/cell, 1.05 MB SRAM (\S9.6.1). Host map: NM 9.1 (illustrative; derived).}
+  \note{%
+  \mlsysnotemeta{2 min}{Optional}%
+  Because ESDF query cost stays constant across pitches, on-chip SRAM sets the resolution for the 2.86 m$^3$ stopping-corridor snapshot (aisle width, clear distance, and 2 m of arm height at 8 B/cell). At 5 cm pitch, it takes 183 kB inside 1.05 MB of SRAM (between microcontrollers such as the 1 MB STM32H7 and 6.9 MB Infineon AURIX TC397), subtracting up to 43 mm of quantization from clearance, whereas 2 cm needs 2.86 MB and overflows. On the host (Napkin Math 9.1), a dense 1 cm grid of a 300 m$^3$ workcell takes 2.4 GB ($3 \times 10^8$ voxels); allocating only $8^3$-voxel blocks in a spatial hash table across a $\pm 4$ cm band (4 cm on each side of 120 m$^2$ of surfaces) cuts payload to 76.8 MB, or 3.2\% (31$\times$ smaller).
+
+  \notecue{Watch for}{In a surface-band map, an unallocated block does not separate space observed free from space never observed. Memory allocation is never physical evidence.}
+
+  \notecue{Teach}{For a 50-minute class, skip this SRAM sizing slide and move directly to ray-casting updates.}
+
+  \notecue{Next}{Trace which cells one lidar ray renews and why unknown and expired cells must count as obstacles.}
+}
+\end{frame}
+
+\begin{frame}{A lidar return renews only the cells its ray crossed}
+  \centering
+  \mlsyssteps[width=0.94\textwidth,height=5.4cm,keepaspectratio]{ray_grid_step}{4}
+  \mlsyscredit{Spatial Memory, \S9.6.1, fig.\ 8 and table 2 (redrawn). Explore: Ray Update Epochs on mlsysbook.ai.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  A fast distance field still misleads if it renews cells no sensor observed. Ray-casting (following a laser ray from sensor to hit) updates evidence strictly along the beam. A lidar return at time $t_1$ marks every traversed cell free at $t_1$, providing negative evidence that clears transient phantoms along that line, and marks the hit cell occupied at $t_1$. Cells hidden behind the hit and cells off the ray keep their older epoch $t_0$, so a scan down the aisle renews zero cells behind racking. Map publication time therefore certifies zero cells. Each voxel must carry its own evidence epoch and an explicit four-state tag in which unknown and expired cells both count as occupied obstacles.
+
+  \notecue{Watch for}{In a probabilistic grid, a log-odds value (log of occupied-to-free probability odds) of zero conflates ``never observed'' with ``equal hits and misses,'' so explicit cell states are required alongside the 2 $\mu$s dated ESDF snapshot.}
+
+  \notecue{Next}{If rays renew only seen cells, what should happen to cells nobody observes? Compare five map-forgetting rules to see which can certify an empty aisle.}
+}
+\end{frame}
+
+\begin{frame}{Which forgetting rule could certify an empty aisle?}
+  \mlsysactivity{Discuss}{3 min}
+  \footnotesize
+  \renewcommand{\arraystretch}{1.12}
+  \begin{tabular}{@{}P{3.9cm}P{6.3cm}P{3.4cm}@{}}
+    \toprule
+    \textbf{Mechanism} & \textbf{A cell nobody observes} & \textbf{Example (2026)} \\
+    \midrule
+    Clamped log-odds & does not change & OctoMap \\
+    Per-cell transition model & relaxes toward a learned long-run value & Markov-chain grids \\
+    Decay toward unknown & relaxes toward 0.5 at a fixed rate & nvblox \\
+    Change detected on revisit & does not change until seen again & Khronos \\
+    \uncover<2->{\textbf{Deterministic expiry}} & \uncover<2->{becomes unknown when a walker could reach it} & \uncover<2->{this lecture's design} \\
+    \bottomrule
+  \end{tabular}\\[0.15cm]
+  \small Two minutes with a neighbor: which rows could the permission path rely on?
+  \mlsyscredit{Spatial Memory, \S9.6.1 and table 3; Hornung et al. 2013; Saarinen et al. 2012; Millane et al. 2024; Schmid et al. 2024.}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  Once a cell falls out of view, a map needs a forgetting rule. Decide which of the first four published rules, if any, can certify an empty aisle.
+
+  \notecue{Check}{None of the first four certifies safety automatically. Clamped log-odds (OctoMap) never expire unseen cells; Markov-chain models track historical averages rather than worst-case intrusion; Khronos (a 2024 spatio-temporal SLAM mapper) detects change only on revisit. Fixed-rate decay (nvblox) is tempting as unseen cells fade, yet qualifies only if faster than worst-case walking entry. Deterministic expiry reverts every cell to unknown no later than when a speed-bounded walker can reach it. Statistical models still aid routing, while Lecture 10 develops forward occupancy (projecting where tracked people may move).}
+
+  \notecue{Watch for}{Slow decay acts optimistically whenever it lags entry speed. Section 4 matched the map to the query, froze dated ESDF snapshots, renewed only ray-crossed cells, and tied expiry to physical speed.}
+
+  \notecue{Teach}{Give pairs two minutes on the four rules before revealing deterministic expiry.}
+
+  \notecue{Next}{Section 5 computes deterministic expiry deadlines for the rack end, the latch slot, and the conveyor mug.}
+}
+\end{frame}
+
+% =============================================================================
+% SECTION: EXPIRY
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Section 5 returns to the opening rack-end prediction, computes exact invalidation horizons (expiry deadlines) from physical motion bounds, and examines the observability ceiling where different states produce identical readings and estimation ends.
+
+  \notecue{Next}{Examine the top-down geometry of the rack end separating free space ahead from free space abreast.}
+}
+\mlsysdivider{How long does a remembered scene stay true enough to move on?}{Spatial Memory, \S9.7 to \S9.10}
+\section{Expiry}
+
+\begin{frame}{At the rack end, the cross aisle is hidden from the start}
+  \begin{columns}[c]
+    \begin{column}{0.26\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.2cm,keepaspectratio]{warehouse-aisle-racks.jpg}
+    \end{column}
+    \begin{column}{0.71\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.5cm,keepaspectratio]{rack_top.pdf}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: W.carter, CC0, Wikimedia Commons. Top view: Spatial Memory, \S9.7.1 and figure 10 (illustrative 150 mm side gap; 1.10 m clear distance; ISO 13855 walking speed).}
+  \note{%
+  \mlsysnotemeta{2 min}{Core}%
+  Before computing a number for the opening rack-end prediction, compare where the hidden boundary sits relative to the robot base driving toward a rack corner 1.10 m ahead. Beyond the upright, the cross aisle is occluded from the start, so an unseen person could reach any point inside a disc expanding at 1.6 m/s from the occlusion boundary (the line where the rack blocks view). Ahead of the robot, that hidden boundary lies 1.10 m away. Abreast of the robot, the rack face sits only 150 mm from the hull, so memory ahead must outlast memory abreast.
+
+  \notecue{Watch for}{Spatial memory cannot guess where a hidden worker is. It can certify only where a worker could not physically have reached yet.}
+
+  \notecue{Next}{Compute the exact invalidation horizons that resolve the opening prediction for both ahead and abreast.}
+}
+\end{frame}
+
+\begin{frame}{The frame certifies 593.75 ms ahead and 0 ms abreast}
+  \begin{columns}[c]
+    \begin{column}{0.66\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=4.6cm,keepaspectratio]{erosion_step}{3}
+    \end{column}
+    \begin{column}{0.31\textwidth}
+      \small
+      $T_{\text{inv}} = \dfrac{d_{\text{free}} - \delta_{\text{loc}} - \delta_{\text{margin}}}{v_{\text{walk}}}$\\[0.25cm]
+      {\footnotesize $d_{\text{free}}$: depth seen free\\$\delta_{\text{loc}}$: 50 mm localization\\$\delta_{\text{margin}}$: 100 mm reserve\\$v_{\text{walk}}$: 1.6 m/s}\\[0.25cm]
+      \uncover<3->{\footnotesize\textbf{Ahead:} 0.95 m $\div$ 1.6 m/s\\\textbf{Abreast:} 0 m $\div$ 1.6 m/s}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Spatial Memory, eq.\ 12 and NM 9.2 (derived). Explore: Belief Invalidation Horizon on mlsysbook.ai.}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  Napkin Math 9.2 applies $T_{\text{inv}} = (d_{\text{free}} - \delta_{\text{loc}} - \delta_{\text{margin}}) / v_{\text{walk}}$ with $\delta_{\text{loc}} = 50$ mm, $\delta_{\text{margin}} = 100$ mm, and $v_{\text{walk}} = 1.6$ m/s (0.625 ms/mm). For space ahead ($d_{\text{free}} = 1.10$ m), 950 mm of net depth erodes in 593.75 ms, confirming Choice C from the opening prediction. Subtracting Lecture 8's 51.6 ms dispatch age, during which 82.6 mm eroded before memory saw the frame, leaves 542.15 ms (about 33 frames). Checking space abreast ($d_{\text{free}} = 0.15$ m) gives $0.15 - 0.05 - 0.10 = 0$, leaving 0 ms even at capture (Choice A). Even a 120 Hz camera cannot improve that, because visible depth, rather than frame rate, sets the horizon.
+
+  \notecue{Watch for}{This formula bounds a stationary hull. A walker closing toward a base stopping from 1.5 m/s adds 1.41 m of walker travel on top of the base's own stopping distance, which Lecture 12 sizes.}
+
+  \notecue{Next}{Free-space erosion grew linearly at constant walking speed; next, solve a quadratic invalidation horizon when unmodeled acceleration enters blind finger insertion into the 1 mm latch slot.}
+}
+\end{frame}
+
+\begin{frame}{When must the finger's blind insertion stop?}
+  \mlsysactivity{Estimate}{3 min}
+  \begin{columns}[c]
+    \begin{column}{0.41\textwidth}
+      \small
+      The finger hides the slot from the wrist camera.\\[0.12cm]
+      Error bound after $\Delta t$ s unseen:\\
+      $E(\Delta t) = 0.1 + 12\,\Delta t + 25\,\Delta t^2$ mm\\[0.10cm]
+      Tolerance: 1 mm.\\[0.14cm]
+      \uncover<2->{\footnotesize $25\Delta t^2 + 12\Delta t - 0.9 = 0 \Rightarrow \mathbf{66\text{ ms}}$\\[0.14cm]}
+      \textbf{Invalidation horizon}: first time $E(\Delta t)$ reaches tolerance.
+    \end{column}
+    \begin{column}{0.57\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=5.0cm,keepaspectratio]{latch_step}{2}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Spatial Memory, \S9.7.2, \S9.7.3, definition 9.2 (0.1 mm, 12 mm/s, 50 mm/s$^2$ illustrative). Roots (derived).}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  Once the finger hides the 1 mm latch slot from the wrist camera, bounded error grows as $E(\Delta t) = 0.1 + 12\Delta t + 25\Delta t^2$ mm (0.1 mm initial error, 12 mm/s drift, half of 50 mm/s$^2$ disturbance). Solve $25\Delta t^2 + 12\Delta t - 0.9 = 0$ for the stopping deadline.
+
+  \notecue{Check}{The positive root is $\Delta t = 66$ ms, the invalidation horizon past which blind motion is unauthorized. A tempting shortcut drops $25\Delta t^2$ for a constant-velocity model at 75 ms, yet bounded error there reaches 1.14 mm, 14.1\% past the wall (9 ms of collision). Tightening tolerance to 0.30 mm cuts the horizon 4.1$\times$ to 16.1 ms, beyond the 3.3$\times$ tolerance cut because 0.1 mm initial error takes a larger share.}
+
+  \notecue{Watch for}{Physics sets belief expiry, rather than software timeouts. Computed over an action chunk, this root is Lecture 3's evidence horizon and caps Lecture 10's intent lease.}
+
+  \notecue{Teach}{Give pairs two minutes to solve the quadratic before showing the curves.}
+
+  \notecue{Next}{See why ROS 2 Deadline and Lifespan Quality of Service (QoS) policies miss a frozen camera republishing its last transform.}
+}
+\end{frame}
+
+\begin{frame}{Fresh timestamps on a dead camera pass every age check}
+  \begin{columns}[c]
+    \begin{column}{0.38\textwidth}
+      \footnotesize
+      \textbf{ROS 2 QoS policies}, as documented:\\[0.1cm]
+      \textbf{Deadline}: ``the expected maximum amount of time between subsequent messages being published to a topic''\\[0.1cm]
+      \textbf{Lifespan}: ``the maximum amount of time between the publishing and the reception of a message without the message being considered stale or expired''
+    \end{column}
+    \begin{column}{0.60\textwidth}
+      \centering
+      \mlsyssteps[width=\textwidth,height=4.8cm,keepaspectratio]{frozen_step}{2}\\[0.05cm]
+      {\footnotesize Last mug pose republished at 1 kHz, fresh stamps.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{ros2/ros2\_documentation, About Quality of Service settings @ da7d703 (CC BY 4.0). Scenario: Spatial Memory, \S9.9 (0.20 m/s belt, illustrative). 20 mm (derived).}
+  \note{%
+  \mlsysnotemeta{2 min}{Optional}%
+  Middleware timers cannot enforce these physical deadlines because ROS 2's Deadline tracks only the gap between publications and Lifespan tracks only publish-to-receive transit time, neither tracking photon capture. If the wrist camera freezes at 10 ms while a republisher keeps emitting the last mug pose at 1 kHz with fresh system timestamps, consumers checking message-header age see $<1$ ms and pass a 5 ms threshold. Meanwhile, the mug rides 20 mm along the 0.20 m/s conveyor over 100 ms, exceeding the 15 mm grasp tolerance in a silent frozen-transform failure. Preserving the original evidence epoch across republishing exposes the freeze right away, mirroring Lecture 4's middleware lesson.
+
+  \notecue{Teach}{For a 50-minute class, skip this frozen-transform walkthrough and note verbally on the lifecycle slide that republishing never advances evidence epoch.}
+
+  \notecue{Next}{Compare expiry horizons across four simultaneous beliefs on one robot to see why one global timeout fails.}
+}
+\end{frame}
+
+\begin{frame}{Four beliefs on one robot expire between 0 and 594 ms}
+  \centering
+  \safeimg[width=0.92\textwidth,height=4.2cm,keepaspectratio]{horizons.pdf}\\[0.15cm]
+  \small One staleness timeout for the whole robot over-admits some rows and halts others.
+  \mlsyscredit{Spatial Memory, table 4 (coworker: 15 mm initial error, 150 mm tolerance, 1.6 m/s). 84 ms (derived).}
+  \note{%
+  \mlsysnotemeta{1.5 min}{Optional}%
+  On one mobile manipulator, four concurrent beliefs span from immediate expiry to over half a second, differing by a factor of 9 even across the three nonzero horizons, because each has its own initial error, growth law, and tolerance. Free space abreast expires at 0 ms, and the latch-slot finger expires at 66 ms. For a tracked coworker beside the arm, 15 mm initial error and 150 mm tolerance at 1.6 m/s give 84 ms, and tightening tolerance to 100 mm cuts that to 53 ms. Free space ahead lasts 593.75 ms. A single 100 ms staleness timeout for the whole robot therefore over-admits expired finger and coworker beliefs while halting an aisle that still holds 0.49 s of certified clearance.
+
+  \notecue{Teach}{For a 50-minute class, skip this comparison chart and move directly to the belief-record lifecycle.}
+
+  \notecue{Next}{Trace the belief record's state machine and work through the mug-grasp admission calculation.}
+}
+\end{frame}
+
+\begin{frame}{The belief record admits the mug grasp with 24.8 ms left}
+  \centering
+  \safeimg[width=0.95\textwidth,height=4.5cm,keepaspectratio]{lifecycle.pdf}\\[0.1cm]
+  \small Mug on a 0.20 m/s belt, 3 mm initial error, 15 mm tolerance, used 35 ms after capture:\\
+  \uncover<2->{$3 + 0.20\times(35 + 0.2) = 10.04$ mm $\le 15$ mm. \textbf{4.96 mm and 24.8 ms remain.}}
+  \mlsyscredit{Spatial Memory, \S9.10, figure 12, and Napkin Math 9.3 (illustrative inputs; 0.2 ms clock-conversion bound). Derived.}
+  \note{%
+  \mlsysnotemeta{2.5 min}{Core}%
+  To enforce physical deadlines without trusting publishers, the belief record tracks four lifecycle states. It stays VALID while actively measured, enters DEGRADED once occluded as uncertainty grows under its declared error law, and turns EXPIRED upon reaching tolerance or leaving its validity region. It returns to VALID only through fresh observations passing innovation checks, never through prediction or republishing, while UNOBSERVABLE (labeled rank-deficient because measurements over time cannot uniquely separate distinct physical states, examined next) requires restoring physical observability. In Napkin Math 9.3, for a mug on a 0.20 m/s conveyor with 3 mm initial error and 15 mm tolerance, 35 ms elapsed plus Lecture 8's 0.2 ms clock-conversion bound (35.2 ms) gives $3\text{ mm} + 0.20\text{ mm/ms} \times 35.2\text{ ms} = 10.04\text{ mm} \le 15\text{ mm}$. That leaves 4.96 mm and 24.8 ms before expiry at 60 ms, with 59.8 ms latest use age, matching Lecture 2's 60 ms deadline.
+
+  \notecue{Watch for}{Passing admission at 35 ms does not guarantee grasp completion before 60 ms, and an unmodeled bump expires the record right away.}
+
+  \notecue{Next}{Examine the observability ceiling where zero filter innovation hides a 60\% drop in grip force.}
+}
+\end{frame}
+
+\begin{frame}{A zero innovation can hide a 60 percent loss of grip}
+  \begin{columns}[c]
+    \begin{column}{0.55\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.0cm,keepaspectratio]{force.pdf}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \footnotesize
+      Wrist strain gauge (e.g., ATI Nano17) reads force $+$ bias. Heat drifts the bias 0.2 N/min.\\[0.1cm]
+      \textbf{Observable}: different true states give different readings. Here they do not, and that observability ceiling limits every estimator.\\[0.15cm]
+      \centering\safeimg[width=0.92\textwidth,height=2.1cm,keepaspectratio]{spirit-testbed-jpl.jpg}\\
+      {\scriptsize JPL test rover rehearsing Spirit's escape, 2009.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Spatial Memory, \S9.8 (illustrative strain-gauge case). Photo: NASA/JPL-Caltech, Wikimedia Commons (``Spirit Sandbox Setup''). 3 N and 60 percent (derived).}
+  \note{%
+  \mlsysnotemeta{3 min}{Core}%
+  Innovation checks fail completely when distinct physical states produce identical readings, which is why the lifecycle needs an UNOBSERVABLE state. A wrist force-sensing strain gauge (ATI Nano17 class) reports true force plus thermal bias, so 5 N force with 0 N bias, 2 N with 3 N bias, and 0 N with 5 N bias all read 5 N. As actuator heat drifts bias by 0.2 N/min over 15 minutes (3 N total), true grip drops 60\% to 2 N while innovation stays zero and a fixed-bias filter tightens confidence to $\pm 0.05$ N. No linear or neural estimator can separate unobservable states. Breaking this ceiling requires an independent physical channel (motor current), deliberate excitation (briefly unloading to zero bias), or an external reference, just as NASA's Jet Propulsion Laboratory (JPL) sandbox rehearsed Spirit's escape because cameras missed soil strength. First met on Lecture 7's glass wall, this limit is Lecture 18's observational indistinguishability.
+
+  \notecue{Next}{Section 5 bounded belief expiry and its observability ceiling; enter Section 6 to test the whole argument.}
+}
+\end{frame}
+
+% =============================================================================
+% SECTION: WRAP-UP
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Every piece of the argument is now in place, from Kalman covariance and dated transforms to ESDF snapshots, expiry deadlines, and observability limits. Section 6 stress-tests those rules against four misconceptions and closes both opening cases.
+
+  \notecue{Next}{Evaluate four true-or-false claims covering map permanence, covariance and existence, timestamp subtraction, and frame rate.}
+}
+\mlsysdivider{What can memory certify, and for how long?}{Spatial Memory, \S9.11 and \S9.12}
+\section{Wrap-Up}
+
+\begin{frame}{Vote: four spatial-memory fallacies}
+  \mlsysactivity{Vote}{2 min}
+  \footnotesize
+  \renewcommand{\arraystretch}{1.15}
+  \begin{tabular}{@{}>{\raggedright\arraybackslash}m{0.50\textwidth}>{\raggedright\arraybackslash}m{0.44\textwidth}@{}}
+    \toprule
+    \textbf{Claim} & \uncover<2->{\textbf{Verdict}} \\
+    \midrule
+    A voxel a ray found empty stays free until a sensor sees an obstacle. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} It erodes from the hidden boundary at 1.6 m/s.} \\
+    A compact covariance shows the occluded person is still there. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} Covariance assumes the person exists.} \\
+    Two records that each pass a freshness check can be subtracted. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} 20 ms of skew at 3.1 m/s is 62 mm.} \\
+    A faster camera gives memory beside the rack end. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} Depth sets the deadline; frame rate does not.} \\
+    \bottomrule
+  \end{tabular}
+  \mlsyscredit{Spatial Memory, \S9.11 (fallacies and pitfall). 62 mm $=$ (1.5 $+$ 1.6) m/s $\times$ 20 ms (derived).}
+  \note{%
+  \mlsysnotemeta{2 min}{Core}%
+  Decide whether each of the four claims in the table is True or False before reading the verdicts.
+
+  \notecue{Check}{All four claims are False, even though each sounds plausible at first. First, under the static-world fallacy, free voxels erode inward from occlusion boundaries at 1.6 m/s and expire at once abreast of the rack. Second, compact covariance describes position given existence, rather than whether an occluded person remains there; only negative ray evidence (a clear sensor ray through the predicted region) confirms the person has left and retires a track. Third, subtracting two fresh records separated by 20 ms at a 3.1 m/s closing speed ($1.5 + 1.6$ m/s) adds 62 mm of error against 50 mm of slack left in a 200 mm separation after subtracting the localization and protective allowances, so both must be projected to one evaluation epoch. Fourth, visible depth sets the deadline, so higher frame rate buys zero memory abreast.}
+
+  \notecue{Teach}{Have students mark True or False on all four claims and compare with a neighbor before revealing the verdicts.}
+
+  \notecue{Next}{Compare the rack end and Spirit at Troy side by side to close the opening cases.}
+}
+\end{frame}
+
+\begin{frame}{At the rack end, memory buys 593.75 ms ahead and none beside}
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.2cm,keepaspectratio]{erosion_step3.pdf}
+    \end{column}
+    \begin{column}{0.41\textwidth}
+      \centering\safeimg[width=0.70\textwidth,height=2.4cm,keepaspectratio]{spirit-troy-sol1899.jpg}\\[0.1cm]
+      \footnotesize\raggedright
+      Aisle: a fast camera cannot help beside the rack. Only a sensor that sees the cross aisle, or a site rule, can.\\[0.1cm]
+      Troy: appearance never observed strength. Slip was the residual that should have expired the belief.
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Spatial Memory, Napkin Math 9.2 and War Story 9.1. Photo: NASA/JPL-Caltech, public domain, Wikimedia Commons (sol 1899, 6 May 2009).}
+  \note{%
+  \mlsysnotemeta{2 min}{Core}%
+  Returning to the driving question and both opening cases brings the whole lecture together. In the warehouse aisle, one camera frame certifies 593.75 ms ahead (minus 51.6 ms of dispatch age) and 0 ms abreast. Memory attaches an expiry deadline to evidence without adding one millimeter of braking distance, so safe side passage requires an infrastructure corner sensor, a marked crossing, or slower speed recorded as site premises (tracked in Lecture 18's residual-claims register of unverified assumptions). At Troy, the hazard-camera view from Martian day (sol) 1899 shows Spirit half buried because visual appearance never observed soil shear strength. While wheel slip bounded digging depth after breakthrough, only an earlier probing slip-or-sinkage excitation could have expired that terrain belief in time.
+
+  \notecue{Next}{Consolidate these lessons into the four takeaways of Lecture 9 and their anchor numbers.}
+}
+\end{frame}
+
+\begin{frame}{Takeaways}
+  \small
+  \thumbline{thumb_kalman_step3.pdf}{A filter's covariance is a claim; date every update by capture, and test the spread with NEES offline and NIS online.}\\[0.12cm]
+  \thumbline{thumb_lifecycle.pdf}{Every belief and every transform carries its evidence epoch; only a new measurement advances it.}\\[0.12cm]
+  \thumbline{thumb_reads.pdf}{Choose the map by its query; the tick reads a dated distance snapshot in 8 reads, and unknown means obstacle.}\\[0.12cm]
+  \thumbline{thumb_horizons.pdf}{A belief expires when its error bound reaches the tolerance, 0 to 594 ms on one robot; prediction never renews it.}
+  \note{%
+  \mlsysnotemeta{1 min}{Core}%
+  Each takeaway anchors one segment of the lecture and its key number. Filter covariances are claims that require capture-epoch updates (avoiding the 38.0 mm bias) and auditing through NEES offline and NIS online. Every belief and transform carries its evidence epoch, preventing the 1.05 mm lever-arm slip. Map representation follows the safety query, giving 8 ESDF reads per sphere while treating unknown space as an obstacle. Finally, every belief expires from physical error growth, spanning 0 to 593.75 ms on one machine, and prediction alone never renews it.
+
+  \notecue{Next}{Consider three open questions on learned world models, walking-speed conventions, and slowing down versus site sensors.}
+}
+\end{frame}
+
+\begin{frame}{Open questions}
+  \normalsize
+  \begin{itemize}\setlength{\itemsep}{0.3cm}
+    \item A learned world model predicts the hidden aisle well on average. What would it take for its prediction to count as evidence?
+    \item The walking speed 1.6 m/s is a convention. Who should decide the speed bound on a site, and what evidence should they need?
+    \item Should a robot slow down near every occlusion, or should the site add sensors at every rack end?
+  \end{itemize}
+  \note{%
+  \mlsysnotemeta{1 min}{Optional}%
+  These three prompts extend the lecture's design principles into open system questions. First, a learned world model (a neural network trained to predict future scenes) carries no fresh evidence epoch and would need validated error-growth bounds to do more than guide proposals. Second, setting site walking-speed bounds raises accountability questions between site operators and engineers. Third, weighing speed caps near occlusions against corner infrastructure sensors turns safety into an explicit engineering trade.
+
+  \notecue{Teach}{Pick one prompt for brief class discussion. For a 50-minute class, skip this slide and assign one prompt alongside the Chapter 9 reading.}
+
+  \notecue{Next}{Review the Chapter 9 exercises, all three interactive spatial-memory explorers, and foundational mapping papers.}
+}
+\end{frame}
+
+\begin{frame}{Read and explore}
+  \footnotesize
+  \begin{itemize}\setlength{\itemsep}{0.05cm}
+    \item \textbf{Read:} Spatial Memory, \S9.1 to \S9.12; redo Napkin Math 9.2 for a 300 mm side gap.
+    \item \textbf{Explore:} interactive \emph{Frame Staleness Error}, \emph{Ray Update Epochs}, and \emph{Belief Invalidation Horizon} figures on mlsysbook.ai.
+    \item Thrun, Burgard, and Fox, \textit{Probabilistic Robotics}, MIT Press, 2005, ch.\ 3 and 9.
+    \item Bar-Shalom, Li, and Kirubarajan, \textit{Estimation with Applications to Tracking and Navigation}, 2001.
+    \item Hornung et al., ``OctoMap,'' \textit{Autonomous Robots}, 2013.
+    \item Oleynikova et al., ``Voxblox,'' IROS 2017; Millane et al., ``nvblox,'' ICRA 2024.
+    \item Orzechowski, Meyer, and Lauer, ``Tackling Occlusions and Limited Sensor Range with Set-Based Safety Verification,'' ITSC 2018.
+  \end{itemize}
+  \note{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Read Chapter 9 (\S9.1 to \S9.12), work through Checkpoints 9.1 to 9.3, redo Napkin Math 9.2 for a 300 mm side gap, and explore all three interactive figures on mlsysbook.ai. The cited papers anchor each topic. Thrun, Burgard, and Fox (2005) cover filters and occupancy grids, Bar-Shalom et al. (2001) cover NEES and NIS, and Hornung et al. (2013) introduce OctoMap. Oleynikova et al. (2017) and Millane et al. (2024) develop Voxblox and nvblox distance fields, and Orzechowski et al. (2018) present set-based occlusion erosion.
+
+  \notecue{Next}{Preview Lecture 10, which turns valid spatial beliefs into grounded, time-bounded intent leases.}
+}
+\end{frame}
+
+\begin{frame}[c]
+  \begin{columns}[c]
+    \begin{column}{0.30\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.6cm,keepaspectratio]{er-flex-mobile-manipulator.jpg}
+    \end{column}
+    \begin{column}{0.66\textwidth}
+      {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} GROUNDED INTENT}}\\[0.4cm]
+      {\Large\bfseries Why is recognizing the right object insufficient to authorize a robot to reach for it?}\\[0.35cm]
+      {\small\textcolor{midgray}{Spatial memory establishes how long a belief remains valid; grounded intent defines what that belief may authorize.}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: Auledas, CC BY 4.0, Wikimedia Commons.}
+  \note{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Spatial memory establishes only validity. A remembered handle lies inside a physical error bound until a deadline, which says nothing about what the robot should do with it. Lecture 10 grounds high-level requests such as ``take the mug'' to a verified object in the robot's frame and wraps that target in an intent lease inheriting this lecture's belief record, evidence epoch, and expiry horizon.
+
+  \notecue{Next}{Continue to Lecture 10, Grounded Intent.}
+}
+\end{frame}
+
+\end{document}

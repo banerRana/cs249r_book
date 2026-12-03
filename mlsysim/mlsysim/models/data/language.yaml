@@ -1,0 +1,398 @@
+BERT_Base:
+  __type__: TransformerWorkload
+  name: BERT-Base
+  architecture: Transformer
+  metadata:
+    provenance:
+      kind: literature
+      ref: 'Devlin et al. (2019), BERT: Pre-training of Deep Bidirectional Transformers'
+      url: https://arxiv.org/abs/1810.04805
+      verified: '2026-03-06'
+      notes: The 22 GFLOP inference reference is one sequence at length 128.
+      id: prov:devlin-bert-2019
+  parameters: 110000000.0 param
+  inference_flops: 22000000000.0 flop
+  layers: 12
+  hidden_dim: 768
+  heads: 12
+  # Added 2026-10-20. Devlin et al. (2019), Sec. 3 and Appendix A.2: learned
+  # position embeddings for sequences of up to 512 tokens.
+  context_length: 512
+BERT_Large:
+  __type__: TransformerWorkload
+  name: BERT-Large
+  release_year: 2018
+  architecture: Transformer
+  metadata:
+    provenance:
+      kind: literature
+      ref: 'Devlin et al. (2019), BERT: Pre-training of Deep Bidirectional Transformers'
+      url: https://arxiv.org/abs/1810.04805
+      verified: '2026-03-06'
+      id: prov:devlin-bert-2019
+  parameters: 340000000.0 param
+  inference_flops: 72000000000.0 flop
+  layers: 24
+  hidden_dim: 1024
+  heads: 16
+  # Added 2026-09-28. Devlin et al. (2019), Appendix A.2: "Training of BERT_LARGE
+  # was performed on 16 Cloud TPUs (64 TPU chips total). Each pretraining took
+  # 4 days to complete."
+  training_accelerators_ref: 64 count
+  training_days_ref: 4 d
+  training_hardware_label: Cloud TPU (16 devices, 64 chips)
+DeepSeek_V3:
+  __type__: SparseTransformerWorkload
+  name: DeepSeek-V3
+  release_year: 2024
+  architecture: MoE Transformer
+  metadata:
+    provenance:
+      kind: literature
+      ref: DeepSeek-AI (2025), Insights Into DeepSeek-V3
+      url: https://arxiv.org/abs/2412.19437
+      verified: '2026-03-06'
+      id: prov:deepseek-v3-2024
+  parameters: 671000000000.0 param
+  inference_flops: 74000000000.0 flop
+  layers: 61
+  hidden_dim: 7168
+  heads: 56
+  # Multi-Head Latent Attention: the report's compressed key-value latent
+  # (d_c = 512) plus the decoupled rotary position key (d_h^R = 64). Together
+  # they are the only per-token state MLA keeps resident, which is why the
+  # cache is far smaller than a grouped-query model of the same depth.
+  kv_lora_rank: 512
+  qk_rope_head_dim: 64
+  active_parameters: 37000000000.0 param
+  experts: 256
+  active_experts_per_token: 8
+  training_tokens: 14800000000000.0 count
+Mixtral_8x7B:
+  __type__: SparseTransformerWorkload
+  name: Mixtral-8x7B
+  architecture: MoE Transformer
+  metadata:
+    provenance:
+      kind: literature
+      ref: Jiang et al. (2024), Mixtral of Experts
+      url: https://arxiv.org/abs/2401.04088
+      verified: '2026-05-31'
+      notes: The paper reports 47B accessible parameters and 13B active parameters per token; the registry stores 46.7B and 12.9B for arithmetic while rendered prose rounds them.
+      id: prov:jiang-mixtral-2024
+  parameters: 46700000000.0 param
+  inference_flops: 25800000000.0 flop
+  layers: 32
+  hidden_dim: 4096
+  heads: 32
+  # 2026-10-12: grouped-query attention, num_key_value_heads = 8 in the
+  # published config.json (mistralai/Mixtral-8x7B-v0.1 @ fc7ac946). Without
+  # it the KV sizing fell back to 32 heads and overstated the cache 4x.
+  kv_heads: 8
+  active_parameters: 12900000000.0 param
+  experts: 8
+  active_experts_per_token: 2
+GPT2:
+  __type__: TransformerWorkload
+  name: GPT-2 (1.5B)
+  architecture: Transformer
+  metadata:
+    provenance:
+      kind: literature
+      ref: Radford et al. (2019), Language Models are Unsupervised Multitask Learners
+      url: https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf
+      verified: '2026-03-06'
+      id: prov:radford-gpt2-2019
+  parameters: 1500000000.0 param
+  inference_flops: 3000000000.0 flop
+  # Epoch AI Notable AI Models estimate (~1.5e21 FLOP); consistent with
+  # 6*N*D at roughly 165B tokens seen across epochs of WebText.
+  training_ops: 1.5e+21 flop
+  training_dataset_size: 40 GB
+  layers: 48
+  hidden_dim: 1600
+  heads: 25
+  # Added 2026-10-20. Radford et al. (2019), Sec. 2.3: "The vocabulary is
+  # expanded to 50,257. We also increase the context size from 512 to 1024
+  # tokens"; config.json of openai-community/gpt2-xl (vocab_size 50257,
+  # n_positions 1024).
+  context_length: 1024
+  vocab_size: 50257
+GPT2_Small:
+  __type__: TransformerWorkload
+  name: GPT-2 Small (124M)
+  architecture: Transformer
+  metadata:
+    provenance:
+      kind: literature
+      ref: Radford et al. (2019), Language Models are Unsupervised Multitask Learners
+      url: https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf
+      verified: '2026-03-06'
+      id: prov:radford-gpt2-2019
+  parameters: 124000000.0 param
+  inference_flops: 248000000.0 flop
+  layers: 12
+  hidden_dim: 768
+  heads: 12
+  # Byte-level BPE vocabulary (Radford et al. 2019, Sec. 2.2); added 2026-10-20.
+  vocab_size: 50257
+GPT3:
+  __type__: TransformerWorkload
+  name: GPT-3 (175B)
+  release_year: 2020
+  architecture: Transformer
+  metadata:
+    provenance:
+      kind: literature
+      ref: Brown et al. (2020), Language Models are Few-Shot Learners
+      url: https://arxiv.org/abs/2005.14165
+      verified: '2026-03-06'
+      notes: Architecture, parameters, and 3.14e23 FLOP training compute from Brown et al. (2020); 1,287 MWh training energy, 552 tCO2e, and 10,000 V100 x 14.8 d reference run from Patterson et al. (2021), arXiv:2104.10350 Table 4 (PATTERSON_CARBON_2021).
+      id: prov:gpt3-brown-2020
+  parameters: 175000000000.0 param
+  inference_flops: 350000000000.0 flop
+  layers: 96
+  hidden_dim: 12288
+  heads: 96
+  training_ops: 3.14e+23 flop
+  training_tokens: 300000000000.0 count
+  # Corrected 2026-09-29. Reference run from Patterson et al. (2021), Table 4 and
+  # Appendix A (catalog key PATTERSON_CARBON_2021): 10,000 V100 GPUs (NVIDIA's
+  # stated count) at the 24.6 TFLOP/s per GPU OpenAI measured, which gives ~14.8 days
+  # for 3.14e23 FLOPs (~20% of the 125 TFLOP/s V100 peak; PaLM Table 3 reports 21.3%).
+  # Only the product (148,000 V100-days) is constrained, and it reproduces the
+  # 1,287 MWh below (x 330 W x PUE 1.10). The old 1,024 / 25 d pairing was an
+  # A100 what-if (~142 TFLOP/s per GPU, 114% of V100 peak), not the GPT-3 run.
+  training_accelerators_ref: 10000 count
+  training_days_ref: 14.8 d
+  training_hardware_label: V100
+  training_energy_mwh: 1287 MWh
+  # Added 2026-09-28. Context window: Brown et al. (2020) Sec. 2.1 (n_ctx = 2048).
+  # Vocabulary: the 50,257-token byte-level BPE inherited from GPT-2 (Radford
+  # et al. 2019). Emissions: Patterson et al. (2021), Table 4, 552 tCO2e
+  # (catalog key PATTERSON_CARBON_2021; the energy above is from the same table).
+  context_length: 2048
+  vocab_size: 50257
+  training_co2e: 552 metric_ton
+Chinchilla_70B:
+  # Added 2026-10-30. Hoffmann et al. (2022), arXiv:2203.15556v1: Table 1
+  # (70 billion parameters, 1.4 trillion training tokens) and Table 4
+  # (80 layers, 64 heads, key/value size 128, d_model 8,192). Training compute
+  # is left unset: the paper matches Gopher's budget rather than stating a
+  # Chinchilla-specific FLOP count.
+  __type__: TransformerWorkload
+  name: Chinchilla (70B)
+  release_year: 2022
+  architecture: Transformer
+  metadata:
+    provenance: '@prov:CHINCHILLA'
+  parameters: 70000000000.0 param
+  inference_flops: 140000000000.0 flop
+  layers: 80
+  hidden_dim: 8192
+  heads: 64
+  training_tokens: 1400000000000.0 count
+GPT4:
+  # Retyped as MoE (audit fix 2026-06-06): the SemiAnalysis estimate this entry
+  # cites describes 16 experts with 2 routed per token (~280B active), so
+  # per-token inference FLOPs follow the registry's MoE convention of
+  # 2 x ACTIVE params (matching DeepSeek_V3 and Mixtral_8x7B), not 2 x total —
+  # the old 3.52e12 figure overstated per-token compute ~6x.
+  __type__: SparseTransformerWorkload
+  name: GPT-4
+  architecture: MoE Transformer
+  metadata:
+    provenance:
+      kind: estimate
+      ref: SemiAnalysis (2023) public MoE estimate; OpenAI (2023) technical report (no parameter count)
+      url: https://www.semianalysis.com/p/gpt-4-architecture-infrastructure
+      verified: '2026-09-29'
+      notes: '1.76T total / ~280B active parameters are third-party estimates, not OpenAI disclosures. Training fleet per SemiAnalysis (2023): ~25,000 A100s for 90 to 100 days at 32 to 36% MFU, ~2.15e25 FLOP. The registry takes the 100-day upper end so training_accelerators_ref x training_days_ref = training_gpu_days (2.5M A100-days).'
+      id: prov:gpt4-semianalysis-estimate
+    description: '1.76T total / ~280B active parameters are third-party estimates, not OpenAI disclosures. Training fleet per SemiAnalysis (2023): ~25,000 A100s for 90 to 100 days at 32 to 36% MFU, ~2.15e25 FLOP. The registry takes the 100-day upper end so training_accelerators_ref x training_days_ref = training_gpu_days (2.5M A100-days).'
+  parameters: 1760000000000.0 param
+  active_parameters: 280000000000.0 param
+  inference_flops: 560000000000.0 flop
+  layers: 120
+  hidden_dim: 16384
+  heads: 128
+  experts: 16
+  active_experts_per_token: 2
+  training_accelerators_ref: 25000 count
+  training_days_ref: 100 d
+  training_gpu_days: 2500000.0
+  training_hardware_label: A100-class
+Llama2_70B:
+  __type__: TransformerWorkload
+  name: Llama-2-70B
+  architecture: Transformer
+  metadata:
+    provenance:
+      kind: datasheet
+      ref: Meta Llama model card / Hugging Face model documentation
+      url: https://github.com/meta-llama/llama-models
+      verified: '2026-03-06'
+      id: prov:meta-llama-model-card
+  # Size-class count as the model card names it ("70B"); the exact count from the HF config.json
+  # geometry is 68,976,648,192 (2026-10-20). The books teach the size class; switching is an author decision.
+  parameters: 70000000000.0 param
+  inference_flops: 140000000000.0 flop
+  layers: 80
+  hidden_dim: 8192
+  heads: 64
+  kv_heads: 8
+  training_tokens: 2000000000000.0 count
+Llama2_7B:
+  __type__: TransformerWorkload
+  name: Llama-2-7B
+  architecture: Transformer
+  metadata:
+    provenance:
+      kind: datasheet
+      ref: Meta Llama model card / Hugging Face model documentation
+      url: https://github.com/meta-llama/llama-models
+      verified: '2026-03-06'
+      id: prov:meta-llama-model-card
+  # Size-class count as the model card names it ("7B"); the exact count from the HF config.json
+  # geometry is 6,738,415,616 (2026-10-20). The books teach the size class; switching is an author decision.
+  parameters: 7000000000.0 param
+  inference_flops: 14000000000.0 flop
+  layers: 32
+  hidden_dim: 4096
+  heads: 32
+  training_tokens: 2000000000000.0 count
+Llama3_405B:
+  __type__: TransformerWorkload
+  name: Llama-3.1-405B
+  release_year: 2024
+  architecture: Transformer
+  metadata:
+    provenance:
+      kind: datasheet
+      ref: Meta Llama model card / Hugging Face model documentation
+      url: https://github.com/meta-llama/llama-models
+      verified: '2026-03-06'
+      id: prov:meta-llama-model-card
+  parameters: 405000000000.0 param
+  inference_flops: 810000000000.0 flop
+  layers: 126
+  hidden_dim: 16384
+  heads: 128
+  kv_heads: 8
+  # Added 2026-09-28. Dubey et al. (2024) Sec. 3.3 / Table 4 (catalog key
+  # DUBEY_LLAMA3_2024): trained on up to 16,384 H100 80GB GPUs. training_days_ref
+  # is deliberately unset: the paper's 54-day window is a snapshot, not the run
+  # length (see Literature.TrainingRuns.Llama3_405B_SnapshotDays).
+  training_accelerators_ref: 16384 count
+  training_hardware_label: H100 80GB
+  # Added 2026-10-20: Dubey et al. (2024), Sec. 1, the flagship pre-trained on 15.6T tokens.
+  # Context window: 128K (131,072 tokens) per the Llama 3.1 model card / Dubey et al. (2024), matching Llama3_70B and Llama3_8B.
+  context_length: 131072
+  training_tokens: 15600000000000.0 count
+Llama3_70B:
+  __type__: TransformerWorkload
+  name: Llama-3.1-70B
+  architecture: Transformer
+  metadata:
+    provenance:
+      kind: datasheet
+      ref: Meta Llama model card / Hugging Face model documentation
+      url: https://github.com/meta-llama/llama-models
+      verified: '2026-03-06'
+      id: prov:meta-llama-model-card
+  parameters: 70600000000.0 param
+  inference_flops: 141200000000.0 flop
+  layers: 80
+  hidden_dim: 8192
+  heads: 64
+  kv_heads: 8
+  # Added 2026-09-28 from the Llama 3.1 model card: 128K (131,072-token) context
+  # window; pre-trained on ~15 trillion tokens ("15T+").
+  context_length: 131072
+  training_tokens: 15000000000000.0 count
+Llama3_8B:
+  __type__: TransformerWorkload
+  name: Llama-3.1-8B
+  architecture: Transformer
+  metadata:
+    provenance:
+      kind: datasheet
+      ref: Meta Llama model card / Hugging Face model documentation
+      url: https://github.com/meta-llama/llama-models
+      verified: '2026-03-06'
+      id: prov:meta-llama-model-card
+  parameters: 8030000000.0 param
+  inference_flops: 16060000000.0 flop
+  layers: 32
+  hidden_dim: 4096
+  heads: 32
+  kv_heads: 8
+  # Added 2026-10-20 from the Llama 3.1 model card: 128K (131,072-token)
+  # context window.
+  context_length: 131072
+Llama2_13B:
+  # Added 2026-09-28. Llama 2 paper Table 1 / model card: 40 layers,
+  # d_model 5120, 40 heads, 2T pre-training tokens.
+  __type__: TransformerWorkload
+  name: Llama-2-13B
+  architecture: Transformer
+  metadata:
+    provenance: '@prov:META_LLAMA'
+  parameters: 13000000000.0 param
+  inference_flops: 26000000000.0 flop
+  layers: 40
+  hidden_dim: 5120
+  heads: 40
+  training_tokens: 2000000000000.0 count
+PaLM_540B:
+  # Added 2026-09-28. Chowdhery et al. (2022), Table 1 (118 layers, d_model
+  # 18,432, 48 heads) and Sec. 4 (6,144 TPU v4 chips across two pods).
+  # training_ops is not repeated here: the PaLM compute estimate lives in
+  # Literature.ComputeTrend. Training duration (added 2026-10-15): Appendix B
+  # reports 1,200 hours on 6,144 TPU v4 chips plus 336 hours on 3,072 chips,
+  # "including some downtime and repeated steps"; the two phases sum to 1,536
+  # hours = 64 days of wall-clock time. The phase figures live in
+  # Literature.TrainingRuns.Palm540B_*; test_palm_training_duration guards the sum.
+  # training_gpu_days is deliberately unset: 6,144 x 64 overstates the
+  # chip-days because the second phase ran on half the chips.
+  __type__: TransformerWorkload
+  name: PaLM (540B)
+  release_year: 2022
+  architecture: Transformer
+  metadata:
+    provenance: '@prov:PALM_MFU'
+  parameters: 540000000000.0 param
+  inference_flops: 1080000000000.0 flop
+  layers: 118
+  hidden_dim: 18432
+  # Attention (added 2026-10-20): Table 1, 48 heads of size 256, and Sec. 2,
+  # multi-query attention (one key-value head shared by all query heads).
+  # PaLM decouples the head size from d_model / heads (384), so head_dim is
+  # stated explicitly.
+  heads: 48
+  kv_heads: 1
+  head_dim: 256
+  training_tokens: 780000000000.0 count
+  training_accelerators_ref: 6144 count
+  training_days_ref: 64 d
+  training_hardware_label: TPU v4
+OPT_13B:
+  # Added 2026-10-20. Zhang et al. (2022), OPT: Open Pre-trained Transformer
+  # Language Models, Table 1 (13B: 40 layers, 40 heads, d_model 5,120) and
+  # Sec. 2.2 (2,048-token sequence length). The model Kwon et al. (2023) serve
+  # in their memory-layout figure.
+  __type__: TransformerWorkload
+  name: OPT-13B
+  release_year: 2022
+  architecture: Transformer
+  metadata:
+    provenance:
+      kind: literature
+      ref: 'Zhang et al. (2022), OPT: Open Pre-trained Transformer Language Models'
+      url: https://arxiv.org/abs/2205.01068
+      verified: '2026-10-20'
+  parameters: 13000000000.0 param
+  layers: 40
+  hidden_dim: 5120
+  heads: 40
+  context_length: 2048

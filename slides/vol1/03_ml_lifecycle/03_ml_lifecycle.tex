@@ -1,0 +1,959 @@
+% =============================================================================
+% Lecture 3: ML Lifecycle
+% Introduction to Machine Learning Systems (Volume I)
+% =============================================================================
+% The lifecycle as a loop, not a pipeline. A decision made at any stage,
+% above all at problem definition, constrains every other stage (the
+% constraint propagation principle). Hook: Google's diabetic retinopathy
+% screener, accurate in the lab, struggling in Thai clinics. The chapter's
+% DR scenario carries the whole lecture; each of the six stages gets one
+% picture and one failure.
+%
+% Build: make -C slides build-03_ml_lifecycle   (figures: images/make_figs.py)
+% Plan:  lecture_map.yml in this folder.
+% =============================================================================
+
+\documentclass[aspectratio=169, 12pt]{beamer}
+\usepackage{../../assets/beamerthememlsys}
+\mlsyssetup{
+  volume={Volume I},
+  chapter={Chapter 3},
+  chaptertitle={ML Lifecycle},
+  logo={../../assets/img/logo-mlsysbook.png},
+  instlogo={../../assets/img/logo-harvard.png},
+  dividerstack=whole,
+}
+\usepackage[T1]{fontenc}
+\usepackage[scaled=0.9]{helvet}
+\usepackage{courier}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage{booktabs,amsmath,amssymb}
+\usetikzlibrary{arrows.meta,positioning}
+% Stage 1 framing diagram: workflow boxes and the requirement layer tied to each
+\tikzset{wf/.style={draw=midgray, fill=vlightgray!40, rounded corners=3pt, line width=0.8pt,
+           minimum width=3.9cm, minimum height=0.95cm, align=center, font=\small\bfseries},
+         req/.style={draw=#1, line width=1.2pt, fill=white, rounded corners=3pt,
+           text width=4.3cm, align=flush left, font=\footnotesize, inner sep=4pt},
+         tie/.style={line width=1.2pt, #1, -{Stealth[length=5pt]}}}
+\graphicspath{{images/}}
+\setcounter{mlsystotalsections}{5}
+
+\title{ML Lifecycle}
+\author{Vijay Janapa Reddi}
+\institute{Harvard University}
+\date{}
+
+% A large answer choice for predict and concept-question slides
+\newcommand{\choice}[2]{\textbf{\textcolor{mlsysaccent}{#1}}\enspace #2}
+% A highlighted (revealed) answer choice
+\newcommand{\rchoice}[2]{\colorbox{mlsysaccent!15}{\choice{#1}{#2}}}
+% An artifact chip for the diagnose slide: kept (gray) or redone (red) on step 2
+\newcommand{\chip}[2]{%
+  \alt<2->{\colorbox{#2}{\strut\textcolor{white}{\textbf{#1}}}}%
+          {\colorbox{vlightgray}{\strut\textcolor{darktext}{\textbf{#1}}}}}
+
+
+
+\begin{document}
+
+% =============================================================================
+% TITLE
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{1 min}{Core}%
+  Lecture 2 established where a model can physically run. This lecture examines when a team must know those limits and what happens when constraints arrive late. One end-to-end clinical system, screening for diabetic retinopathy (retinal blood vessel damage caused by diabetes) in rural clinics, carries every stage of the six-stage loop.
+
+  \notecue{Teach}{The full lecture totals 72 minutes. Skipping the optional slides, including the Iteration slides, the Amazon discussion, and eight supporting slides, yields a complete 51-minute core path.}
+
+  \notecue{Next}{Examine Google Health's retinal screener, which matched ophthalmologists (eye specialists) in the lab before meeting real clinics in Thailand.}
+}
+\mlsystitle{ML Lifecycle}{An ML system is built around a loop of six stages, and a decision made at any stage, above all at problem definition, constrains every other stage.}{cover_ml_lifecycle_blueprint.png}
+
+% =============================================================================
+% HOOK
+% =============================================================================
+\begin{frame}{A retina screener matched eye specialists in the lab}
+  \begin{columns}[c]
+    \begin{column}{0.50\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.0cm,keepaspectratio]{fundus-camera-topcon.jpg}
+    \end{column}
+    \begin{column}{0.47\textwidth}
+      \normalsize
+      \textbf{In the lab} (2016)\\[0.1cm]
+      128,000 graded photos\\
+      Sensitivity \textbf{97.5\%}, specificity \textbf{93.4\%}\\[0.5cm]
+      \uncover<2->{\textbf{In the clinic}\\[0.1cm]
+      Deployed in Thailand; observed in 11 clinics over eight months}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Photo: fundus camera, Ralf Roletschek (FAL), Wikimedia Commons. Lab: Gulshan et al., JAMA 2016. Clinics: Beede et al., CHI 2020; Google, ``Healthcare AI systems that put people at the center,'' 2020.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Diabetes damages small retinal blood vessels and causes preventable vision loss where eye specialists are scarce, which motivated automated screening with a fundus camera, an instrument that photographs the back of the eye. Google built one of the best documented programs, training a deep-learning model on 128,000 ophthalmologist-graded photos (Gulshan et al., 2016). In that 2016 laboratory benchmark, the screener achieved 97.5\% sensitivity, the share of sick patients flagged, and 93.4\% specificity, the share of healthy patients cleared, matching specialists. Google Health then deployed the system into routine care in Thailand, where researchers observed nurses across 11 clinics over eight months (Beede et al., 2020).
+
+    \notecue{Next}{Predict which failure mode disrupted those eleven Thai clinics.}
+  }
+\end{frame}
+
+\begin{frame}{Predict: what went wrong in the clinics?}
+  \mlsysactivity{Predict}{2.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.52\textwidth}
+      {\normalsize Same model, same task. The lab result did not carry over.}\\[0.4cm]
+      \normalsize
+      \choice{A}{Less accurate on Thai patients}\\[0.15cm]
+      \choice{B}{Many photos could not be graded}\\[0.15cm]
+      \choice{C}{Uploads stalled on slow internet}\\[0.15cm]
+      \alt<2->{\rchoice{D}{B and C}}{\choice{D}{B and C}}\\[0.4cm]
+      \uncover<2->{\normalsize\textbf{393 of 1,838} photos (21\%) were ungradable.}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \centering\uncover<2->{\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{thai-clinic-nurse.jpg}\\[0.05cm]
+      {\footnotesize\textcolor{midgray}{A nurse photographs a retina in a Thai clinic}}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Data: Beede et al., CHI 2020, as cited in ML Lifecycle, \S3.1. Photo: Google, ``Healthcare AI systems that put people at the center,'' blog.google, April 25, 2020.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    The exact same trained model moved from curated research datasets into routine clinical care in Thailand. Before reading on, choose which of the four outcomes disrupted the clinics.
+
+    \notecue{Check}{The answer is D, meaning both B and C. Alongside the clinic photograph, the study reported that 393 of 1,838 submitted photos, or 21\%, were rejected as ungradable. Room lighting, camera upkeep, and undilated pupils (pupils not widened with eye drops) broke lab assumptions. Meanwhile, slow clinic internet stalled cloud uploads, and repeated photo retakes burdened nurses. A tempting answer is A, because an unexpected drop often suggests model bias or accuracy collapse, yet the study located every major breakdown in the surrounding system stages.}
+
+    \notecue{Teach}{Take a one-to-four finger vote and invite one defense of A and one of D before revealing D. Hold back assigning each symptom to its lifecycle stage until the end of Segment 1.}
+
+    \notecue{Next}{Recall Lecture 2's deployment screening order to see how hardware feasibility enters from the start of a project.}
+  }
+\end{frame}
+
+\begin{frame}{Recall: in what order do we screen a deployment tier?}
+  \mlsysactivity{Retrieval}{1 min}
+  \centering
+  {\Large\bfseries Question of the day}\\[0.3cm]
+  {\normalsize Write the four screening checks from Lecture 2, in order.}\\[0.6cm]
+  \uncover<2->{\Large Privacy $\rightarrow$ latency $\rightarrow$ resources $\rightarrow$ cost}
+  \mlsyscredit{System Paradigms, \S2.9.2.}
+  \note{%
+    \mlsysnotemeta{1 min}{Core}%
+    Those stalled clinic uploads raise a familiar question from Lecture 2, which taught how to screen a deployment tier before building. Before reading on, write down Lecture 2's four deployment screening checks in order.
+
+    \notecue{Check}{The order is Privacy, then Latency, then Resources, and finally Cost. Legal rules eliminate tiers without measurement, round-trip deadlines rule out remote servers, remaining options must fit hardware limits, and cost compares only feasible survivors. A tempting error is placing cost first, because budget feels immediate, yet pricing an infeasible tier wastes effort. Lecture 2's Check 0, whether ML beats a simple rule, returns today as the problem-definition baseline, while the clinic's in-visit latency and fragile link settle the deployment tier up front.}
+
+    \notecue{Teach}{Give 30 seconds of silent writing before revealing the order, and confirm that students place cost last rather than first.}
+
+    \notecue{Next}{Examine today's driving question and the four lifecycle skills built around the retinopathy screener.}
+  }
+\end{frame}
+
+\begin{frame}{Why see the whole map before walking any single path?}
+  \normalsize By the end of today, you will be able to:\\[0.25cm]
+  \begin{itemize}\setlength{\itemsep}{0.25cm}
+    \item Trace how a decision at one stage constrains every other stage.
+    \item Estimate the rework and the iteration cost of a late constraint.
+    \item Turn a request into numeric targets: sensitivity, specificity, memory, latency.
+    \item Name the evidence a release needs, and send a failed check to the stage that owns it.
+  \end{itemize}
+  \vspace{0.4cm}
+  \threadstrip{1}{1}{0}{0}{0}
+  \note{%
+    \mlsysnotemeta{1 min}{Core}%
+    Both the Thai clinic breakdowns and Lecture 2's screening ladder point to today's driving question, why engineers need the complete lifecycle map before starting any single stage. Tracking the retinopathy screener from problem framing through post-launch monitoring shows how one decision travels across every boundary and builds the four skills listed on screen. The course thread strip at the bottom fills both halves of the dual mandate from Lecture 1, accuracy and efficiency, because the screener must stay above its clinical sensitivity floor (right) inside a 500 MB, before-the-patient-leaves clinic budget (fast enough).
+
+    \notecue{Next}{Turn to Segment 1 to see how the lifecycle stages connect and why launch does not finish the work.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: THE LOOP
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Segment 1 answers why an ML lifecycle loops back instead of ending at deployment, tracing the six stages, the artifacts crossing their boundaries, and what breaks when a hardware limit arrives late.
+
+  \notecue{Next}{Walk through all six stages and identify which arrow separates an ML lifecycle from a one-way software pipeline.}
+}
+\mlsysdivider{Why does the ML lifecycle loop back?}{ML Lifecycle, \S3.1}
+\section{The Loop}
+
+\begin{frame}{Six stages, each handing an artifact to the next}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=5.4cm,keepaspectratio]{loop_step}{3}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Every ML project moves through six stages in order, from Define, Collect and prepare data, and Develop and train, through Evaluate and validate, Deploy and integrate, and Monitor and maintain. Each stage hands forward a concrete artifact, namely numeric targets, a versioned dataset (a tracked data snapshot, Lecture 4), trained weights, a release manifest recording verification evidence, and a live service. The dashed green return arrow closes the loop, sending monitoring evidence and drift (shifts in incoming data, Lecture 1) back to any earlier stage, automated in Lectures 14 and 14b.
+
+    \notecue{Check}{Which arrow does a traditional rule-based project draw thinly or omit? The answer is the return arrow. Forward hand-offs are a tempting guess, yet ordinary software also specifies, builds, tests, and deploys. The return arrow separates an ML lifecycle from a one-way build pipeline because deployment starts continuous monitoring and retraining.}
+
+    \notecue{Watch for}{Do not read stages 1 to 6 as a one-pass schedule, because deployment starts the live loop.}
+
+    \notecue{Next}{See measured benchmark evidence explaining why unchanged ML code degrades when only input data shifts.}
+  }
+\end{frame}
+
+\begin{frame}{ML behavior can change when only the data changes}
+  \centering
+  \safeimg[width=0.86\textwidth,height=4.7cm,keepaspectratio]{wilds_camelyon17_fig4.png}\\[0.2cm]
+  {\normalsize Same code. Accuracy \textbf{93.2\%} on the training hospitals, \textcolor{RedLine}{\textbf{70.3\%}} on hospital 5.}
+  \mlsyscredit{Koh et al., ``WILDS: A Benchmark of in-the-Wild Distribution Shifts,'' ICML 2021, figure 4 and table 1 (Camelyon17-WILDS, standard training). Argument: ML Lifecycle, table 1.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Optional}%
+    Why does an ML system require that return arrow when rule-based software stays fixed until code or configuration edits land? A learned model changes behavior whenever the world shifts beneath frozen weights, recalling Lecture 1's silent failure. In the Camelyon17-WILDS medical imaging benchmark (Koh et al., ICML 2021), tissue stains and scanners differ across hospitals. A model trained on hospitals 1 through 3 reaches 93.2\% accuracy on held-out patches (images withheld from training) from those same hospitals. With zero code changes, accuracy drops 22.9 points to 70.3\% on hospital 5, mirroring what happens when a clinic swaps fundus cameras.
+
+    \notecue{Watch for}{The 93.2\% score is in-distribution accuracy, measured on held-out examples from the training hospitals using the identical model. Only fresh labeled outcomes from the new site expose the gap.}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide and state orally on the loop slide that ML behavior changes when only the input distribution changes.}
+
+    \notecue{Next}{Follow the chapter's Day-153 scenario to see what breaks when a team treats deployment as an afterthought.}
+  }
+\end{frame}
+
+\begin{frame}{On day 153, the team found a limit after the work was done}
+  \centering
+  \mlsyssteps[width=0.98\textwidth,height=3.8cm,keepaspectratio]{day153_step}{3}\\[0.25cm]
+  \uncover<3->{\normalsize The model met its accuracy target; the memory limit arrived after the work was done.}
+  \mlsyscredit{ML Lifecycle, \S3.1 (a scenario built on the deployment case).}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Running the six stages as a one-way line fails predictably. Starting from a vague one-sentence prompt on Day 1, validation sensitivity reaches 92\% on Day 90 and 94\% on Day 120 after a month of tuning. Deployment begins on Day 150, and on Day 151 engineers report the model requires 4 GB. On Day 152, someone checks the clinic edge PC, a small computer with 4 to 8 GB shared with the operating system (OS) and camera software, reserving about 500 MB for ML. On Day 153, five months of accurate modeling are discarded.
+
+    \notecue{Check}{When did the 500 MB reservation belong in writing? Day 1, at problem definition. Waiting until Day 150 is tempting because hardware integration starts there, yet a late limit can only reject finished work.}
+
+    \notecue{Watch for}{Do not treat this as an accuracy failure or a model-compression failure (reducing model size or compute to fit hardware limits, Lecture 10). The model passed statistically, yet a late hardware limit invalidated work built without it.}
+
+    \notecue{Next}{Compare that 4 GB model against standard vision architectures that fit 500 MB on Day 1.}
+  }
+\end{frame}
+
+\begin{frame}{The model needed eight times its memory reservation}
+  \centering
+  \safeimg[width=0.95\textwidth,height=3.55cm,keepaspectratio]{memory_fit.pdf}\\[0.08cm]
+  \begin{minipage}[c]{0.57\textwidth}
+  \colorbox{vlightgray}{\begin{minipage}{0.96\textwidth}\footnotesize\ttfamily
+    torch 2.13.0, torchvision 0.28.0\\
+    mobilenet\_v2 \ \ \ \ 3,504,872 parameters\\
+    resnet50 \ \ \ \ \ \ 25,557,032 parameters\\
+    vgg16 \ \ \ \ \ \ \ \ 138,357,544 parameters
+  \end{minipage}}
+  \end{minipage}\hfill
+  \begin{minipage}[c]{0.19\textwidth}\centering
+    \safeimg[width=\textwidth,height=1.50cm,keepaspectratio]{intel-nuc.jpg}
+  \end{minipage}\hfill
+  \begin{minipage}[c]{0.21\textwidth}\raggedright\footnotesize
+    4--8 GB clinic mini-PC: compact models were one call away on day 1.
+  \end{minipage}
+  \mlsyscredit{ML Lifecycle, \S3.1, \S3.4. Counts: torchvision 0.28.0 (images/data/count\_params.py), $\times$ 4 B. Photo: Project Kei, CC BY-SA 4.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Optional}%
+    How far off was the Day-151 model, and did compact alternatives exist? On a logarithmic scale, 4 GB exceeds the 500 MB reservation eightfold. Counting parameters (learned weights) in PyTorch's vision library (torchvision 0.28.0 on torch 2.13.0) at 4 bytes per FP32 weight makes the gap plain. The heavy vision network VGG-16 has 138.4M parameters (553 MB), missing the budget on weights alone. ResNet-50 has 25.6M parameters (102 MB), while MobileNetV2, the mobile lighthouse from Lectures 0 and 2, has 3.5M parameters (14 MB) and roughly 600M operations per inference. Compact families existed on Day 1 (Lectures 6 and 10), had the team written down the budget.
+
+    \notecue{Watch for}{Weights are only part of peak memory. Intermediate layer activations (temporary values each layer computes during inference), memory holding each input image, the serving runtime's own memory, and clinical image resolution all add pressure.}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide and mention orally that the 4 GB model ran eight times over its 500 MB reservation.}
+
+    \notecue{Next}{Put the six-stage map to work by diagnosing what broke in the Thai clinics.}
+  }
+\end{frame}
+
+\begin{frame}{Diagnose: which stage owned each failure?}
+  \mlsysactivity{Diagnose}{2.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.36\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.0cm,keepaspectratio]{loop_compact.pdf}
+    \end{column}
+    \begin{column}{0.62\textwidth}
+      \normalsize
+      \renewcommand{\arraystretch}{1.35}
+      \begin{tabular}{@{}P{0.52\textwidth}P{0.40\textwidth}@{}}
+        \toprule
+        \textbf{Clinic symptom} & \textbf{Stage} \\
+        \midrule
+        21\% of photos ungradable & \leavevmode\uncover<2->{\textcolor{GreenLine}{\textbf{2 Data}}, \textbf{4 Validate}} \\
+        Retakes add nurse work & \leavevmode\uncover<3->{\textbf{1 Define}, \textbf{4 Validate}} \\
+        Uploads stall on slow links & \leavevmode\uncover<4->{\textbf{1 Define}, \textcolor{BlueLine}{\textbf{5 Deploy}}} \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Symptoms: Beede et al., CHI 2020, as described in ML Lifecycle, \S3.1.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    With the loop and the Day-153 failure in view, revisit the three clinic symptoms from the opening study. Before reading on, decide which lifecycle stages owned each breakdown, keeping in mind that each stage hands an artifact forward and receives evidence back.
+
+    \notecue{Check}{The 21\% ungradable photos belong to Stage 2 (capture-time quality checks) and Stage 4 (validating on clinic cameras). Nurse retake workload belongs to Stage 1 (workflow requirements) and Stage 4 (human-factors validation, testing how clinicians work with the system). Stalled uploads belong to Stage 1 (connectivity constraints) and Stage 5 (local deployment). Stage 3 retraining is tempting, yet new weights cannot fix dim lighting or dropped internet. Segment 1 thus established that every stage hands artifacts forward while monitoring closes the loop, so late constraints cannot stay local.}
+
+    \notecue{Teach}{Give pairs one minute to assign stage numbers to each row before revealing them. If anyone suggests Stage 3, ask how retraining fixes dim lighting or dropped internet.}
+
+    \notecue{Next}{Turn to Segment 2 to ask how a single decision reaches every other stage in the loop.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: PROPAGATION
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  The Day-153 cancellation and the Thai clinic breakdowns share one structural cause. Segment 2 formalizes how a choice at one stage constrains every other stage, naming the constraint propagation principle and showing how checked stage contracts stop silent rework.
+
+  \notecue{Next}{State the constraint propagation principle and see why late limits cannot be contained locally.}
+}
+\mlsysdivider{How does one decision reach every other stage?}{ML Lifecycle, \S3.2 and \S3.4}
+\section{Propagation}
+
+\mlsysnote{%
+  \mlsysnotemeta{2 min}{Core}%
+  Both Day 153 and the Thai clinics obey one principle. When a constraint surfaces late, every artifact that relied on its absence must be reworked. Datasets, trained weights, validation reports, and deployment packages all encode earlier assumptions, so late discovery forces dependency tracing across stages to rebuild every affected artifact. No universal cost multiplier predicts ML rework, because actual cost depends on which artifacts relied on the missing limit. Stating limits early lets constraints shape design choices instead of rejecting finished work.
+
+  \notecue{Watch for}{This principle does not require freezing every decision on Day 1. Teams freeze the operating envelope (memory, latency, power, and safety floors) early while iterating freely on data and models inside those bounds.}
+
+  \notecue{Teach}{Read the principle aloud before unpacking why late constraints force dependency tracing.}
+
+  \notecue{Next}{Trace the Day-153 memory limit backward around the six-stage loop.}
+}
+\mlsysfocus{The Constraint Propagation Principle}{%
+  A constraint discovered late forces rework in every artifact\\that relied on its absence.\\[0.5cm]
+  {\normalsize\textcolor{white!75}{State a limit early, while it can still shape the work.}}%
+}
+
+\begin{frame}{A limit found at deployment sends work back to stage 2}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=5.4cm,keepaspectratio]{propagation_step}{3}
+  \mlsyscredit{ML Lifecycle, \S3.2 and Example 3.1.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Applying that principle to Day 153 begins where the 500 MB memory ceiling surfaced, at Stage 5 (Deployment). Along the dashed rework arrow, four stages turn red because Stage 2 preprocessing (resizing and preparing input images), Stage 3 weights, Stage 4 validation evidence, and Stage 5 packaging all assumed an unconstrained memory footprint. Placing that 500 MB requirement in Stage 1 on Day 1 lets it select an appropriate architecture family before training begins.
+
+    \notecue{Check}{Must all of Stage 2 be discarded when this limit arrives late? Not necessarily. It is tempting to assume that every artifact in a red stage is lost, yet some Stage 2 artifacts can survive even when preprocessing changes, setting up the artifact-level dependency audit shortly in this section.}
+
+    \notecue{Next}{See how constraint propagation travels both backward from deployment and forward from data capture.}
+  }
+\end{frame}
+
+\begin{frame}{Constraints travel backward and forward through the stages}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=5.3cm,keepaspectratio]{directions_step}{2}
+  \mlsyscredit{ML Lifecycle, \S3.2.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    The Day-153 limit traveled backward, yet dependencies run in both directions across the six stages, forming a coupled network. Tracing backward, a 2 Mb/s (megabits per second) clinic uplink forces lossy image compression (discarding fine detail to shrink files) at Stage 5, so matching compression artifacts must appear in Stage 2 training data to prevent training-serving skew (Lecture 1's mismatch between training and live inputs). Tracing forward, the Stage 2 capture resolution needed to resolve tiny retinal hemorrhages fixes input dimensions and inference FLOPs (floating-point operations) on the Stage 5 clinic device. Lecture 4 develops data cascades, chains of downstream failures triggered by bad data.
+
+    \notecue{Check}{Name one more backward constraint path in the loop. One example is a serving latency ceiling at Stage 5 limiting how many layers the model can have during Stage 3 training. Treating Stage 3 in isolation is tempting, yet an accurate model fails if it answers too slowly in the clinic.}
+
+    \notecue{Next}{Inspect a real medical-device clearance to see how explicit Stage 1 and Stage 4 limits are written into an approved system.}
+  }
+\end{frame}
+
+\begin{frame}{A cleared screener's limits are written into its FDA decision}
+  \centering
+  \safeimg[width=0.92\textwidth,height=2.4cm,keepaspectratio]{fda-den180001-indications.png}\\[0.45cm]
+  \begin{columns}[c]
+    \begin{column}{0.44\textwidth}
+      \centering\uncover<2->{\safeimg[width=\textwidth,height=2.7cm,keepaspectratio]{fda-den180001-results.png}}
+    \end{column}
+    \begin{column}{0.52\textwidth}
+      \small
+      \textbf{Stage 1:} one camera, one population.\\[0.2cm]
+      \uncover<2->{\textbf{Stage 4:} 900 patients, 10 primary care sites; floors set in advance at 85.0\% and 82.5\%.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{FDA, De Novo decision summary DEN180001 (IDx-DR), granted 2018, pp.\ 1, 6, 7, accessdata.fda.gov/cdrh\_docs/reviews/DEN180001.pdf; trial: Abr\`amoff et al., npj Digital Medicine 2018.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Optional}%
+    In regulated medicine, coupled constraints become formal clearance terms. In 2018, the United States Food and Drug Administration (FDA), the medical-device regulator, issued decision summary DEN180001 for IDx-DR, the first autonomous diagnostic AI cleared in the United States. Stage 1 restricts use to diabetic adults without prior retinopathy on one fundus camera, the Topcon NW400, so swapping cameras exits clearance. Stage 4 trial evidence across 900 patients at 10 primary care sites tested prespecified floors of 85.0\% sensitivity and 82.5\% specificity, reaching 87\% sensitivity (173/198, 87.4\%), 90\% specificity (556/621, 89.5\%), and 96\% imageability (gradable exams).
+
+    \notecue{Check}{Why is 87\% below the 97.5\% lab score on Slide 2? Assuming a weaker model misreads the test. Primary care cameras, stricter grading, and prespecified thresholds measure field performance rather than retrospective lab scores.}
+
+    \notecue{Watch for}{Focus on the contract structure rather than comparing scores across different models and protocols. The summary also notes an internet requirement, echoing Thailand.}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide; the next formalizes stage contracts directly.}
+
+    \notecue{Next}{Generalize these limits into enforceable contracts at every lifecycle hand-off.}
+  }
+\end{frame}
+
+\begin{frame}{A contract at each hand-off names the stage that owns a defect}
+  \begin{columns}[c]
+    \begin{column}{0.74\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=5.8cm,keepaspectratio]{contracts_step}{4}
+    \end{column}
+    \begin{column}{0.24\textwidth}
+      \small\raggedright
+      Each hand-off checks an \textbf{invariant}.\\[0.3cm]
+      \uncover<2->{Target ``TBD'': data collection is \textcolor{RedLine}{\textbf{blocked}}.\\[0.3cm]}
+      \uncover<4->{No result for patients over 70: \textcolor{RedLine}{\textbf{stage 4}} owns the gap.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{ML Lifecycle, table 2, Example 3.1, and Checkpoint 3.3.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    To stop coupled constraints from slipping downstream, each stage boundary enforces an invariant stating what must hold before work crosses, much like a software interface contract. Stage 1's invariant requires every success criterion to be numeric, so leaving a hardware target as to be determined (``TBD'') blocks Stage 2 on Day 1 and prevents the Day-153 loss. At later hand-offs, Stage 2 requires provenance (camera, settings, and operator) and Stage 4 requires subgroup floors. When monitoring later flags a clinic referral shift for patients over 70, auditing the release manifest shows no over-70 sensitivity entry, so Stage 4 owns the gap. Those contracts also divide Lecture 1's D\textperiodcentered{}A\textperiodcentered{}M axes cleanly, because Stage 1 sets constraints across all three, Stages 2, 3, and 5 own Data, Algorithm, and Machine, and Stages 4 and 6 verify them.
+
+    \notecue{Watch for}{A changed referral rate signals an investigation rather than proving that sensitivity dropped.}
+
+    \notecue{Next}{Trace exact artifact dependencies when the 500 MB limit arrives on Day 151.}
+  }
+\end{frame}
+
+\begin{frame}{Diagnose: which artifacts change after a late limit?}
+  \mlsysactivity{Diagnose}{2.5 min}
+  \centering
+  {\normalsize The 500 MB limit appears on day 151. Which artifacts must change?}\\[0.7cm]
+  \Large
+  \chip{Raw photos}{midgray}\enspace
+  \chip{Labels}{midgray}\enspace
+  \chip{Preprocessing}{RedLine}\\[0.35cm]
+  \chip{Weights}{RedLine}\enspace
+  \chip{Validation evidence}{RedLine}\enspace
+  \chip{Deployment package}{RedLine}\\[0.6cm]
+  \normalsize\uncover<2->{\textcolor{midgray}{\textbf{Gray}: still valid.}\quad \textcolor{RedLine}{\textbf{Red}: redo.}}
+  \mlsyscredit{ML Lifecycle, Example 3.1.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Explicit stage contracts let a team trace exactly what a late constraint invalidates rather than guessing. When the 500 MB hardware limit surfaces on Day 151, six artifacts already exist. Before reading on, decide which remain valid and which must be redone.
+
+    \notecue{Check}{Raw photos and specialist labels stay gray and valid, because moving to a smaller model does not invalidate clinical recordings or grades. Preprocessing, model weights, validation evidence, and the deployment package turn red because input dimensions, architecture, accuracy checks, and packaging depend on the new budget. Two opposite errors are tempting. Starting completely over wastes valid raw data and labels, whereas compressing the 4 GB model still requires repeating validation to verify clinical sensitivity. Either way, stating a limit in Stage 1 shapes the work, whereas finding it at deployment forces rework across dependent artifacts.}
+
+    \notecue{Teach}{Have students list which chips change and compare with a neighbor before revealing the colors.}
+
+    \notecue{Next}{Estimate how many calendar days it takes to rebuild those four invalidated artifacts in sequence.}
+  }
+\end{frame}
+
+\begin{frame}{Redoing four dependent artifacts takes six days}
+  \centering
+  \safeimg[width=0.92\textwidth,height=4.4cm,keepaspectratio]{repair_gantt.pdf}\\[0.15cm]
+  {\normalsize On day 1 the limit was one line in the specification; on day 151 it costs this chain.}
+  \mlsyscredit{ML Lifecycle, Example 3.1 (a supplied schedule, not a multiplier).}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Optional}%
+    Pricing the calendar cost of rebuilding those four invalidated artifacts starts with their sequential dependencies. The chapter's worked repair chain allocates 1 day to revise preprocessing and 2 days to retrain weights, then 2 days to repeat validation and 1 day to rebuild the deployment package. Because each artifact waits on the previous one, the minimum serial chain takes 6 days, assuming dedicated staff and idle compute. Segment 2's lesson is plain. A limit stated at problem definition shapes the work, whereas the same limit found at deployment can only reject it and force upstream rework.
+
+    \notecue{Watch for}{Treat 6 days as an illustrative dependency schedule rather than a universal multiplier. Cluster queues, failed validation checks, or architectural redesign can extend the chain, as the Day-153 team learned.}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide and deliver the segment takeaway after the previous slide's color reveal.}
+
+    \notecue{Next}{Turn to Segment 3 to ask what consumes most engineering calendar time across repeated turns of the loop.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: ITERATION
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Because every turn of the loop spends calendar time, this segment answers where engineering hours actually concentrate and why experiment cycle time bounds how many hypotheses a team can test.
+
+  \notecue{Teach}{For a 50-minute class, use this divider to pose the cycle-time question orally and skip the three optional slides that follow.}
+
+  \notecue{Next}{Predict what share of surveyed practitioners named algorithm tuning as their largest time sink.}
+}
+\mlsysdivider{Where do the hours go, and why does cycle time matter?}{ML Lifecycle, \S3.3}
+\section{Iteration}
+
+\begin{frame}{Predict: what share put algorithms first?}
+  \mlsysactivity{Predict}{2 min}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=5.0cm,keepaspectratio]{time_sinks_step}{2}
+  \mlsyscredit{CrowdFlower, \emph{Data Science Report}, 2016; redrawn from ML Lifecycle, figure 4.}
+  \note{%
+    \mlsysnotemeta{2 min}{Optional}%
+    Research papers focus on model architectures, yet engineering calendars look different in practice. In 2016, CrowdFlower's Data Science Report surveyed data scientists on which single task consumed the most work time. Before reading on, predict whether the hidden bar for refining algorithms is 4, 15, 30, or 50 percent.
+
+    \notecue{Check}{The answer is 4\%. By contrast, 79\% of respondents named data work, combining 60\% cleaning and organizing with 19\% collecting datasets. Tempting guesses are 30 or 50 percent because coursework concentrates on algorithms. In the retinopathy project, gathering multi-ophthalmologist grades likewise bottlenecks progress far more than model tuning, which is why Lecture 4 engineers that data stage.}
+
+    \notecue{Watch for}{These bars report shares of respondents choosing their single biggest time sink, not shares of total aggregate hours.}
+
+    \notecue{Teach}{Poll the room on 4, 15, 30, and 50 percent before revealing the bar. For a 50-minute class, skip the three optional Iteration slides.}
+
+    \notecue{Next}{Quantify how much more search breadth a fast hourly training loop buys over six months.}
+  }
+\end{frame}
+
+\begin{frame}{Six months buys 26 weekly runs or 100 hourly ones}
+  \mlsysactivity{Your turn}{3 min}
+  \begin{columns}[T]
+    \begin{column}{0.40\textwidth}
+      \vspace{0pt}\begin{mlsyscard}{mlsysaccent}
+        \footnotesize\textbf{Given: 26 weeks} {\scriptsize\textcolor{midgray}{(illustrative)}}\\[0.04cm]
+        \textbf{Large:} 1-wk runs, 95\%, +0.15/run\\[0.04cm]
+        \textbf{Small:} 1-hr runs, 90\%, +0.1/run\\[0.04cm]
+        Ceiling: 99\%
+      \end{mlsyscard}
+      \vspace{0.06cm}\centering
+      \mlsysphoto[width=0.72\textwidth,height=1.10cm,keepaspectratio]{datacenter-server-racks.jpg}\\[-0.04cm]
+      {\scriptsize\textcolor{midgray}{Cluster runs vs.\ hourly edge runs}}
+    \end{column}
+    \begin{column}{0.56\textwidth}
+      \vspace{0pt}\normalsize
+      \uncover<2->{Large: 26 runs; $95 + 26 \times 0.15 = 98.9\%$\\[0.22cm]}
+      \uncover<3->{Small: $26\ \text{wk} \times 168\ \text{h/wk} = 4{,}368$ possible runs\\
+        A team can learn from about \textbf{100} (assumed: a few a week)\\[0.22cm]}
+      \uncover<4->{Small: $90 + 100 \times 0.1 = 100 \rightarrow$ capped at \textbf{99\%}\\[0.22cm]}
+      \uncover<5->{{\Large\textbf{\textcolor{mlsysaccent}{Same ceiling; 3.8$\times$ the ideas tested}}}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{ML Lifecycle, Napkin Math 3.1 (assumed gains per run). Photo: Carl Lender, CC BY 2.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{3 min}{Optional}%
+    Because every turn of the loop spends calendar time, compare a heavy weekly model and a compact hourly model over 26 weeks with a 99\% ceiling. The heavy model, such as an ensemble (multiple models combined), starts at 95\% and gains +0.15 points per run; the compact hourly model starts at 90\% and gains +0.10 per run. Before reading on, calculate both run counts over 26 weeks.
+
+    \notecue{Check}{The large model completes 26 runs, reaching $95 + 26 \times 0.15 = 98.9\%$. The small model has $26 \times 168$ machine hours, or 4,368 possible runs. Counting all 4,368 is tempting, yet human analysis limits the team to about 100 effective experiments, hitting the 99\% cap while testing $3.8\times$ as many ideas.}
+
+    \notecue{Watch for}{The 0.1-point edge reflects assumed per-run gains. Fast iteration buys search breadth rather than guaranteeing higher final accuracy.}
+
+    \notecue{Teach}{Give one minute to calculate both run counts before revealing the steps. For a 50-minute class, skip with the other optional Iteration slides.}
+
+    \notecue{Next}{Inspect an experiment tracker log to see how cycle time turns directly into the iteration tax.}
+  }
+\end{frame}
+
+\begin{frame}{Cycle time sets how many ideas a team can test}
+  \begin{columns}[c]
+    \begin{column}{0.54\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.4cm,keepaspectratio]{mlflow-run-list.png}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \normalsize
+      One tuning study in an experiment tracker: 30 trials of 3 to 10 seconds each.\\[0.35cm]
+      A one-week run leaves 26 rows in six months.\\[0.35cm]
+      The slow cycle is the \textbf{iteration tax}.
+    \end{column}
+  \end{columns}
+  \mlsyscredit{MLflow documentation, hyperparameter tuning tutorial, run list (github.com/mlflow/mlflow, docs/static/images/tutorials/introductory/hyperparameter-tuning/ui-run-list.png, commit cb1e374), Apache 2.0.}
+  \note{%
+    \mlsysnotemeta{1 min}{Optional}%
+    That contrast in search breadth becomes concrete inside MLflow, an experiment tracker that logs each run's timestamps, durations, training settings, and errors. Here it records 30 hyperparameter-tuning trials (varying training settings such as learning rate) of 3 to 10 seconds each, letting teams test ideas as fast as they form hypotheses. At one week per run, six months yield only 26 rows. That wait is the iteration tax, which late rework compounds. Faster training (Lecture 8), data selection (Lecture 9), and tracking (Lecture 14) cut cycle time, yet speed only buys search breadth; each stage must still earn accuracy.
+
+    \notecue{Teach}{For a 50-minute class, skip this slide and note orally that slow cycles impose an iteration tax that rework magnifies.}
+
+    \notecue{Next}{Turn to Segment 4 to follow the retinopathy screener from Stage 1 framing through model training.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: DEFINE TO TRAIN
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Because late rework compounds slow iteration cycles, each stage must catch defects before handing off its artifact. Segment 4 answers how a vague request becomes numbers a model can meet across Stages 1 through 3, pairing one concrete artifact with one signature failure at each stage.
+
+  \notecue{Next}{Start at Stage 1 by turning a plain clinical goal into three coupled layers of numeric targets.}
+}
+\mlsysdivider{How does a request become numbers a model can meet?}{ML Lifecycle, \S3.5 to \S3.7}
+\section{Define to Train}
+
+\begin{frame}{Stage 1: framing turns a request into three layers of requirements}
+  \centering
+  {\large\textcolor{midgray}{``Build a model that detects diabetic retinopathy.''}}\\[0.1cm]
+  \colorbox{vlightgray}{\small\strut\textbf{Baseline}: the clinic's existing screening and referral workflow}\\[0.25cm]
+  \begin{tikzpicture}[>={Stealth[length=6pt]}]
+    \node[wf] (dev) at (0,0) {Clinic device\\[-1pt]{\mdseries\footnotesize camera, model}};
+    \node[wf] (res) at (5,0) {Screening result\\[-1pt]{\mdseries\footnotesize refer or clear}};
+    \node[wf] (nur) at (10,0) {Nurse acts\\[-1pt]{\mdseries\footnotesize referral, record}};
+    \draw[->, line width=1pt, midgray] (dev) -- (res);
+    \draw[->, line width=1pt, midgray] (res) -- (nur);
+    \uncover<3->{
+      \node[req=BlueLine, anchor=north] (pr) at (0,-1.05) {\textcolor{BlueLine}{\textbf{Physical}}\\$\le$500 MB, 7--15 W, seconds, works offline};
+      \draw[tie=BlueLine] (pr.north) -- (dev.south);}
+    \uncover<2->{
+      \node[req=GreenLine, anchor=north] (sr) at (5,-1.05) {\textcolor{GreenLine}{\textbf{Statistical}}\\Sens $>$ 90\%, Spec $>$ 80\%, every subgroup and camera};
+      \draw[tie=GreenLine] (sr.north) -- (res.south);}
+    \uncover<4->{
+      \node[req=OrangeLine, anchor=north] (or) at (10,-1.05) {\textcolor{OrangeLine}{\textbf{Operational}}\\Auditable, FDA-cleared, fits nurse workflow};
+      \draw[tie=OrangeLine] (or.north) -- (nur.south);}
+  \end{tikzpicture}
+  \mlsyscredit{ML Lifecycle, \S3.5.1.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    A one-sentence request cannot guide engineering until Stage 1 anchors it to a baseline, here the clinic's current referral workflow (echoing Lecture 2's Check 0), so ML must earn its operational overhead. Three coupled requirement layers then attach to that workflow. The Statistical layer sets sensitivity above 90\% and specificity above 80\% across every subgroup and camera. The Physical layer bounds execution on the clinic device to at most 500 MB of model memory, 7 to 15 W of power, seconds per visit, and offline operation. The Operational layer ties the nurse's work to auditability, Food and Drug Administration (FDA) clearance, and workflow fit.
+
+    \notecue{Check}{Which layer did the Day-153 team omit? They left out the Physical layer. Blaming the Statistical layer is tempting when a project fails, yet that model met its statistical goal while ignoring the hardware limit.}
+
+    \notecue{Watch for}{Clinicians and clinic administrators must co-author Stage 1. Engineers working alone almost always write only a statistical accuracy goal.}
+
+    \notecue{Next}{Test why a single overall accuracy target breaks immediately on imbalanced clinical screening.}
+  }
+\end{frame}
+
+\begin{frame}{Vote: what accuracy does ``always normal'' score?}
+  \mlsysactivity{Vote}{2 min}
+  \centering
+  {\normalsize Suppose 10\% of screened patients have diabetic retinopathy.\\
+  A model answers ``normal'' for every patient. What is its accuracy?}\\[0.45cm]
+  \begin{minipage}{0.55\textwidth}
+    \Large
+    \choice{A}{0\%}\\[0.15cm]
+    \choice{B}{10\%}\\[0.15cm]
+    \choice{C}{50\%}\\[0.15cm]
+    \alt<2->{\rchoice{D}{90\%}}{\choice{D}{90\%}}
+  \end{minipage}
+  \mlsyscredit{ML Lifecycle, \S3.5.1 and \S3.8.1.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Why did Stage 1's statistical layer demand both sensitivity and specificity instead of plain accuracy? Suppose 10\% of screened patients have diabetic retinopathy, and a trivial model predicts ``normal'' for everyone. Before reading on, choose what overall accuracy this model scores.
+
+    \notecue{Check}{The answer is Option D, 90\% accuracy, because the model labels every healthy patient correctly while missing every sick patient. A tempting answer is A, or 0\%, because focusing on the sick patients reflects the right clinical instinct, expressed through the wrong metric.}
+
+    \notecue{Teach}{Take an initial vote, allow 30 seconds to discuss with a neighbor, and revote before revealing Option D.}
+
+    \notecue{Next}{Visualize those 100 patients to define sensitivity and specificity cleanly.}
+  }
+\end{frame}
+
+\begin{frame}{At 90\% accuracy and 0\% sensitivity, screening needs two numbers}
+  \begin{columns}[c]
+    \begin{column}{0.60\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=4.6cm,keepaspectratio]{patients_step}{2}
+    \end{column}
+    \begin{column}{0.38\textwidth}
+      \normalsize
+      \textbf{Sensitivity}\\ sick patients flagged $\div$ all sick\\[0.35cm]
+      \textbf{Specificity}\\ healthy patients cleared $\div$ all healthy
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Illustrative population; floors from ML Lifecycle, \S3.5.1.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    Seeing those 100 patients, 10 sick and 90 healthy, explains why an ``always normal'' model reaches 90\% overall accuracy paired with 0\% sensitivity. Sensitivity divides flagged sick patients by all sick patients so that a healthy majority cannot mask misses, while specificity divides cleared healthy patients by all healthy patients to control specialist overload. Because minimizing overall errors favors the majority class, Stage 1 specifies weighted losses (higher penalties for missed disease), sensitivity floors, and subgroup targets. Lecture 12b covers evaluation metrics further.
+
+    \notecue{Next}{Examine a well-known hiring case where historical labels themselves encoded bias before training began.}
+  }
+\end{frame}
+
+\begin{frame}{Discuss: when the label was the bias}
+  \mlsysactivity{Discuss}{3.5 min}
+  \begin{columns}[c]
+    \begin{column}{0.54\textwidth}
+      \centering\safeimg[width=\textwidth,height=2.6cm,keepaspectratio]{reuters-amazon-2018.png}\\[0.15cm]
+      \raggedright\small
+      \textbf{Trained on} 10 years of past hiring decisions.\\[0.05cm]
+      \textbf{Learned} to downgrade ``women's.''\\[0.05cm]
+      \textbf{Abandoned:} other proxies remained.
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \centering
+      {\Large Where should this have been caught, and by whom?}\\[0.5cm]
+      {\normalsize\textcolor{midgray}{Two minutes with a neighbor.}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{ML Lifecycle, War Story 3.1. Headline: Dastin, Reuters, October 10, 2018, via the Internet Archive (web.archive.org, capture of November 8, 2018).}
+  \note{%
+    \mlsysnotemeta{3.5 min}{Optional}%
+    Like a wrong metric, a biased label breaks a system before training starts. In 2014, an Amazon team in Edinburgh built a tool to rank technical applicants from ten years of resumes and past hires, as Reuters reported in October 2018 (War Story 3.1). Because prior hires were mostly male, it penalized ``women's'' and graduates of two all-women's colleges; stripping gender words left proxies (indirect correlates such as phrasing) intact, so Amazon abandoned it. A healthcare study found similar racial bias when past spending served as a proxy label for health need (Obermeyer et al., 2019; Lecture 15). Before reading on, decide which lifecycle stage and organizational role should have caught this bias.
+
+    \notecue{Check}{Stage 1 must reject biased proxy labels and set fairness audits with hiring-policy owners before collection; Stage 3 is too late once labels encode bias.}
+
+    \notecue{Watch for}{Dropping columns or tuning models in Stage 3 is tempting, yet removing gender features failed because the label encoded bias.}
+
+    \notecue{Teach}{Give pairs two minutes. For a 50-minute class, skip; Lecture 15 covers proxy labels.}
+
+    \notecue{Next}{Move to Stage 2 to see why clinic captures fail checks that curated photos pass.}
+  }
+\end{frame}
+
+\begin{frame}{Stage 2: clinic photos fail checks that lab photos pass}
+  \centering
+  \begin{minipage}[t]{0.23\textwidth}\centering
+    \safeimg[width=\textwidth,height=3.3cm,keepaspectratio]{eyeq_good.jpg}\\[0.05cm]
+    {\footnotesize\textbf{\textcolor{GreenLine}{Gradable}}}
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.23\textwidth}\centering
+    \safeimg[width=\textwidth,height=3.3cm,keepaspectratio]{eyeq_reject_illum.jpg}\\[0.05cm]
+    {\footnotesize\textbf{Reject: lighting}}
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.23\textwidth}\centering
+    \safeimg[width=\textwidth,height=3.3cm,keepaspectratio]{eyeq_reject_blur.jpg}\\[0.05cm]
+    {\footnotesize\textbf{Reject: blur}}
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.23\textwidth}\centering
+    \safeimg[width=\textwidth,height=3.3cm,keepaspectratio]{eyeq_reject_contrast.jpg}\\[0.05cm]
+    {\footnotesize\textbf{Reject: low contrast}}
+  \end{minipage}\\[0.35cm]
+  {\fontsize{30}{34}\selectfont\bfseries\textcolor{RedLine}{21\%}}\enspace
+  {\normalsize of 1,838 clinic photos were rejected as ungradable}
+  \mlsyscredit{Photos: EyePACS images graded in the EyeQ dataset, Fu et al., MICCAI 2019, figure 1 (arXiv 1907.05345). Data: Beede et al., CHI 2020, as cited in ML Lifecycle, \S3.1.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Optional}%
+    Once Stage 1 fixes requirements, Stage 2 meets real clinic cameras and lighting. Real retinal photographs from the EyePACS screening dataset, graded for image quality in the EyeQ dataset (Fu et al., MICCAI 2019), contrast one gradable capture against three routine failures, namely uneven illumination, blur, and low contrast. Similar lighting, blur, and contrast defects drove the Thai study's 21\% rejection rate, or 393 of 1,838 photos, when lab assumptions met everyday clinic lighting, camera maintenance, and undilated pupils. Stage 2 remedies combine immediate capture-time quality checks for on-the-spot retakes with strict camera and operator provenance (Lecture 4).
+
+    \notecue{Teach}{For a 50-minute class, skip this slide because the closing synthesis revisits the 21\% ungradable photos.}
+
+    \notecue{Next}{Move to Stage 3 to see what happens when standard neural-network input defaults meet high-resolution retinal scans.}
+  }
+\end{frame}
+
+\begin{frame}{Stage 3: at 224 pixels, a 10-pixel lesion is about 3 pixels wide}
+  \begin{columns}[c]
+    \begin{column}{0.30\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.2cm,keepaspectratio]{retina_whole.png}\\[0.05cm]
+      {\footnotesize\textcolor{midgray}{Retina with diabetic retinopathy}}
+    \end{column}
+    \begin{column}{0.33\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.6cm,keepaspectratio]{retina_full_crop.png}\\[0.05cm]
+      {\footnotesize\textbf{As captured: lesions 8 to 12 px}}
+    \end{column}
+    \begin{column}{0.33\textwidth}
+      \centering\uncover<2->{\safeimg[width=\textwidth,height=3.6cm,keepaspectratio]{retina_224_crop.png}\\[0.05cm]
+      {\footnotesize\textbf{\textcolor{RedLine}{At 224$\times$224: 2 to 3 px}}}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Fundus photo: Shaofeng Hao et al. (CC BY 4.0), Wikimedia Commons; lesion widths measured on it for this slide. ML Lifecycle, \S3.7.2.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Even after clear Stage 1 targets and gradable Stage 2 photos, Stage 3 preprocessing choices can destroy small diagnostic features before the first training step. Here a retinal photo highlights exudates, small yellow fluid deposits from leaking vessels, measuring 8 to 12 pixels across in the native crop from an 857-pixel-tall image. Shrinking to the $224 \times 224$ input size standard from Lecture 1's ImageNet benchmark ($224/857 \approx 0.26$) crushes each lesion to 2 to 3 blocky pixels. Downsizing blindly to save Stage 3 FLOPs destroys signal no training loop can recover, while keeping higher resolution propagates forward into the 500 MB and latency budgets. Segment 4 thus shows that requirements are three layers of numbers whose evidence later stages can easily destroy.
+
+    \notecue{Watch for}{Clinical fundus cameras capture several megapixels, so downsizing real clinic images to $224 \times 224$ discards far more diagnostic detail than this roughly 1,000-by-857-pixel public photo shows.}
+
+    \notecue{Next}{Turn to Segment 5 to ask what evidence earns a release in Stage 4 and what can still shift through Stage 6.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: VALIDATE TO MONITOR
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  A trained candidate that preserves clinical detail is not yet ready for patients. Segment 5 follows Stages 4 through 6, establishing the verification manifest required for release, the feasibility and cost checks governing clinic deployment, and the multi-timescale monitoring that reopens the loop.
+
+  \notecue{Next}{Begin Stage 4 by asking how a continuous probability score becomes a single referral decision.}
+}
+\mlsysdivider{What must hold before release, and what changes after it?}{ML Lifecycle, \S3.8 to \S3.11}
+\section{Validate to Monitor}
+
+\begin{frame}{Stage 4: one threshold must land where both floors hold}
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=6.2cm,keepaspectratio]{roc_real_step}{3}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \small\raggedright
+      \textbf{Measured} on 8,788 EyePACS-1 photos; dots: 8 ophthalmologists.\\[0.3cm]
+      \uncover<2->{\textcolor{RedLine}{\textbf{Floors}}: sensitivity 90\%, specificity 80\%; the green corner passes both.\\[0.3cm]}
+      \uncover<3->{\textcolor{RedLine}{\textbf{Red dot}}: the same threshold on clinic photos (illustrative).}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Curve: Gulshan et al., JAMA 2016, figure 2A (inset, axes 0 to 30\% and 70 to 100\%); floors and red dot drawn over it. Floors: ML Lifecycle, \S3.5.1; clinic point illustrative (\S3.8).}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Turning that score into a binary referral requires one fixed threshold that clears both Stage 1 floors at once. This receiver operating characteristic (ROC) curve from Gulshan et al. (JAMA 2016) plots sensitivity (70 to 100\%) against the false-positive rate (100\% minus specificity, the share of healthy patients wrongly flagged, 0 to 30\%) across 8,788 EyePACS-1 screening photos, with dots marking eight ophthalmologists. Sweeping the threshold passes through two operating diamonds, one tuned for high sensitivity (97.5\% sensitivity and 93.4\% specificity) and one for high specificity (90.3\% and 98.1\%). Stage 1's 90\% sensitivity floor and 80\% specificity floor (at most a 20\% false-positive rate) bound the green passing corner, yet an illustrative red clinic point falls below the sensitivity floor at that threshold.
+
+    \notecue{Watch for}{An aggregate area under the curve (AUC) of 0.991 averages across all thresholds, whereas a clinic deploys one fixed threshold. A high AUC never guarantees that one threshold passes both floors on clinic images.}
+
+    \notecue{Next}{Inspect the full release manifest showing how subgroup and hardware checks block an unsafe launch.}
+  }
+\end{frame}
+
+\begin{frame}{A release needs evidence on every floor; a failure names its owner}
+  \centering
+  \mlsyssteps[width=0.98\textwidth,height=5.7cm,keepaspectratio]{gate_step}{3}
+  \mlsyscredit{ML Lifecycle, \S3.8 (manifest), \S3.8.1 and its self-check (94 and 76 percent), table 2, and \S3.10.2 (lens-opacity augmentation).}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Clearing both floors on average still cannot authorize release, because averages hide subgroup and hardware failures. Stage 4 therefore builds an immutable release manifest linking one model checkpoint hash (a unique weight fingerprint) and preprocessing pipeline to every verification check. Overall clinic sensitivity reaches 94\% (above the 90\% floor), yet cataract patients drop to 76\%, halting release and routing the fix to data collection and synthetic lens-opacity augmentation (training images modified to simulate cloudy lenses). Remaining rows verify on-device peak memory, latency, and confidence calibration (a 0.9 score matching 90\% observed frequency). Lecture 14 adds shadow rollouts (running quietly alongside the live model) and canary rollouts (serving a small traffic share first).
+
+    \notecue{Check}{Which manifest row would have stopped the Day-153 model? On-device peak memory. Checking overall sensitivity is tempting, yet that model passed its statistical target while exceeding the hardware limit.}
+
+    \notecue{Watch for}{Aggregate averages conceal subgroup failures. Every row of the release manifest must pass independently.}
+
+    \notecue{Next}{Work through Stage 5's napkin-math check on whether rural clinics can upload retinal images to the cloud.}
+  }
+\end{frame}
+
+\begin{frame}{Estimate: can a clinic upload its photos?}
+  \mlsysactivity{Your turn}{2.5 min}
+  \begin{columns}[T]
+    \begin{column}{0.40\textwidth}
+      \vspace{0pt}\begin{mlsyscard}{mlsysaccent}
+        \textbf{Given}\\[0.05cm]
+        100 patients/day; 4 $\times$ 5 MB each\\
+        Uplink: 2 Mb/s (drops); 8 h shift
+      \end{mlsyscard}
+      \vspace{0.08cm}\centering
+      \safeimg[width=0.80\textwidth,height=1.55cm,keepaspectratio]{telemed-clinic.jpg}\\[-0.02cm]
+      {\scriptsize\textcolor{midgray}{Remote clinical workstation}}
+    \end{column}
+    \begin{column}{0.56\textwidth}
+      \vspace{0pt}\normalsize
+      \uncover<2->{$100 \times 4 \times 5\ \text{MB} = 2{,}000\ \text{MB}$ a day\\[0.3cm]}
+      \uncover<3->{2 Mb/s $= 0.25$ MB/s $\Rightarrow 2{,}000 / 0.25 = 8{,}000\ \text{s} \approx$ \textbf{2.2 h} (28\%)\\[0.3cm]}
+      \uncover<4->{One photo: $5 / 0.25 = $ \textbf{20 s}. When the link drops: never.\\[0.3cm]}
+      \uncover<5->{{\large\textbf{\textcolor{mlsysaccent}{Infer in the clinic; send a 10 KB summary per patient}}}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{ML Lifecycle, Napkin Math 3.2. Photo: Intel Free Press, CC BY-SA 2.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Stage 5 deploys on the tier feasibility settled; check here whether a clinic can upload its photos. A clinic takes 4 photos of 5 MB for 100 patients per day over a 2 Mb/s uplink during an 8-hour shift. Before reading on, compute daily volume, transfer time, and in-visit feasibility.
+
+    \notecue{Check}{Daily volume is 2,000 MB (2 GB). Dividing 2 Mb/s by 8 yields 0.25 MB/s (megabytes per second), a bit-to-byte conversion often missed. Sending 2 GB takes 8,000 seconds, or 2.2 hours (27.8\% of the shift). Daily capacity looks tempting, yet each photo takes 20 seconds, and dropouts halt in-visit screening. Running locally and sending one 10 KB summary per patient (one megabyte per day across 100 patients versus 2,000 MB of photos) cuts traffic $2{,}000\times$, echoing Lecture 2's latency and locality checks.}
+
+    \notecue{Watch for}{Daily capacity looks sufficient, yet dropouts and in-visit latency make link availability during the visit the limiting factor.}
+
+    \notecue{Teach}{Give one minute for daily volume and transfer time before revealing the steps; verify that students divide 2 Mb/s by 8 to obtain 0.25 MB/s.}
+
+    \notecue{Next}{Check whether clinic edge hardware also makes economic sense over multi-year operation.}
+  }
+\end{frame}
+
+\begin{frame}{Edge costs more up front and pays back in 2.4 years}
+  \centering
+  \mlsyssteps[width=0.92\textwidth,height=4.4cm,keepaspectratio]{cost_step}{3}\\[0.15cm]
+  {\normalsize Cost confirms the choice that feasibility already made.}
+  \mlsyscredit{ML Lifecycle, Napkin Math 3.3: 500 clinics, 50 patients a day, one graded image each; cloud fails the latency check and is a cost benchmark only.}
+  \note{%
+    \mlsysnotemeta{1 min}{Optional}%
+    Following Lecture 2's screening ladder, cost enters last to check what feasibility already settled. Across 500 clinics screening 50 patients per day with one graded image each, cloud serving costs \$91,250/year (\$0.01/image) plus \$45,000/year for connectivity, totaling \$136,250/year. Local edge PCs cost \$250,000 upfront (\$500 per clinic) plus \$25,000/year for maintenance and \$9,125/year for inference. Saving \$102,125/year pays back the hardware in 2.4 years, though edge fleets still need verified atomic updates (all-or-nothing updates) across 500 sites. Lecture 15b treats lifetime cost.
+
+    \notecue{Check}{When would edge deployment fail to pay back? The lines never cross if ongoing edge operating cost equals or exceeds cloud cost, and a high upfront device price can push payback beyond the hardware's useful lifetime.}
+
+    \notecue{Watch for}{Cloud already failed Stage 5 feasibility and serves only as a financial benchmark here.}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide and note orally that edge devices pay back in roughly 2.4 years, confirming the feasible choice.}
+
+    \notecue{Next}{Move to Stage 6 to see why silent camera drift slips between fast hardware alarms and slow clinical labels.}
+  }
+\end{frame}
+
+\begin{frame}{Stage 6: a new camera can lower sensitivity with no code change}
+  \begin{columns}[c]
+    \begin{column}{0.27\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.4cm,keepaspectratio]{retinal-camera.jpg}\\[0.05cm]
+      {\footnotesize\textcolor{midgray}{A new camera, a new color profile}}
+    \end{column}
+    \begin{column}{0.71\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=5.0cm,keepaspectratio]{cadences_step}{3}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{ML Lifecycle, \S3.10 and \S3.11.1 (illustrative cadences). Photo: Jason Ruck (CC BY-SA 3.0), Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Deploying locally solves clinic connectivity, yet launch only starts the live loop. Six months later, a clinic replaces its fundus camera with a model producing a shifted color profile. Code and latency stay flat while sensitivity drops, echoing Segment 1's hospital shift (WILDS Hospital 5) and Lecture 1's silent failure. Monitoring spans five orders of magnitude in cadence, from minute-scale hardware telemetry (automated system health measurements) catching crashes, through daily label-free proxies such as referral rates and score distributions, up to weekly-to-monthly confirmed diagnoses, population audits, and quarterly architecture reviews. Silent camera drift hides between minute-scale alarms and confirmed diagnoses, sending evidence back upstream to reopen the loop (Lectures 4b, 14, and 14b).
+
+    \notecue{Watch for}{Input drift alerts show that data moved rather than proving sensitivity fell, and grading only referred patients misses false negatives (sick patients cleared as healthy).}
+
+    \notecue{Next}{Test your understanding against three common claims about the ML lifecycle.}
+  }
+\end{frame}
+
+\begin{frame}{Check: true or false?}
+  \mlsysactivity{Vote}{2 min}
+  \normalsize
+  \renewcommand{\arraystretch}{1.4}
+  \begin{tabular}{@{}P{0.66\textwidth}P{0.27\textwidth}@{}}
+    \toprule
+    \textbf{Claim} & \textbf{Verdict} \\
+    \midrule
+    Passing evaluation means the system is ready to deploy. & \leavevmode\uncover<2->{\textcolor{RedLine}{\textbf{False}}: 21\% ungradable} \\
+    The deployment target can be chosen after training. & \leavevmode\uncover<3->{\textcolor{RedLine}{\textbf{False}}: 4 GB vs.\ 500 MB} \\
+    Skipping validation stages speeds delivery. & \leavevmode\uncover<4->{\textcolor{RedLine}{\textbf{False}}: risk moves to patients} \\
+    \bottomrule
+  \end{tabular}
+  \mlsyscredit{ML Lifecycle, \S3.12, Fallacies and Pitfalls.}
+  \note{%
+    \mlsysnotemeta{2 min}{Optional}%
+    Segment 5 showed that validation tests field floors, deployment screens feasibility before cost, and monitoring reopens the loop. Before reading on, decide whether each of these three common engineering claims holds for ML systems.
+
+    \notecue{Check}{All three claims are False. First, lab evaluation is tempting to trust, yet it missed capture lighting (with 21\% of clinic photos ungradable), clinic uploads, and nurse workflow. Second, deferring the deployment target until after training caused the Day-153 loss of a 4 GB model against a 500 MB budget. Third, skipping validation shifts risk straight onto patients and forces emergency re-validation later.}
+
+    \notecue{Watch for}{A validation check can be removed only when equivalent evidence arrives another way. A fourth chapter fallacy is assuming that indiscriminate extra data beats targeted subgroup collection.}
+
+    \notecue{Teach}{Poll thumbs up or down on all three claims before revealing the verdicts. For a 50-minute class, skip this slide because the closing clinic synthesis revisits each failure.}
+
+    \notecue{Next}{Return to the Thai clinics from the opening hook to map every failure to its owning stage and fix.}
+  }
+\end{frame}
+
+% =============================================================================
+% SYNTHESIS AND CLOSE
+% =============================================================================
+\begin{frame}{Back to the clinics, where every failure had a stage and a fix}
+  \begin{columns}[c]
+    \begin{column}{0.36\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.0cm,keepaspectratio]{loop_compact_fix.pdf}
+    \end{column}
+    \begin{column}{0.62\textwidth}
+      \normalsize
+      \uncover<1->{\textcolor{GreenLine}{\textbf{Ungradable photos}}: check quality at capture; validate on clinic photos.\\[0.22cm]}
+      \uncover<2->{\textcolor{OrangeLine}{\textbf{Retakes}}: count nurse time; test the workflow with nurses.\\[0.22cm]}
+      \uncover<3->{\textcolor{BlueLine}{\textbf{Stalled uploads}}: state connectivity up front; infer in the clinic.\\[0.22cm]}
+      \uncover<4->{\textbf{Google's change}: specialists review ungradable photos.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Google, ``Healthcare AI systems that put people at the center,'' 2020; Beede et al., CHI 2020; ML Lifecycle, \S3.1 and \S3.6.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Returning to Google Health's Thai clinics answers today's driving question, why an engineer must see the whole lifecycle map before walking any single path. Ungradable photos belong to Stage 2 (a capture-time quality check) and Stage 4 (validation on clinic cameras). Nurse retake load belongs to Stage 1 (an operational time budget) and Stage 4 (workflow testing). Stalled uploads belong to Stage 1 (a connectivity specification) and Stage 5 (local inference). In the clinics, Google's own fix changed the workflow rather than the model, having specialists review ungradable images alongside medical records instead of referring every patient automatically.
+
+    \notecue{Check}{How many of these four remedies required retraining the model? None of them. Reaching for retraining is tempting, yet seeing the entire loop early catches system failures on Day 1 instead of inside the clinic.}
+
+    \notecue{Next}{Review the six core lifecycle takeaways.}
+  }
+\end{frame}
+
+\begin{frame}{Takeaways}
+  \small
+  \begin{itemize}\setlength{\itemsep}{0.12cm}
+    \item The lifecycle is a loop of six stages; monitoring sends evidence back, so deployment starts a phase.
+    \item A late constraint forces rework in every artifact that relied on its absence, so trace the dependencies.
+    \item Cycle time sets how many ideas a team can test; speed buys breadth of search.
+    \item Requirements are numbers in three layers: statistical, physical, operational.
+    \item Validation decides readiness by testing the floors on field data, per subgroup, on the device.
+    \item Screen deployment for feasibility first; cost only confirms.
+  \end{itemize}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    Those clinic lessons condense into six core lifecycle principles, covering the six-stage loop with monitoring return paths, late-constraint rework tracing, iteration breadth, three-layer numeric requirements, subgroup and on-device release manifests, and feasibility-first deployment screening.
+
+    \notecue{Check}{Test your recall across these points. Identify the single bullet you cannot yet explain cleanly from memory, and reread that section first.}
+
+    \notecue{Teach}{Omit the iteration-breadth bullet if Segment 3 was skipped, and have students circle the single bullet they could not yet explain cleanly to a classmate.}
+
+    \notecue{Next}{Close by weighing three unresolved governance tensions facing clinical ML teams.}
+  }
+\end{frame}
+
+\begin{frame}{Open questions}
+  \normalsize
+  \begin{itemize}\setlength{\itemsep}{0.4cm}
+    \item Who should own the deployment limit: the ML team, the hardware team, or the clinic?
+    \item When labels arrive only for patients the model referred, how can a team measure what it misses?
+    \item Should an approved medical model be allowed to change, and how often?
+  \end{itemize}
+  \note{%
+    \mlsysnotemeta{1 min}{Optional}%
+    Even with all six principles in place, organizations still face three open lifecycle questions, namely cross-team ownership of deployment limits, measuring false negatives when only referrals receive clinical follow-up, and regulatory change control (rules governing updates to approved medical models). For the second question, the chapter notes that auditing an off-hours sample of unreferred images supplies missing outcome data.
+
+    \notecue{Teach}{Assign one question as a short written reflection, or skip this optional slide in a shorter class.}
+
+    \notecue{Next}{Review the Chapter 3 reading sections, napkin math exercises, and key case-study papers.}
+  }
+\end{frame}
+
+\begin{frame}{Read and explore}
+  \small
+  \begin{itemize}\setlength{\itemsep}{0.2cm}
+    \item \textbf{Read:} ML Lifecycle, \S3.1 to \S3.5 and \S3.8 to \S3.10; redo Napkin Math 3.1 to 3.3 by hand.
+    \item Beede et al., ``A Human-Centered Evaluation of a Deep Learning System Deployed in Clinics for the Detection of Diabetic Retinopathy,'' CHI 2020.
+    \item Gulshan et al., ``Development and Validation of a Deep Learning Algorithm for Detection of Diabetic Retinopathy in Retinal Fundus Photographs,'' JAMA 2016.
+    \item Amershi et al., ``Software Engineering for Machine Learning: A Case Study,'' ICSE-SEIP 2019.
+    \item Sculley et al., ``Hidden Technical Debt in Machine Learning Systems,'' NeurIPS 2015.
+  \end{itemize}
+  \note{%
+    \mlsysnotemeta{1 min}{Core}%
+    To deepen these ideas, read ML Lifecycle \S3.1 to \S3.5 and \S3.8 to \S3.10, and rework Napkin Math 3.1 through 3.3 by hand. Each external paper grounds one part of the lecture. Beede et al. report the Thai clinic study, and Gulshan et al. present the lab ROC metrics. Amershi et al. (2019) document Microsoft's ML workflow, grounding the chapter's lifecycle definition. Sculley et al. (2015), whose diagram of surrounding ML infrastructure appeared in Lecture 0, analyze how isolated decisions accumulate hidden technical debt (long-term maintenance cost from engineering shortcuts).
+
+    \notecue{Next}{Preview Lecture 4, which opens Stage 2 by engineering training data with the discipline of source code.}
+  }
+\end{frame}
+
+\begin{frame}[c]
+  \centering
+  {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} DATA ENGINEERING, PART 1}}\\[0.5cm]
+  {\LARGE\bfseries Why does training data function\\like source code?}
+  \note{%
+    \mlsysnotemeta{0.5 min}{Core}%
+    Today mapped the whole lifecycle loop, and Lecture 4 opens its first material stage, Stage 2. Building a clinical screener requires roughly 100,000 graded images, capture checks, and resilient data ingestion (reliably moving clinic images into training storage), so the next lecture treats training data as source code. Read Data Engineering before starting Lecture 4.
+
+    \notecue{Next}{Lecture 4 opens with a deployed chatbot whose behavior collapsed within 16 hours without a single line of code changing.}
+  }
+\end{frame}
+
+\end{document}

@@ -1,0 +1,939 @@
+---
+title: "Machine Learning Systems"
+pagetitle: "Machine Learning Systems: The AI Engineering Textbook (Harvard & MIT Press)"
+description: "An open textbook series on machine learning systems by Vijay Janapa Reddi (Harvard University), free to read online: Introduction to Machine Learning Systems and Scaling Machine Learning Systems."
+keywords:
+  - Machine Learning Systems
+  - MLSys Book
+  - AI Engineering
+  - Physical AI
+  - Agentic AI Systems
+  - Distributed Machine Learning
+  - Edge AI
+  - TinyML
+  - Harvard CS249r
+  - Machine Learning Systems Textbook
+format:
+  html:
+    toc: false
+    page-layout: full
+    title-block: none
+    css:
+      - landing.css
+      - landing-v3.css
+---
+
+::: {.content-visible when-format="html"}
+
+```{=html}
+<div id="mls-neural-bg" aria-hidden="true"></div>
+<div class="mls-landing mls-landing-v3">
+
+<!-- ═══ Snap 1: The Textbook ═══ -->
+<section class="mls-section mls-section-hero">
+<div class="mls-landing-grid">
+  <div class="mls-landing-left">
+    <p class="mls-hero-eyebrow"><span class="mls-unreleased">FOUR-VOLUME SERIES</span><span class="mls-live-only">OPEN TEXTBOOK SERIES</span></p>
+    <h1 class="mls-hero-title">Machine Learning<br/>Systems.</h1>
+    <p class="mls-hero-tagline">The physics of AI engineering.</p>
+    <p class="mls-hero-intro">A rigorous, principles-first treatment of how ML systems are built, optimized, and deployed, from single machines <span class="mls-unreleased">and distributed scale to autonomous agents and physical embodiment</span><span class="mls-live-only">to distributed scale</span>.</p>
+    <div class="mls-hero-meta">
+      <p class="mls-hero-badge">Harvard University</p>
+      <p class="mls-hero-edition">
+        <span class="mls-edition-dot" aria-hidden="true"></span>
+        <span>Actively maintained</span>
+        <span class="mls-edition-sep" aria-hidden="true">&middot;</span>
+        <span>Last updated <span id="mls-edition-date">{{stats.last_updated}}</span></span>
+        <span class="mls-edition-sep" aria-hidden="true">&middot;</span>
+        <a href="https://github.com/harvard-edge/cs249r_book/releases" target="_blank" rel="noopener" class="mls-edition-link">Release notes</a>
+      </p>
+    </div>
+  </div>
+
+  <div class="mls-landing-right">
+    <div class="mls-volumes">
+      <div class="mls-vol-card">
+        <a href="vol1/" class="mls-vol-card-link" title="Open Volume I: Introduction to Machine Learning Systems">
+          <span class="mls-vol-cover-wrap"><img src="covers/cover-hardcover-book-vol1.webp" alt="Volume I cover" class="mls-vol-cover" loading="lazy" /></span>
+          <p class="mls-vol-title">Volume I</p>
+          <p class="mls-vol-subtitle">Introduction to Machine Learning Systems<span class="mls-vol-publisher">The MIT Press &middot; 2026</span></p>
+        </a>
+        <div class="mls-vol-downloads">
+          <span class="visually-hidden">Volume I downloads:</span>
+          <span class="mls-vol-dl-label">Formats</span>
+          <div class="mls-vol-format-group">
+            <a href="vol1/" class="mls-vol-chip" target="_blank" rel="noopener">HTML</a>
+          </div>
+        </div>
+      </div>
+      <div class="mls-vol-card">
+        <a href="vol2/" class="mls-vol-card-link" title="Open Volume II: Scaling Machine Learning Systems (preview)">
+          <span class="mls-vol-cover-wrap">
+            <span class="mls-vol-badge-preview">Preview</span>
+            <img src="covers/cover-hardcover-book-vol2.webp" alt="Volume II cover" class="mls-vol-cover" loading="lazy" />
+          </span>
+          <p class="mls-vol-title">Volume II</p>
+          <p class="mls-vol-subtitle">Scaling Machine Learning Systems<span class="mls-vol-publisher">The MIT Press &middot; 2027</span></p>
+        </a>
+        <div class="mls-vol-downloads">
+          <span class="visually-hidden">Volume II downloads:</span>
+          <span class="mls-vol-dl-label">Formats</span>
+          <div class="mls-vol-format-group">
+            <a href="vol2/" class="mls-vol-chip" target="_blank" rel="noopener">HTML</a>
+          </div>
+        </div>
+      </div>
+      <a href="newsletter/" class="mls-vol-teaser mls-live-only" title="Get notified when Volumes III and IV open in preview">
+        <span class="mls-vol-teaser-books" aria-hidden="true">
+          <span class="mls-vol-ghost"><span>III</span></span>
+          <span class="mls-vol-ghost"><span>IV</span></span>
+        </span>
+        <span class="mls-vol-teaser-body">
+          <span class="mls-vol-teaser-tag"><span class="mls-vol-teaser-dot"></span>In the works</span>
+          <span class="mls-vol-teaser-title">Two more volumes are taking shape.</span>
+          <span class="mls-vol-teaser-text">Volumes III and IV carry the series further. Be the first to read the preview.</span>
+        </span>
+        <span class="mls-vol-teaser-cta">Get notified &rarr;</span>
+      </a>
+      <div class="mls-vol-card mls-vol-card-wip mls-unreleased">
+        <a href="vol3/" class="mls-vol-card-link" title="Open Volume III: Agentic Machine Learning Systems (in preparation)">
+          <span class="mls-vol-cover-wrap">
+            <span class="mls-vol-badge-wip">In preparation</span>
+            <img src="covers/cover-hardcover-book-vol3.webp" alt="Volume III cover" class="mls-vol-cover" loading="lazy" />
+          </span>
+          <p class="mls-vol-title">Volume III</p>
+          <p class="mls-vol-subtitle">Agentic Machine Learning Systems</p>
+        </a>
+        <div class="mls-vol-downloads">
+          <span class="visually-hidden">Volume III downloads:</span>
+          <span class="mls-vol-dl-label">Formats</span>
+          <div class="mls-vol-format-group">
+            <a href="vol3/" class="mls-vol-chip" target="_blank" rel="noopener">HTML</a>
+          </div>
+        </div>
+      </div>
+      <div class="mls-vol-card mls-vol-card-wip mls-unreleased">
+        <a href="vol4/" class="mls-vol-card-link" title="Open Volume IV: Physical AI (in preparation)">
+          <span class="mls-vol-cover-wrap">
+            <span class="mls-vol-badge-wip">In preparation</span>
+            <img src="covers/cover-hardcover-book-vol4.webp" alt="Volume IV cover" class="mls-vol-cover" loading="lazy" />
+          </span>
+          <p class="mls-vol-title">Volume IV</p>
+          <p class="mls-vol-subtitle">Physical AI</p>
+        </a>
+        <div class="mls-vol-downloads">
+          <span class="visually-hidden">Volume IV downloads:</span>
+          <span class="mls-vol-dl-label">Formats</span>
+          <div class="mls-vol-format-group">
+            <a href="vol4/" class="mls-vol-chip" target="_blank" rel="noopener">HTML</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="mls-scroll-indicator" role="button" tabindex="0" aria-label="Scroll to curriculum section">
+  <span>Explore the Curriculum</span>
+  <div class="mls-scroll-arrow">&darr;</div>
+</div>
+</section>
+
+<!-- ═══ Snap 2: The Curriculum — Rich Cards ═══ -->
+<section class="mls-section mls-section-richcards" id="curriculum">
+
+  <div class="mls-cards-header">
+    <h2 class="mls-cards-title">A complete curriculum for AI engineering.</h2>
+    <p style="margin: 0.45rem auto 0; max-width: 760px; color: var(--mls-muted); font-size: 0.95rem;">Choose a path: read the books, review chapters with study sheets, build the internals with TinyTorch, model constraints with MLSys·im, deploy on real hardware, teach with lecture slides and the Instructor Hub, or practice with StaffML.</p>
+  </div>
+
+  <div class="mls-rich-grid">
+
+    <!-- Row label: Students & Learners -->
+    <p class="mls-row-label">For Students &amp; Learners</p>
+
+    <!-- Study Sheets -->
+    <a href="https://mlsysbook.ai/studysheets/" class="mls-rich-card" data-accent="explore">
+      <div class="mls-rich-card-info">
+        <p class="mls-cur-verb">REVIEW</p>
+        <h3 class="mls-cur-name">Study Sheets</h3>
+        <p class="mls-cur-desc">Two-page printable chapter summaries with key concepts, formulas, and check-yourself practice.</p>
+      </div>
+      <div class="mls-rich-card-demo">
+        <svg viewBox="0 0 260 140" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid slice">
+          <rect width="260" height="140" fill="#eef2f7"/>
+          <!-- Header bar -->
+          <rect width="260" height="22" fill="#2d6da3"/>
+          <text x="10" y="14.5" font-size="7.5" fill="#fff" font-weight="700" font-family="Inter,Helvetica,sans-serif">Chapter Study Sheet · 2-Page Print</text>
+          <rect x="208" y="5" width="44" height="12" rx="6" fill="#fff" opacity="0.2"/>
+          <text x="230" y="13.5" font-size="6.2" fill="#fff" text-anchor="middle" font-weight="600" font-family="Inter,Helvetica,sans-serif">PDF</text>
+          <!-- Left page: Front (Key Ideas & Equations) -->
+          <rect x="12" y="30" width="112" height="100" rx="3" fill="#fff" stroke="#cbd5e1" stroke-width="0.9"/>
+          <rect x="12" y="30" width="112" height="14" rx="3" fill="#dce6f0"/>
+          <text x="18" y="40" font-size="6.5" fill="#1e4d7b" font-weight="700" font-family="Inter,Helvetica,sans-serif">PAGE 1 · KEY IDEAS</text>
+          <text x="18" y="54" font-size="6.5" fill="#1e293b" font-weight="700" font-family="Inter,Helvetica,sans-serif">Roofline &amp; Iron Law</text>
+          <rect x="18" y="59" width="100" height="14" rx="2" fill="#f1f5f9"/>
+          <text x="68" y="69" font-size="6.5" fill="#0f172a" text-anchor="middle" font-family="monospace" font-weight="600">T = D/BW + O/(R·η) + L</text>
+          <circle cx="21" cy="83" r="1.8" fill="#2d6da3"/>
+          <text x="27" y="85.5" font-size="6" fill="#475569" font-family="Inter,Helvetica,sans-serif">Arithmetic intensity ridge</text>
+          <circle cx="21" cy="94" r="1.8" fill="#2d6da3"/>
+          <text x="27" y="96.5" font-size="6" fill="#475569" font-family="Inter,Helvetica,sans-serif">Memory vs compute limits</text>
+          <circle cx="21" cy="105" r="1.8" fill="#2d6da3"/>
+          <text x="27" y="107.5" font-size="6" fill="#475569" font-family="Inter,Helvetica,sans-serif">Batch size scaling curve</text>
+          <line x1="18" y1="115" x2="118" y2="115" stroke="#e2e8f0" stroke-width="0.8"/>
+          <text x="18" y="124" font-size="5.5" fill="#64748b" font-family="Inter,Helvetica,sans-serif">Vol I–IV · Every Chapter</text>
+          <!-- Right page: Back (Check Yourself + Answers) -->
+          <rect x="136" y="30" width="112" height="100" rx="3" fill="#fff" stroke="#cbd5e1" stroke-width="0.9"/>
+          <rect x="136" y="30" width="112" height="14" rx="3" fill="#e2f1ea"/>
+          <text x="142" y="40" font-size="6.5" fill="#1e6b45" font-weight="700" font-family="Inter,Helvetica,sans-serif">PAGE 2 · PRACTICE</text>
+          <text x="142" y="54" font-size="6.5" fill="#1e293b" font-weight="700" font-family="Inter,Helvetica,sans-serif">Check Yourself</text>
+          <text x="142" y="65" font-size="6" fill="#475569" font-family="Inter,Helvetica,sans-serif">1. Compute ridge point</text>
+          <text x="142" y="76" font-size="6" fill="#475569" font-family="Inter,Helvetica,sans-serif">2. Compare FP16 vs INT8</text>
+          <text x="142" y="87" font-size="6" fill="#475569" font-family="Inter,Helvetica,sans-serif">3. Diagnose low utilization</text>
+          <line x1="142" y1="100" x2="242" y2="100" stroke="#cbd5e1" stroke-width="0.8" stroke-dasharray="2.5,2"/>
+          <rect x="142" y="105" width="100" height="19" rx="2" fill="#f8fafc"/>
+          <text x="192" y="117" font-size="5.8" fill="#64748b" text-anchor="middle" font-family="Inter,Helvetica,sans-serif">Answers printed at foot</text>
+        </svg>
+      </div>
+    </a>
+
+    <!-- TinyTorch -->
+    <a href="tinytorch/" class="mls-rich-card" data-accent="build">
+      <div class="mls-rich-card-info">
+        <p class="mls-cur-verb">BUILD</p>
+        <h3 class="mls-cur-name">TinyTorch</h3>
+        <p class="mls-cur-desc">An ML framework built from scratch in {{stats.tinytorch_modules}} modules, each adding one part of the framework.</p>
+      </div>
+      <div class="mls-rich-card-demo">
+        <svg viewBox="0 0 260 140" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid slice">
+          <defs>
+            <!-- Clip paths that expand to reveal each line like typing -->
+            <clipPath id="tt-l3"><rect x="40" y="62" width="0" height="14"><animate attributeName="width" from="0" to="220" dur="0.6s" begin="1s" fill="freeze"/></rect></clipPath>
+            <clipPath id="tt-l4"><rect x="40" y="78" width="0" height="14"><animate attributeName="width" from="0" to="220" dur="0.7s" begin="1.8s" fill="freeze"/></rect></clipPath>
+            <clipPath id="tt-l5"><rect x="40" y="94" width="0" height="14"><animate attributeName="width" from="0" to="220" dur="0.9s" begin="2.8s" fill="freeze"/></rect></clipPath>
+          </defs>
+          <!-- Terminal fills entire card -->
+          <rect width="260" height="140" fill="#1e1e2e"/>
+          <!-- Title bar -->
+          <rect width="260" height="22" fill="#2a2a3a"/>
+          <circle cx="14" cy="11" r="4" fill="#ff5f57"/>
+          <circle cx="26" cy="11" r="4" fill="#febc2e"/>
+          <circle cx="38" cy="11" r="4" fill="#28c840"/>
+          <text x="130" y="14" font-size="7" fill="#666" text-anchor="middle" font-family="monospace">tinytorch — tensor.py</text>
+          <!-- Static lines (already typed) -->
+          <text x="12" y="40" font-size="9" font-family="monospace"><tspan fill="#c586c0">class</tspan><tspan fill="#ddd"> </tspan><tspan fill="#4ec9b0">Tensor</tspan><tspan fill="#ddd">:</tspan></text>
+          <text x="26" y="56" font-size="9" font-family="monospace"><tspan fill="#c586c0">def</tspan><tspan fill="#ddd"> </tspan><tspan fill="#dcdcaa">__init__</tspan><tspan fill="#ddd">(self, data):</tspan></text>
+          <!-- Typing lines (revealed by expanding clip-path) -->
+          <text x="40" y="72" font-size="9" font-family="monospace" clip-path="url(#tt-l3)"><tspan fill="#ddd">self.data = data</tspan></text>
+          <text x="40" y="88" font-size="9" font-family="monospace" clip-path="url(#tt-l4)"><tspan fill="#ddd">self.grad = </tspan><tspan fill="#b5cea8">0.0</tspan></text>
+          <text x="40" y="104" font-size="9" font-family="monospace" clip-path="url(#tt-l5)"><tspan fill="#ddd">self._backward = </tspan><tspan fill="#c586c0">lambda</tspan><tspan fill="#ddd">: </tspan><tspan fill="#569cd6">None</tspan></text>
+          <!-- Cursor moves down as lines type -->
+          <rect width="6" height="11" fill="#a56520">
+            <animate attributeName="x" values="26;26;40;40;40;40;12" keyTimes="0;0.15;0.2;0.4;0.55;0.9;0.95" dur="4.5s" fill="freeze"/>
+            <animate attributeName="y" values="58;58;62;78;94;112;112" keyTimes="0;0.15;0.2;0.4;0.55;0.9;0.95" dur="4.5s" fill="freeze"/>
+            <animate attributeName="opacity" values="1;0;1" dur="0.8s" repeatCount="indefinite"/>
+          </rect>
+        </svg>
+      </div>
+    </a>
+
+    <!-- MLSys-im -->
+    <a href="mlsysim/" class="mls-rich-card" data-accent="model">
+      <div class="mls-rich-card-info">
+        <p class="mls-cur-verb">MODEL</p>
+        <h3 class="mls-cur-name">MLSys&middot;im</h3>
+        <p class="mls-cur-desc">Analytical performance models of training and inference, from microcontrollers to datacenter clusters.</p>
+      </div>
+      <div class="mls-rich-card-demo">
+        <svg viewBox="0 0 260 140" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid slice">
+          <rect width="260" height="140" fill="#cce8f9"/>
+          <!-- CLI bar -->
+          <rect width="260" height="24" fill="#0284C7"/>
+          <text x="10" y="16" font-size="8" font-family="monospace"><tspan fill="#fff" font-weight="700">$ mlsysim</tspan><tspan fill="#bae6fd"> eval</tspan><tspan fill="#e0f2fe"> Llama3_70B H100</tspan><tspan fill="#7dd3fc"> --batch-size </tspan><tspan fill="#fbbf24" font-weight="600">1</tspan></text>
+          <!-- Axes -->
+          <line x1="30" y1="126" x2="248" y2="126" stroke="#0284C7" stroke-width="1" opacity="0.3"/>
+          <line x1="30" y1="126" x2="30" y2="34" stroke="#0284C7" stroke-width="1" opacity="0.3"/>
+          <!-- Roofline curve -->
+          <path d="M30,114 L120,52 L248,52" fill="none" stroke="#0369a1" stroke-width="2.5" opacity="0.7"/>
+          <!-- Shaded region -->
+          <path d="M30,114 L120,52 L248,52 L248,126 L30,126 Z" fill="#0284C7" opacity="0.08"/>
+          <!-- Ridge line -->
+          <line x1="120" y1="52" x2="120" y2="126" stroke="#0284C7" stroke-width="0.8" stroke-dasharray="4,3" opacity="0.25"/>
+          <!-- Animated workload dot -->
+          <circle r="6" stroke="#fff" stroke-width="1.5">
+            <animate attributeName="cx" values="65;65;120;120;200;200;65" keyTimes="0;0.28;0.33;0.61;0.66;0.95;1" dur="9s" repeatCount="indefinite"/>
+            <animate attributeName="cy" values="88;88;52;52;52;52;88" keyTimes="0;0.28;0.33;0.61;0.66;0.95;1" dur="9s" repeatCount="indefinite"/>
+            <animate attributeName="fill" values="#c87b2a;#c87b2a;#3d9e5a;#3d9e5a;#e05252;#e05252;#c87b2a" keyTimes="0;0.28;0.33;0.61;0.66;0.95;1" dur="9s" repeatCount="indefinite"/>
+          </circle>
+          <!-- Region labels -->
+          <text x="50" y="106" font-size="7.5" fill="#0284C7" font-family="Inter,sans-serif" opacity="0.4">mem-bound</text>
+          <text x="168" y="70" font-size="7.5" fill="#0284C7" font-family="Inter,sans-serif" opacity="0.4">compute-bound</text>
+          <!-- Batch labels -->
+          <text x="73" y="82" fill="#c87b2a" font-size="8" font-weight="600" font-family="Inter,sans-serif" opacity="0.8">b=1</text>
+          <text x="128" y="46" fill="#3d9e5a" font-size="8" font-weight="600" font-family="Inter,sans-serif" opacity="0.8">b=32</text>
+          <text x="208" y="46" fill="#e05252" font-size="8" font-weight="600" font-family="Inter,sans-serif" opacity="0.8">b=128</text>
+          <!-- Axis labels -->
+          <text x="140" y="138" font-size="7" fill="#0284C7" font-family="Inter,sans-serif" opacity="0.35" text-anchor="middle">Arithmetic Intensity</text>
+          <text x="17" y="82" font-size="7" fill="#0284C7" font-family="Inter,sans-serif" opacity="0.35" transform="rotate(-90,17,82)">FLOP/s</text>
+        </svg>
+      </div>
+    </a>
+
+    <!-- Hardware Kits -->
+    <a href="kits/" class="mls-rich-card" data-accent="deploy">
+      <div class="mls-rich-card-info">
+        <p class="mls-cur-verb">DEPLOY</p>
+        <h3 class="mls-cur-name">Hardware Kits</h3>
+        <p class="mls-cur-desc">Labs that deploy ML models to Arduino, Seeed, Grove, and Raspberry Pi boards, within their memory and power limits.</p>
+      </div>
+      <div class="mls-rich-card-demo">
+        <svg viewBox="0 0 260 140" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid slice">
+          <rect width="260" height="140" fill="#c8ebe3"/>
+          <!-- Header banner -->
+          <rect width="260" height="22" fill="#148F77"/>
+          <text x="10" y="15" font-size="8" fill="#fff" font-weight="700" font-family="Inter,sans-serif">Arduino · Seeed · Grove · Raspberry Pi</text>
+          <!-- Board image area -->
+          <image href="assets/nicla-vision-both-transparent.png" x="30" y="28" width="200" height="106" preserveAspectRatio="xMidYMid meet"/>
+        </svg>
+      </div>
+    </a>
+
+    <!-- Row label: Instructors & Career -->
+    <p class="mls-row-label">For Instructors &amp; Career</p>
+
+    <!-- Lecture Slides -->
+    <a href="slides/" class="mls-rich-card" data-accent="teach">
+      <div class="mls-rich-card-info">
+        <p class="mls-cur-verb">TEACH</p>
+        <h3 class="mls-cur-name">Lecture Slides</h3>
+        <p class="mls-cur-desc">{{stats.slide_decks}} Beamer lecture decks with speaker notes and {{stats.slide_svgs}} original SVG diagrams, ready to teach or adapt.</p>
+      </div>
+      <div class="mls-rich-card-demo">
+        <svg viewBox="0 0 260 140" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid slice">
+          <rect width="260" height="140" fill="#fff"/>
+          <!-- Top nav bar -->
+          <rect width="260" height="18" fill="#a31f34"/>
+          <text x="10" y="12" font-size="6" fill="#fff" font-family="Inter,sans-serif" opacity="0.5">Intro</text>
+          <text x="34" y="12" font-size="6" fill="#fff" font-family="Inter,sans-serif" opacity="0.5">Systems</text>
+          <text x="68" y="12" font-size="6" fill="#fff" font-family="Inter,sans-serif" opacity="0.5">DNN</text>
+          <rect x="87" y="3" width="40" height="12" rx="2" fill="#fff" opacity="0.2"/>
+          <text x="107" y="12" font-size="6" fill="#fff" font-family="Inter,sans-serif" font-weight="700" text-anchor="middle">Training</text>
+          <text x="140" y="12" font-size="6" fill="#fff" font-family="Inter,sans-serif" opacity="0.5">Accel</text>
+          <text x="168" y="12" font-size="6" fill="#fff" font-family="Inter,sans-serif" opacity="0.5">Deploy</text>
+          <text x="198" y="12" font-size="6" fill="#fff" font-family="Inter,sans-serif" opacity="0.5">Ethics</text>
+          <!-- Slide title -->
+          <text x="16" y="36" font-size="10" fill="#1a202c" font-weight="700" font-family="Inter,sans-serif">The Iron Law of ML Systems</text>
+          <!-- Equation -->
+          <rect x="16" y="43" width="228" height="18" rx="3" fill="#edf2f7"/>
+          <text x="130" y="56" font-size="10" fill="#2d3748" text-anchor="middle" font-family="monospace" font-weight="600">T = D/BW + O/(R·η) + L</text>
+          <!-- Bullet points -->
+          <circle cx="20" cy="73" r="2" fill="#4a90c4"/>
+          <text x="28" y="76" font-size="7" fill="#4a5568" font-family="Inter,sans-serif"><tspan font-weight="600" fill="#1a202c">Data Term</tspan> — memory bandwidth</text>
+          <circle cx="20" cy="88" r="2" fill="#3d9e5a"/>
+          <text x="28" y="91" font-size="7" fill="#4a5568" font-family="Inter,sans-serif"><tspan font-weight="600" fill="#1a202c">Compute Term</tspan> — utilization η ≤ 0.7</text>
+          <circle cx="20" cy="103" r="2" fill="#c87b2a"/>
+          <text x="28" y="106" font-size="7" fill="#4a5568" font-family="Inter,sans-serif"><tspan font-weight="600" fill="#1a202c">Latency Term</tspan> — orchestration overhead</text>
+          <!-- Footer -->
+          <rect y="122" width="260" height="18" fill="#f7fafc"/>
+          <text x="10" y="134" font-size="6" fill="#a0aec0" font-family="Inter,sans-serif">Harvard University · ML Systems</text>
+          <text x="250" y="134" font-size="6" fill="#a0aec0" font-family="Inter,sans-serif" text-anchor="end">12 / 38</text>
+        </svg>
+      </div>
+    </a>
+
+    <!-- Instructor Hub -->
+    <a href="instructors/" class="mls-rich-card" data-accent="adopt">
+      <div class="mls-rich-card-info">
+        <p class="mls-cur-verb">ADOPT</p>
+        <h3 class="mls-cur-name">Instructor Hub</h3>
+        <p class="mls-cur-desc">A syllabus for each course, with weekly readings, slides, and study sheets.</p>
+      </div>
+      <div class="mls-rich-card-demo">
+        <svg viewBox="0 0 260 140" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid slice">
+          <rect width="260" height="140" fill="#e8e8f4"/>
+          <!-- Grid lines -->
+          <line x1="0" y1="32" x2="260" y2="32" stroke="#6366f1" stroke-width="0.3" opacity="0.1"/>
+          <line x1="0" y1="66" x2="260" y2="66" stroke="#6366f1" stroke-width="0.3" opacity="0.1"/>
+          <line x1="0" y1="100" x2="260" y2="100" stroke="#6366f1" stroke-width="0.3" opacity="0.1"/>
+          <line x1="130" y1="0" x2="130" y2="140" stroke="#6366f1" stroke-width="0.3" opacity="0.1"/>
+          <!-- Title block -->
+          <text x="130" y="14" font-size="9" fill="#333" text-anchor="middle" font-weight="700" font-family="Inter,sans-serif">Instructor Hub</text>
+          <text x="130" y="25" font-size="7" fill="#6366f1" text-anchor="middle" font-family="Inter,sans-serif" opacity="0.6">Courses · Syllabi · Teaching Guidance</text>
+          <!-- Module boxes: 2×2 grid -->
+          <rect x="8" y="34" width="118" height="28" rx="4" fill="#e0e0f0" stroke="#6366f1" stroke-width="0.8"/>
+          <text x="16" y="46" font-size="7" fill="#333" font-weight="700" font-family="Inter,sans-serif">Syllabi</text>
+          <text x="16" y="56" font-size="6" fill="#555" font-family="Inter,sans-serif" opacity="0.7">Introduction · Scaling · TinyML</text>
+          <rect x="134" y="34" width="118" height="28" rx="4" fill="#e0e0f0" stroke="#6366f1" stroke-width="0.8"/>
+          <text x="142" y="46" font-size="7" fill="#333" font-weight="700" font-family="Inter,sans-serif">More Courses</text>
+          <text x="142" y="56" font-size="6" fill="#555" font-family="Inter,sans-serif" opacity="0.7">Agentic · Physical AI · Edge AI</text>
+          <rect x="8" y="68" width="118" height="28" rx="4" fill="#ebebf7" stroke="#6366f1" stroke-width="0.8"/>
+          <text x="16" y="80" font-size="7" fill="#333" font-weight="700" font-family="Inter,sans-serif">Reading Schedules</text>
+          <text x="16" y="90" font-size="6" fill="#555" font-family="Inter,sans-serif" opacity="0.7">Week · Topic · Reading</text>
+          <rect x="134" y="68" width="118" height="28" rx="4" fill="#ebebf7" stroke="#6366f1" stroke-width="0.8"/>
+          <text x="142" y="80" font-size="7" fill="#333" font-weight="700" font-family="Inter,sans-serif">Lecture Slides</text>
+          <text x="142" y="90" font-size="6" fill="#555" font-family="Inter,sans-serif" opacity="0.7">A deck for every chapter</text>
+          <!-- Stamp -->
+          <rect x="185" y="104" width="60" height="24" rx="4" fill="none" stroke="#6366f1" stroke-width="1.5" stroke-dasharray="3,2" opacity="0.4" transform="rotate(-5,215,116)"/>
+          <text x="215" y="119" font-size="8" fill="#6366f1" text-anchor="middle" font-weight="700" font-family="Inter,sans-serif" opacity="0.4" transform="rotate(-5,215,119)">READY</text>
+        </svg>
+      </div>
+    </a>
+
+    <!-- Row 4 -->
+
+    <!-- StaffML -->
+    <a href="staffml/" class="mls-rich-card" data-accent="practice">
+      <div class="mls-rich-card-info">
+        <p class="mls-cur-verb">PRACTICE</p>
+        <h3 class="mls-cur-name">StaffML</h3>
+        <p class="mls-cur-desc">Interview questions for ML systems roles, with a question vault, drills, and mock interviews.</p>
+      </div>
+      <div class="mls-rich-card-demo">
+        <svg viewBox="0 0 260 140" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid slice">
+          <rect width="260" height="140" fill="#e8edf3"/>
+          <!-- Header band -->
+          <rect width="260" height="24" fill="#334155"/>
+          <text x="10" y="16" font-size="8" fill="#fff" font-weight="700" font-family="Inter,sans-serif">Systems Design</text>
+          <text x="250" y="16" font-size="7.5" fill="#94a3b8" font-family="Inter,sans-serif" text-anchor="end">L5 · Staff</text>
+          <!-- Question -->
+          <text x="14" y="42" font-size="8" fill="#1e293b" font-weight="600" font-family="Inter,sans-serif">A 70B model needs 1,000 req/s.</text>
+          <text x="14" y="54" font-size="7.5" fill="#475569" font-family="Inter,sans-serif">Walk through your hardware selection</text>
+          <text x="14" y="65" font-size="7.5" fill="#475569" font-family="Inter,sans-serif">and parallelism strategy.</text>
+          <!-- Rubric bars — thicker, clearer -->
+          <text x="14" y="82" font-size="6.5" fill="#64748b" font-weight="600" font-family="Inter,sans-serif">Hardware</text>
+          <rect x="70" y="76" width="170" height="7" rx="3.5" fill="#e2e8f0"/><rect x="70" y="76" width="144" height="7" rx="3.5" fill="#4a90c4"/>
+          <text x="14" y="96" font-size="6.5" fill="#64748b" font-weight="600" font-family="Inter,sans-serif">Parallelism</text>
+          <rect x="70" y="90" width="170" height="7" rx="3.5" fill="#e2e8f0"/><rect x="70" y="90" width="153" height="7" rx="3.5" fill="#3d9e5a"/>
+          <text x="14" y="110" font-size="6.5" fill="#64748b" font-weight="600" font-family="Inter,sans-serif">Trade-offs</text>
+          <rect x="70" y="104" width="170" height="7" rx="3.5" fill="#e2e8f0"/><rect x="70" y="104" width="127" height="7" rx="3.5" fill="#c87b2a"/>
+          <!-- Domain tags at bottom -->
+          <rect x="10" y="120" width="36" height="14" rx="7" fill="#e3f2fd"/>
+          <text x="28" y="130" font-size="6.5" fill="#4a90c4" text-anchor="middle" font-weight="600" font-family="Inter,sans-serif">Cloud</text>
+          <rect x="50" y="120" width="30" height="14" rx="7" fill="#e8f5e9"/>
+          <text x="65" y="130" font-size="6.5" fill="#2d7a2d" text-anchor="middle" font-weight="600" font-family="Inter,sans-serif">Edge</text>
+          <rect x="84" y="120" width="36" height="14" rx="7" fill="#fff3e0"/>
+          <text x="102" y="130" font-size="6.5" fill="#c87b2a" text-anchor="middle" font-weight="600" font-family="Inter,sans-serif">Mobile</text>
+          <rect x="124" y="120" width="40" height="14" rx="7" fill="#fce4ec"/>
+          <text x="144" y="130" font-size="6.5" fill="#c44" text-anchor="middle" font-weight="600" font-family="Inter,sans-serif">TinyML</text>
+        </svg>
+      </div>
+    </a>
+
+    <!-- Newsletter -->
+    <a href="newsletter/" class="mls-rich-card" data-accent="follow">
+      <div class="mls-rich-card-info">
+        <p class="mls-cur-verb">FOLLOW</p>
+        <h3 class="mls-cur-name">Newsletter</h3>
+        <p class="mls-cur-desc">Updates on the curriculum, new chapters, and what the community is building.</p>
+      </div>
+      <div class="mls-rich-card-demo">
+        <svg viewBox="0 0 260 140" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid slice">
+          <rect width="260" height="140" fill="#f4f5f7"/>
+          <!-- Header -->
+          <rect width="260" height="26" fill="#e2e5ea"/>
+          <text x="16" y="18" font-size="9.5" fill="#1e293b" font-weight="700" font-family="Inter,sans-serif">MLSysBook Weekly</text>
+          <circle cx="240" cy="13" r="5" fill="#e05252" opacity="0.9"/>
+          <text x="240" y="15.5" font-size="6" fill="#fff" text-anchor="middle" font-weight="700" font-family="Inter,sans-serif">4</text>
+          <!-- Items with colored dots -->
+          <circle cx="22" cy="44" r="3.5" fill="#3d9e5a"/>
+          <text x="32" y="47" font-size="7.5" fill="#555" font-family="Inter,sans-serif">New: Vol II Ch. {{stats.vol2_ch.fault_tolerance}} — Fault Tolerance</text>
+          <circle cx="22" cy="62" r="3.5" fill="#4a90c4"/>
+          <text x="32" y="65" font-size="7.5" fill="#555" font-family="Inter,sans-serif">Updated: TinyTorch Module {{stats.tinytorch_modules}}</text>
+          <circle cx="22" cy="80" r="3.5" fill="#c87b2a"/>
+          <text x="32" y="83" font-size="7.5" fill="#555" font-family="Inter,sans-serif">Community: {{stats.merged_prs}} PRs merged</text>
+          <circle cx="22" cy="98" r="3.5" fill="#6a4da8"/>
+          <text x="32" y="101" font-size="7.5" fill="#555" font-family="Inter,sans-serif">Milestone: {{stats.stars_rounded}} GitHub stars</text>
+          <!-- Footer -->
+          <line x1="16" y1="114" x2="248" y2="114" stroke="#e2e8f0" stroke-width="0.8"/>
+          <text x="132" y="128" font-size="7" fill="#94a3b8" text-anchor="middle" font-weight="600" font-family="Inter,sans-serif">Join {{stats.subscribers}} subscribers</text>
+        </svg>
+      </div>
+    </a>
+
+  </div>
+
+  <p class="mls-taxonomy-line">The <a href="taxonomy/">ML Systems Taxonomy</a> ties it all together, mapping what an ML systems engineer needs to know and where each resource teaches it.</p>
+
+<div class="mls-scroll-indicator mls-scroll-2" role="button" tabindex="0" aria-label="Scroll to support section">
+  <span>Support the Mission</span>
+  <div class="mls-scroll-arrow">&darr;</div>
+</div>
+</section>
+
+<!-- ═══ Snap 3: Impact & Support ═══ -->
+<section class="mls-section mls-section-impact" id="support">
+
+  <div class="mls-impact-top">
+    <p class="mls-impact-eyebrow">OUR MISSION</p>
+    <p class="mls-impact-headline">AI education should be<br/>free and open to everyone.</p>
+    <p class="mls-impact-mission">Everyone calls AI the new electricity, but electricity is useless without engineers who can build the grid. For AI to be efficient, reliable, and safe, the world needs engineers who understand how to build it.</p>
+    <p class="mls-impact-mission">That knowledge should be accessible to anyone willing to learn. This curriculum is our commitment to making it so.</p>
+  </div>
+
+  <div class="mls-reader-map">
+    <div class="mls-looker-wrap">
+      <iframe
+        src="https://lookerstudio.google.com/embed/reporting/e7192975-a8a0-453d-b6fe-1580ac054dbf/page/0pNbE"
+        title="Global readership map: {{stats.readers}} readers across {{stats.countries}} countries and territories"
+        allowfullscreen="allowfullscreen"
+        loading="lazy"
+        sandbox="allow-storage-access-by-user-activation allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox">
+      </iframe>
+    </div>
+    <p class="mls-map-caption">Live readership: {{stats.readers_monthly}} readers a month on average across {{stats.countries}} countries and territories</p>
+    <p class="mls-map-countries"><span class="mls-map-countries-label">Top countries:</span> {{stats.top_countries}}</p>
+  </div>
+
+  <!-- Taught at: one row of course cards drifting past, each a link to its
+       course page, in a fresh random order and from a random starting point
+       on each visit. One row, not two: opposing motions compete for the eye
+       and the course line needs a steady row to be read.
+       Rendered in the browser from adopters.json (embedded at post-render by
+       scripts/build_adopters.py, then refreshed from /adopters.json on load),
+       so the scheduled refresh updates it without a rebuild. -->
+  <div class="mls-taught" id="mls-taught">
+    <div class="mls-taught-head">
+      <p class="mls-taught-eyebrow">TAUGHT AT</p>
+      <button class="mls-taught-toggle" type="button" aria-pressed="false" aria-label="Pause scrolling">
+        <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><rect class="i-pause" x="2" y="1.5" width="2.6" height="9" rx=".6"/><rect class="i-pause" x="7.4" y="1.5" width="2.6" height="9" rx=".6"/><path class="i-play" d="M3 1.6v8.8l7.2-4.4z"/></svg>
+      </button>
+    </div>
+    <div class="mls-taught-viewport">
+      <ul class="mls-taught-row" aria-live="off"></ul>
+    </div>
+    <p class="mls-taught-caption"><a href="https://mlsysbook.ai/courses/">See the courses&nbsp;&rarr;</a><span class="mls-taught-sep" aria-hidden="true">&middot;</span><a href="https://mlsysbook.ai/courses/?view=schools">Is your school here?</a></p>
+  </div>
+  <!-- adopters:strip -->
+
+  <div class="mls-impact-bottom">
+
+    <!-- Reach as instrument readings: monospace tabular numerals under small
+         unit labels, the way a benchmark table in the book itself reads. The
+         figures are exact because a measured number carries more authority
+         here than a rounded one. -->
+    <dl class="mls-reach">
+      <div class="mls-reach-item">
+        <dd class="mls-reach-value">{{stats.readers}}</dd>
+        <dt class="mls-reach-label">readers</dt>
+      </div>
+      <div class="mls-reach-item">
+        <dd class="mls-reach-value">{{stats.countries}}</dd>
+        <dt class="mls-reach-label mls-reach-label-wrap">countries &amp;<br/>territories</dt>
+      </div>
+      <div class="mls-reach-item">
+        <dd class="mls-reach-value">{{stats.readers_monthly}}</dd>
+        <dt class="mls-reach-label">avg. a month</dt>
+      </div>
+    </dl>
+
+    <p class="mls-impact-goal">Our goal: <strong>one million learners by 2030</strong></p>
+
+    <a href="https://github.com/harvard-edge/cs249r_book" target="_blank" rel="noopener"
+       class="mls-star-cta" aria-label="Star Machine Learning Systems on GitHub">
+      <span class="mls-star-cta-label">
+        <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M8 .25a.75.75 0 01.673.418l1.882 3.815 4.21.612a.75.75 0 01.416 1.279l-3.046 2.97.719 4.192a.75.75 0 01-1.088.791L8 12.347l-3.766 1.98a.75.75 0 01-1.088-.79l.72-4.194L.818 6.374a.75.75 0 01.416-1.28l4.21-.611L7.327.668A.75.75 0 018 .25z"/></svg>
+        Star on GitHub
+      </span>
+      <span class="mls-star-cta-count gh-star-count">{{stats.stars}}</span>
+    </a>
+
+    <p class="mls-impact-why">
+      Every star helps another learner find this book.<br/>
+      <a href="community/partners.html">Our sponsors and partners</a> keep it free for all of them.
+    </p>
+  </div>
+
+</section>
+
+</div>
+
+<script src="neural-bg.js"></script>
+<script>
+// Clickable scroll indicators
+document.querySelectorAll('.mls-scroll-indicator').forEach(ind => {
+  const target = ind.classList.contains('mls-scroll-2') ? '#support' : '#curriculum';
+  ind.addEventListener('click', () => {
+    document.querySelector(target)?.scrollIntoView({ behavior: 'smooth' });
+  });
+  ind.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      document.querySelector(target)?.scrollIntoView({ behavior: 'smooth' });
+    }
+  });
+});
+
+// ── Taught at ─────────────────────────────────────────────────────────────
+// A ticker of courses, not a logo wall: each card names the school and the
+// course that assigns the book, and links to that course's page. A course
+// code is what tells a visiting instructor a peer actually teaches from it.
+// Acknowledged early adopters without a public course stay on the adopters
+// page. Order is shuffled per visit. The track holds the list twice and
+// slides by exactly one copy, so the loop has no seam.
+//
+// Motion is always stoppable: hover, keyboard focus, a touch, or the pause
+// button (WCAG 2.2.2 for motion longer than five seconds). Readers who ask
+// for reduced motion get a still row they can scroll themselves.
+(function () {
+  const root = document.getElementById('mls-taught');
+  const embedded = document.getElementById('adp-data');
+  if (!root || !embedded) return;
+  const rows = [...root.querySelectorAll('.mls-taught-row')];
+  const toggle = root.querySelector('.mls-taught-toggle');
+  const PX_PER_S = 30;   // slow enough to read a course line as it passes
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+  function card(s, dup) {
+    const c = s.courses[0];
+    const course = esc(c.title) + (c.term ? ` <span class="mls-tk-term">${esc(c.term)}</span>` : '');
+    const href = c.url ? esc(c.url) : 'https://mlsysbook.ai/courses/';
+    return `<li${dup ? ' aria-hidden="true"' : ''}><a class="mls-tk" href="${href}" target="_blank" rel="noopener"${dup ? ' tabindex="-1"' : ''}>` +
+      `<span class="mls-taught-mark${s.logo ? '' : ' mls-taught-mark--mono'}">${
+        s.logo ? `<img src="${esc(s.logo.startsWith('data:') ? s.logo : 'community/' + s.logo)}" alt="" loading="lazy" width="26" height="26">` : esc(s.mono)}</span>` +
+      `<span class="mls-tk-text"><b>${esc(s.name)}</b><span class="mls-tk-course">${course}</span>` +
+      `<span class="mls-tk-where">${esc(s.city)}, ${esc(s.country)}</span></span></a></li>`;
+  }
+
+  function render(data) {
+    const pool = shuffle((data.teaching || []).filter(s => s.courses && s.courses.length));
+    if (!pool.length) return;
+    // The track holds the list twice and slides by one copy, so the loop has
+    // no seam. Duration follows the track length for a constant speed; a
+    // random negative delay starts each visit at a different school.
+    rows.forEach(row => {
+      row.innerHTML = pool.map(s => card(s, false)).join('') + pool.map(s => card(s, true)).join('');
+    });
+    requestAnimationFrame(() => {
+      rows.forEach(row => {
+        const dur = Math.max(30, row.scrollWidth / 2 / PX_PER_S);
+        row.style.setProperty('--mls-taught-dur', dur.toFixed(1) + 's');
+        row.style.animationDelay = (-Math.random() * dur).toFixed(1) + 's';
+      });
+      root.classList.add('is-rolling');
+    });
+  }
+
+  function setPaused(on) {
+    root.classList.toggle('is-paused', on);
+    toggle.setAttribute('aria-pressed', String(on));
+    toggle.setAttribute('aria-label', on ? 'Resume scrolling' : 'Pause scrolling');
+  }
+  toggle.addEventListener('click', () => setPaused(!root.classList.contains('is-paused')));
+  // A touch holds the ticker still long enough to read and tap a card.
+  let touchTimer = null;
+  root.addEventListener('touchstart', () => {
+    root.classList.add('is-touched');
+    clearTimeout(touchTimer);
+    touchTimer = setTimeout(() => root.classList.remove('is-touched'), 5000);
+  }, {passive: true});
+
+  try { render(JSON.parse(embedded.textContent)); } catch (e) { /* keep the empty row */ }
+  fetch('adopters.json?t=' + Date.now())
+    .then(r => r.ok ? r.json() : Promise.reject(r.status))
+    .then(render)
+    .catch(err => console.warn('[mlsysbook] adopters refresh failed, showing build-time list:', err));
+})();
+
+// Stats refresh on every page load from two sources.
+//
+// stats.json carries readership, counts and everything else that needs a
+// credential to compute, so it is produced server-side and refreshed by a
+// scheduled job rather than a full site rebuild. The build injects current
+// values for first paint; this fetch replaces them, which is what stops a
+// CDN-cached page from showing figures frozen at deploy time.
+//
+// The GitHub call stays separate and direct: the star count is public, needs
+// no credential, and should track the repo to the second rather than to the
+// last scheduled refresh.
+//
+// The impact card is treated differently from the rest of the page. Its
+// figures are the ones a reader stops on, so they hold their build-time value
+// until the card scrolls into view and then count up to the fetched number.
+// The reader watches the reach arrive rather than finding it already sitting
+// there. Every other figure on the page is replaced quietly on load.
+
+// Both requests start now, in parallel with parsing, so the numbers are
+// already in hand by the time the card is scrolled to.
+const mlsStats = fetch('stats.json?t=' + Date.now())
+  .then(r => r.ok ? r.json() : Promise.reject(r.status))
+  .then(d => (d && d.display) || {})
+  .catch(err => {
+    console.warn('[mlsysbook] stats refresh failed, showing build-time values:', err);
+    return {};
+  });
+
+const mlsStars = fetch('https://api.github.com/repos/harvard-edge/cs249r_book')
+  .then(r => r.ok ? r.json() : Promise.reject(r.status))
+  .then(d => (d && d.stargazers_count) || null)
+  .catch(err => {
+    console.warn('[mlsysbook] star refresh failed, showing build-time value:', err);
+    return null;
+  });
+
+function mlsReady(fn) {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', fn);
+  } else {
+    fn();
+  }
+}
+
+// A figure moves only when it has actually moved. On a first visit, and on a
+// return where the value is unchanged, the number is simply shown: there is no
+// change for the motion to describe, and counting up from zero would assert a
+// readership the site does not have. The build already bakes the current figure
+// into the HTML, so a first-time reader sees the real number at first paint.
+const mlsReduceMotion = !!(window.matchMedia
+  && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+// Each figure remembers what the reader last saw, so a returning reader watches
+// the number travel from that value to the current one and the animation
+// measures the growth since their last visit.
+const MLS_CACHE_PREFIX = 'mlsysbook.stat.v1.';
+
+function mlsCacheGet(key) {
+  try {
+    const raw = window.localStorage.getItem(MLS_CACHE_PREFIX + key);
+    if (raw === null) return null;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  } catch (err) {
+    return null;        // storage blocked (private mode, disabled cookies)
+  }
+}
+
+function mlsCacheSet(key, value) {
+  try {
+    window.localStorage.setItem(MLS_CACHE_PREFIX + key, String(value));
+  } catch (err) {
+    /* quota or private mode: the figure simply shows without rolling */
+  }
+}
+
+// Time the roll to the distance it travels, on a log scale. Linear scaling
+// would collapse every realistic delta to instant, because a day of growth is
+// a rounding error against the total.
+const MLS_ROLL_MIN_MS = 400;
+const MLS_ROLL_MAX_MS = 1400;
+
+function mlsRollDuration(from, to) {
+  const delta = Math.abs(to - from);
+  if (delta === 0) return MLS_ROLL_MIN_MS;
+  const span = Math.max(Math.abs(to), 1);
+  const ratio = Math.log10(1 + delta) / Math.log10(1 + span);
+  return Math.round(MLS_ROLL_MIN_MS
+    + (MLS_ROLL_MAX_MS - MLS_ROLL_MIN_MS) * Math.min(1, Math.max(0, ratio)));
+}
+
+// Drop the width reservation taken for the animation. It is a pixel value
+// measured at one viewport, so leaving it behind would fight a later rotation.
+function mlsRelease(el) {
+  el.style.minWidth = '';
+  el.style.display = '';
+  el.style.textAlign = '';
+}
+
+// Where the wheel at place p sits for value v. The units wheel turns
+// continuously; every wheel above it holds its digit and snaps through only as
+// the wheel below completes its turn, the way a star-wheel counter does. At
+// rest each wheel therefore lands on a whole digit rather than between two.
+function mlsWheelPos(v, p) {
+  const scaled = v / Math.pow(10, p);
+  const fl = Math.floor(scaled);
+  const digit = ((fl % 10) + 10) % 10;
+  const frac = scaled - fl;
+  if (p === 0) return digit + frac;
+  const CARRY = 0.88;
+  return digit + (frac <= CARRY ? 0 : (frac - CARRY) / (1 - CARRY));
+}
+
+function mlsRoll(el, finalStr, from) {
+  const digits = finalStr.replace(/[^0-9]/g, '');
+  const target = Number(digits);
+  const n = digits.length;
+
+  // The digit window is the figure's own line box, so it is exactly as tall
+  // rolling as at rest and nothing below it moves.
+  const cs = window.getComputedStyle(el);
+  let cell = parseFloat(cs.lineHeight);
+  if (!Number.isFinite(cell)) cell = parseFloat(cs.fontSize) * 1.2;
+  cell = Math.round(cell);
+
+  el.textContent = '';
+  const sr = document.createElement('span');
+  sr.className = 'visually-hidden';
+  sr.textContent = finalStr;          // screen readers hear the value, not the wheels
+  const odo = document.createElement('span');
+  odo.className = 'mls-odo';
+  odo.setAttribute('aria-hidden', 'true');
+  el.appendChild(sr);
+  el.appendChild(odo);
+
+  const cols = [];
+  let digitIndex = 0;
+  for (let c = 0; c < finalStr.length; c++) {
+    const ch = finalStr[c];
+    if (ch < '0' || ch > '9') {
+      const sep = document.createElement('span');
+      sep.className = 'mls-odo-sep';
+      sep.textContent = ch;
+      odo.appendChild(sep);
+      continue;
+    }
+    const place = n - 1 - digitIndex++;
+    const col = document.createElement('span');
+    col.className = 'mls-odo-col';
+    col.style.height = cell + 'px';
+    const strip = document.createElement('span');
+    strip.className = 'mls-odo-strip';
+    // Eleven cells: 0-9 then 0 again, so a wheel passing nine runs onto an
+    // identical zero and the jump back to the top is invisible.
+    for (let k = 0; k <= 10; k++) {
+      const cellEl = document.createElement('span');
+      cellEl.className = 'mls-odo-cell';
+      cellEl.style.height = cell + 'px';
+      cellEl.style.lineHeight = cell + 'px';
+      cellEl.textContent = String(k % 10);
+      strip.appendChild(cellEl);
+    }
+    col.appendChild(strip);
+    odo.appendChild(col);
+    cols.push({ el: col, strip: strip, place: place });
+  }
+
+  const duration = mlsRollDuration(from, target);
+  let started = null;
+  let prev = from;
+  function frame(now) {
+    if (started === null) started = now;
+    const p = Math.min(1, (now - started) / duration);
+    const eased = 1 - Math.pow(1 - p, 3);   // easeOutCubic
+    const v = from + (target - from) * eased;
+    for (let j = 0; j < cols.length; j++) {
+      const col = cols[j];
+      col.strip.style.transform = 'translateY(' + (-mlsWheelPos(v, col.place) * cell) + 'px)';
+      // A wheel turning many times in one frame would strobe rather than spin,
+      // so blur it in proportion to how far it moved. That is what the eye sees
+      // on a real counter, and it turns aliasing into motion.
+      const turns = Math.abs(v - prev) / Math.pow(10, col.place);
+      const blur = turns < 0.12 ? 0 : Math.min(3.2, turns * 1.6);
+      col.el.style.filter = blur ? 'blur(' + blur.toFixed(2) + 'px)' : '';
+    }
+    prev = v;
+    if (p < 1) {
+      requestAnimationFrame(frame);
+    } else {
+      el.textContent = finalStr;   // collapse back to plain, selectable text
+      mlsRelease(el);
+    }
+  }
+  requestAnimationFrame(frame);
+}
+
+// Show a figure: roll it only if this reader has seen a different value before.
+// Increases animate; a decrease is set outright. The reach figures only grow,
+// but the monthly average is a windowed rate and legitimately falls, and a
+// counter visibly winding backwards reads as decline in a way the same number
+// sitting there does not. The figure shown is the current one either way; only
+// the motion is reserved for growth.
+function mlsPresent(el, text, from) {
+  const final = String(text);
+  const target = Number(final.replace(/,/g, ''));
+  if (mlsReduceMotion || !/^[\d,]+$/.test(final.trim())
+      || !Number.isFinite(target) || target <= 0
+      || from === null || from >= target) {
+    el.textContent = final;
+    mlsRelease(el);
+    return;
+  }
+  mlsRoll(el, final, from);
+}
+
+mlsReady(function () {
+  const card = document.querySelector('.mls-impact-bottom');
+
+  // Quiet replacement for every figure outside the impact card.
+  mlsStats.then(display => {
+    document.querySelectorAll('[data-stat]').forEach(el => {
+      if (card && card.contains(el)) return;
+      const value = display[el.getAttribute('data-stat')];
+      if (value) el.textContent = value;
+    });
+  });
+
+  mlsStars.then(stars => {
+    if (!stars) return;
+    document.querySelectorAll('.gh-star-count, [data-stat="stars"]').forEach(el => {
+      if (card && card.contains(el)) return;
+      el.textContent = stars.toLocaleString();
+    });
+  });
+
+  if (!card) return;
+
+  // Roll one figure from what this reader last saw, then remember the new
+  // value for their next visit.
+  //
+  // Before counting up, reserve the width the finished figure needs. A count
+  // from 0 to 314,517 grows from one character to seven, and above the 560px
+  // breakpoint the three readings are sized by their content, so without this
+  // the row visibly shoves itself outward for the whole animation. Measuring
+  // the final string rather than guessing keeps the reservation exact at every
+  // clamp() font size, and it can never overflow a narrow column because the
+  // width measured is the width that figure occupies at rest anyway.
+  function rollFigure(el, key, text) {
+    const final = String(text);
+    el.textContent = final;
+    const width = el.getBoundingClientRect().width;
+    if (width > 0) {
+      el.style.display = 'inline-block';
+      el.style.minWidth = width + 'px';
+      el.style.textAlign = 'center';
+    }
+    mlsPresent(el, final, mlsCacheGet(key));
+    const value = Number(final.replace(/,/g, ''));
+    if (/^[\d,]+$/.test(final.trim()) && Number.isFinite(value)) {
+      mlsCacheSet(key, value);
+    }
+  }
+
+  function rollCard() {
+    Promise.all([mlsStats, mlsStars]).then(([display, stars]) => {
+      card.querySelectorAll('[data-stat]').forEach(el => {
+        const key = el.getAttribute('data-stat');
+        const live = (key === 'stars' && stars) ? stars.toLocaleString() : display[key];
+        rollFigure(el, key, live != null ? live : el.textContent);
+      });
+      // If the build did not wrap the star count in a data-stat span, roll the
+      // element that carries it directly.
+      const starEl = card.querySelector('.gh-star-count');
+      if (starEl && stars && !starEl.querySelector('[data-stat]')) {
+        rollFigure(starEl, 'stars', stars.toLocaleString());
+      }
+    });
+  }
+
+  if ('IntersectionObserver' in window) {
+    // threshold 0 with the root inset from the bottom, rather than a fraction
+    // of the card. A visible-fraction threshold silently never fires when the
+    // element is taller than the viewport can ever show that fraction of, which
+    // is a real risk on a short landscape phone. Insetting the root instead
+    // fires when the card's top reaches the upper three quarters of the
+    // viewport, at any card height.
+    const observer = new IntersectionObserver((entries, obs) => {
+      entries.forEach(entry => {
+        if (!entry.isIntersecting) return;
+        obs.unobserve(entry.target);   // roll once, not on every scroll past
+        rollCard();
+      });
+    }, { threshold: 0, rootMargin: '0px 0px -25% 0px' });
+    observer.observe(card);
+  } else {
+    rollCard();                        // no observer support: just refresh
+  }
+});
+</script>
+```
+
+:::

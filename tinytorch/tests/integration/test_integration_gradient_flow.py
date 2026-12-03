@@ -16,6 +16,7 @@ This ensures backpropagation works correctly end-to-end.
 import sys
 import os
 import numpy as np
+rng = np.random.default_rng(7)
 import pytest
 
 # Add project root to path
@@ -28,11 +29,9 @@ from tinytorch.core.activations import ReLU, Sigmoid, Softmax
 from tinytorch.core.losses import MSELoss, BinaryCrossEntropyLoss, CrossEntropyLoss
 from tinytorch.core.optimizers import SGD, Adam
 from tinytorch.core.spatial import Conv2d, MaxPool2d
-from tinytorch.core.autograd import enable_autograd
+import tinytorch.core.autograd  # completes every operation with its backward half
 
 # Enable autograd
-enable_autograd()
-
 def test_simple_linear_gradient_flow():
     """Test gradients flow through a single linear layer"""
     print("\n" + "="*70)
@@ -83,7 +82,6 @@ def test_simple_linear_gradient_flow():
     assert input_grad_norm > 1e-6, f"Input gradients too small: {input_grad_norm}"
 
     print("\n✅ TEST PASSED: Gradients flow correctly through linear layer")
-    return True
 
 
 def test_mlp_gradient_flow():
@@ -101,7 +99,7 @@ def test_mlp_gradient_flow():
     optimizer = SGD(layer1.parameters() + layer2.parameters(), lr=0.01)
 
     # Input and target
-    x = Tensor(np.random.randn(3, 4), requires_grad=True)
+    x = Tensor(rng.standard_normal((3, 4)), requires_grad=True)
     target = Tensor(np.array([[1, 0], [0, 1], [1, 0]]))
 
     print(f"Input shape: {x.shape}")
@@ -147,7 +145,6 @@ def test_mlp_gradient_flow():
     assert l2_bias_norm > 1e-6, "Layer2 bias gradients too small"
 
     print("\n✅ TEST PASSED: Gradients flow correctly through MLP")
-    return True
 
 
 def test_mlp_training_updates():
@@ -206,7 +203,6 @@ def test_mlp_training_updates():
     assert reduction_pct > 10, f"Loss reduction too small: {reduction_pct:.1f}%"
 
     print("\n✅ TEST PASSED: MLP learns successfully (loss decreases)")
-    return True
 
 
 def test_cnn_gradient_flow():
@@ -220,7 +216,7 @@ def test_cnn_gradient_flow():
     activation = ReLU()
 
     # Input: batch=2, channels=1, height=8, width=8
-    x = Tensor(np.random.randn(2, 1, 8, 8), requires_grad=True)
+    x = Tensor(rng.standard_normal((2, 1, 8, 8)), requires_grad=True)
 
     print(f"Input shape: {x.shape}")
     print(f"Conv weight shape: {conv.weight.shape}")
@@ -276,7 +272,6 @@ def test_cnn_gradient_flow():
     assert linear_grad_norm > 1e-6, f"Linear gradients too small: {linear_grad_norm}"
 
     print("\n✅ TEST PASSED: Gradients flow correctly through CNN")
-    return True
 
 
 def test_cnn_training_updates():
@@ -290,7 +285,7 @@ def test_cnn_training_updates():
     activation = ReLU()
 
     # Simple data: 4 samples, 1 channel, 4x4 images
-    X = Tensor(np.random.randn(4, 1, 4, 4), requires_grad=False)
+    X = Tensor(rng.standard_normal((4, 1, 4, 4)), requires_grad=False)
 
     # After conv: (4, 2, 4, 4) -> flatten to (4, 32)
     conv_out_size = 2 * 4 * 4  # channels * height * width
@@ -298,12 +293,7 @@ def test_cnn_training_updates():
 
     y = Tensor(np.array([[1, 0], [0, 1], [1, 0], [0, 1]]))
 
-    # Get parameters with gradients
-    params = []
-    for p in [conv.weight, conv.bias, linear.weight, linear.bias]:
-        if not p.requires_grad:
-            p.requires_grad = True
-        params.append(p)
+    params = [conv.weight, conv.bias, linear.weight, linear.bias]
 
     # Optimizer
     optimizer = SGD(params, lr=0.01)
@@ -350,7 +340,6 @@ def test_cnn_training_updates():
     assert final_loss < initial_loss, f"Loss didn't decrease! Initial: {initial_loss}, Final: {final_loss}"
 
     print("\n✅ TEST PASSED: CNN learns successfully (loss decreases)")
-    return True
 
 
 def test_gradient_accumulation():
@@ -395,7 +384,6 @@ def test_gradient_accumulation():
     assert grad_diff > 1e-6, "Gradients didn't accumulate properly"
 
     print("\n✅ TEST PASSED: Gradients accumulate correctly")
-    return True
 
 
 def main():

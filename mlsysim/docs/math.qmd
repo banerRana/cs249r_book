@@ -1,0 +1,817 @@
+---
+title: "Mathematical Foundations"
+subtitle: "The First-Principles Equations Behind Every MLSys·im Solver"
+---
+
+MLSys·im avoids "black box" heuristics. Every output traces back to one of the equations below.
+Read this page before the code to understand *what* the solvers compute and *why*.
+
+```{python}
+#| echo: false
+#| output: false
+import math
+from IPython.display import Markdown
+import mlsysim
+from mlsysim import Hardware, Models, Infrastructure, Systems, Literature, Q_
+from mlsysim.solvers import DistributedModel, ContinuousBatchingModel, EconomicsModel
+from mlsysim.systems.types import Fleet
+from mlsysim.physics import (
+    calc_ring_allreduce_time,
+    calc_pipeline_bubble,
+    calc_transformer_training_flops,
+    calc_young_daly_interval,
+    calc_failure_probability,
+)
+from mlsysim.engine.calibration import TRAINING_OPTIMIZER_BYTES_ADAM
+
+_a100 = Hardware.Cloud.A100
+_h100 = Hardware.Cloud.H100
+_l8 = Models.Language.Llama3_8B
+_l70 = Models.Language.Llama3_70B
+_gpt3 = Models.Language.GPT3
+
+_a100_peak = _a100.compute.peak_flops.to("TFLOPs/s").magnitude
+_a100_bw = _a100.memory.bandwidth.to("TB/s").magnitude
+_a100_ridge = (_a100.compute.peak_flops / _a100.memory.bandwidth).to("flop/byte").magnitude
+_a100_tdp = _a100.tdp.to("W").magnitude
+
+_h100_peak = _h100.compute.peak_flops.to("TFLOPs/s").magnitude
+_h100_bw = _h100.memory.bandwidth.to("TB/s").magnitude
+_h100_cap_gib = _h100.memory.capacity.to("GiB").magnitude
+_h100_ridge = (_h100.compute.peak_flops / _h100.memory.bandwidth).to("flop/byte").magnitude
+
+_hdr = Systems.Fabrics.InfiniBand_HDR
+_dgx_a100 = Systems.Nodes.DGX_A100
+_gpt3_eff = {}
+for _n in [64, 256, 1024, 8192]:
+    _fl = Fleet(name=f"A100-{_n}", node=_dgx_a100, count=_n // 8, fabric=_hdr)
+    _dp = _n // 64
+    _gpt3_eff[_n] = DistributedModel().solve(
+        model=_gpt3, fleet=_fl, batch_size=1536, tp_size=8, pp_size=8,
+        microbatch_count=1536 // _dp, seq_len=2048
+    ).scaling_efficiency * 100
+
+_ndr_bw_gbs = Systems.Fabrics.InfiniBand_NDR.bandwidth.to("GB/s").magnitude
+_eth100_bw_gbs = Systems.Fabrics.Ethernet_100G.bandwidth.to("GB/s").magnitude
+_ar_140_bw_s = (2 * 1023 / 1024) * (140.0 / _ndr_bw_gbs)
+_ar_140_lat_ms = (2 * 1023 * 2.0) / 1000.0
+_ar_140_tot_s = calc_ring_allreduce_time(Q_("140 GB"), 1024, Systems.Fabrics.InfiniBand_NDR.bandwidth, Q_("2 us")).to("s").magnitude
+_ar_140_eth_s = calc_ring_allreduce_time(Q_("140 GB"), 1024, Systems.Fabrics.Ethernet_100G.bandwidth, Q_("2 us")).to("s").magnitude
+_ar_eth_ndr_speedup = _ar_140_eth_s / _ar_140_tot_s
+_mfu_lo = float(Literature.Training.MfuLow)
+_mfu_hi = float(Literature.Training.MfuHigh)
+_fleet_lo_pct = int(round(_mfu_lo * 0.40 * 0.85 * 100))
+_fleet_hi_pct = int(round(_mfu_hi * 0.85 * 0.97 * 100))
+
+_bub_4_16_1 = calc_pipeline_bubble(4, 16, v_stages=1) * 100
+_bub_4_16_2 = calc_pipeline_bubble(4, 16, v_stages=2) * 100
+_bub_8_32_1 = calc_pipeline_bubble(8, 32, v_stages=1) * 100
+_bub_16_16_1 = calc_pipeline_bubble(16, 16, v_stages=1) * 100
+
+_gpt3_params_b = _gpt3.parameters.to("Bparam").magnitude
+_gpt3_tokens_b = _gpt3.training_tokens.to("Btoken").magnitude
+_gpt3_flops = calc_transformer_training_flops(_gpt3.parameters, _gpt3.training_tokens).to("flop").magnitude
+_gpt3_train_s = _gpt3_flops / (1024 * _a100.compute.peak_flops.to("flop/s").magnitude * 0.5)
+_gpt3_train_days = _gpt3_train_s / 86400
+_adam_opt_bytes = int(TRAINING_OPTIMIZER_BYTES_ADAM)
+
+_l70_params_b = _l70.parameters.to("Bparam").magnitude
+_l70_wt_gb = _l70.size_in_bytes("fp16").to("GB").magnitude
+_l70_cmp_ms = (_l70.inference_flops / _h100.compute.peak_flops).to("ms").magnitude
+_l70_mem_ms = (_l70.size_in_bytes("fp16") / _h100.memory.bandwidth).to("ms").magnitude
+_l70_tok_s = 1000.0 / _l70_mem_ms
+
+_l70_layers = _l70.layers
+_l70_heads = _l70.heads
+_l70_kv_heads = _l70.kv_heads
+_l70_gqa_ratio = _l70_heads // _l70_kv_heads
+_l70_d_head = _l70.hidden_dim // _l70_heads
+_l70_kv_tok_kb = _l70.get_kv_cache_size(1, 1, "fp16").to("KB").magnitude
+_l70_kv_b16_gb = _l70.get_kv_cache_size(4096, 16, "fp16").to("GB").magnitude
+_l70_kv_b32_gb = _l70.get_kv_cache_size(4096, 32, "fp16").to("GB").magnitude
+_l70_wt_int4_gb = _l70.size_in_bytes("int4").to("GB").magnitude
+_l70_tot_b32_gb = _l70_wt_int4_gb + _l70_kv_b32_gb
+
+_l8_kv_tok_b = int(_l8.get_kv_cache_size(1, 1, "fp16").to("byte").magnitude)
+_h100_kv_budget_tok = int(((_h100.memory.capacity - _l8.size_in_bytes("fp16")) / Q_(_l8_kv_tok_b, "byte")).to("dimensionless").magnitude)
+_cb_8k_16 = ContinuousBatchingModel().solve(model=_l8, hardware=_h100, max_seq_len=8192, mean_request_tokens=2048, max_batch_size=1000, page_size=16, precision="fp16")
+_cb_8k_2048 = ContinuousBatchingModel().solve(model=_l8, hardware=_h100, max_seq_len=8192, mean_request_tokens=2048, max_batch_size=1000, page_size=2048, precision="fp16")
+
+_grids = Infrastructure.Grids
+_ci_quebec = _grids.Quebec.carbon_intensity_g_kwh
+_ci_us = _grids.US_Avg.carbon_intensity_g_kwh
+_ci_poland = _grids.Poland.carbon_intensity_g_kwh
+_ci_spread = _ci_poland / _ci_quebec
+_it_kwh = 64 * (_a100_tdp / 1000.0) * 336
+_tot_kwh = _it_kwh * 1.2
+_co2_quebec = _tot_kwh * _ci_quebec / 1000.0
+_co2_us = _tot_kwh * _ci_us / 1000.0
+_co2_poland = _tot_kwh * _ci_poland / 1000.0
+
+_dgx_cost_k = Infrastructure.Pricing.Capital.DgxH100NodeUsd.rate.magnitude / 1000.0
+_amort_yr = int(Infrastructure.Pricing.Capital.AcceleratorServiceLifeYears.rate)
+_cloud_gpu_hr = Infrastructure.Pricing.Cloud.GpuTrainingPerHour.rate.magnitude
+_h100_a100_flops_ratio = _h100_peak / _a100_peak
+_dgx_fleet = Fleet(name="1xDGX-H100", node=Systems.Nodes.DGX_H100, count=1, fabric=Systems.Fabrics.InfiniBand_NDR)
+_dgx_mult = Infrastructure.Pricing.Capital.DgxH100NodeUsd.rate.magnitude / (8 * Systems.Nodes.DGX_H100.accelerator.unit_cost.magnitude)
+_ec_dgx_80 = EconomicsModel().solve(_dgx_fleet, duration_days=365, mfu=0.80, amortization_years=_amort_yr, infrastructure_multiplier=_dgx_mult)
+_ec_dgx_20 = EconomicsModel().solve(_dgx_fleet, duration_days=365, mfu=0.20, amortization_years=_amort_yr, infrastructure_multiplier=_dgx_mult)
+_ec_dgx_0 = EconomicsModel().solve(_dgx_fleet, duration_days=365, mfu=0.0, amortization_years=_amort_yr, infrastructure_multiplier=_dgx_mult)
+_ec_dgx_100 = EconomicsModel().solve(_dgx_fleet, duration_days=365, mfu=1.0, amortization_years=_amort_yr, infrastructure_multiplier=_dgx_mult)
+_gpu_hrs_yr = 8 * 8760
+_onprem_80_k = _ec_dgx_80.tco_usd / 1000.0
+_cloud_80_k = (_cloud_gpu_hr * 0.80 * _gpu_hrs_yr) / 1000.0
+_onprem_rate_80 = _ec_dgx_80.tco_usd / (0.80 * _gpu_hrs_yr)
+_onprem_rate_20 = _ec_dgx_20.tco_usd / (0.20 * _gpu_hrs_yr)
+_breakeven_occ_pct = (_ec_dgx_0.tco_usd / (_cloud_gpu_hr * _gpu_hrs_yr - (_ec_dgx_100.tco_usd - _ec_dgx_0.tco_usd))) * 100.0
+
+_gpu_mttf_hr = Systems.Reliability.Gpu.mttf_hours
+_mtbf_1k_hr = _gpu_mttf_hr / 1000
+_mtbf_10k_hr = _gpu_mttf_hr / 10000
+_mtbf_16k_hr = _gpu_mttf_hr / 16000
+_llama3_16k_gpus = Systems.Clusters.Meta_Llama3_16K_H100.total_accelerators
+_llama3_failures = int(Literature.TrainingRuns.Llama3_405B_UnexpectedInterruptions)
+_llama3_days = int(Literature.TrainingRuns.Llama3_405B_SnapshotDays)
+_tau_opt_min = calc_young_daly_interval(Q_("2 min"), Q_("180 min")).to("min").magnitude
+_prob_30d = calc_failure_probability(Q_(_mtbf_10k_hr, "hour"), Q_("720 hour"))
+_yd_w10 = (2.0 / 10.0 + 10.0 / (2.0 * 180.0)) * 100.0
+_yd_wopt = (2.0 / _tau_opt_min + _tau_opt_min / (2.0 * 180.0)) * 100.0
+_yd_w60 = (2.0 / 60.0 + 60.0 / (2.0 * 180.0)) * 100.0
+_yd_cost_opt_m = 10.0 * (_yd_wopt / 100.0)
+_wue_us = Infrastructure.Datacenters.US_Hyperscale.grid.wue
+_water_us_l = _it_kwh * _wue_us
+```
+
+::: {.callout-tip}
+## How to read this page
+Each section corresponds to one MLSys·im solver. Click any solver name to jump to its API docs,
+or follow the **Textbook**, **Interactive Lab**, and **Slides** links to the full curriculum treatment (or browse the [Textbook & Chapter Map](curriculum-map.qmd)).
+:::
+
+---
+
+## 1. The Roofline Model (Single-Node Performance) {#sec-roofline}
+
+*Implemented in [`mlsysim.solvers.SingleNodeModel`](api/solvers.SingleNodeModel.qmd).*
+**Curriculum:** [Vol I, Ch 11: Hardware Acceleration](https://mlsysbook.ai/vol1/11_hw_acceleration/11_hw_acceleration.html) · [Study sheet](https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol1_hw_acceleration_studysheet.pdf) · [Slides](https://mlsysbook.ai/slides/vol1.html#ch-11)
+
+::: {.callout-note appearance="simple" icon=false}
+**Intuition:** Hardware has two speed limits: how fast it can compute (FLOP/s) and how fast it can feed data to the compute units (bytes/s). Actual throughput is set by whichever limit is reached first. This is why we take the *maximum* of two terms, not their sum.
+:::
+
+### 1.1 Latency Equation
+
+$$
+T = \max \left( \underbrace{\frac{\text{FLOPs}}{\text{Peak\_FLOP/s} \times \eta}}_{\text{compute time}},\; \underbrace{\frac{\text{Bytes}}{\text{Memory\_BW}}}_{\text{memory time}} \right) + \text{Dispatch\_Tax}
+$$
+
+| Symbol | Meaning | Typical Range |
+|:-------|:--------|:--------------|
+| $\eta$ | Achieved compute efficiency | `{python} f"{_mfu_lo:.2f}–{_mfu_hi:.2f}"` (training); ~0.35 (inference). See [Accuracy & Validation](accuracy.qmd). |
+| Dispatch\_Tax | Per-step kernel/runtime launch tax (`hardware.dispatch_tax`) | 0.001–5.0 ms across silicon tiers (`0.01 ms` default on `HardwareNode`; per-layer `FRAMEWORK_LAYER_TAX_MS` defaults to `0.0 ms`) |
+
+### 1.2 Arithmetic Intensity and the Ridge Point
+
+The key diagnostic ratio is **arithmetic intensity**:
+
+$$
+I = \frac{\text{FLOPs}}{\text{Bytes Transferred}}
+$$
+
+The **ridge point** is the hardware's theoretical peak crossover intensity:
+
+$$
+I^* = \frac{\text{Peak\_FLOP/s}}{\text{Memory\_BW}}, \qquad I^*_{\text{eff}}(\eta) = \frac{\eta \cdot \text{Peak\_FLOP/s}}{\text{Memory\_BW}}
+$$
+
+When `SingleNodeModel` evaluates a kernel at compute efficiency $\eta \in (0, 1]$, effective compute throughput scales to $\eta \cdot \text{Peak\_FLOP/s}$, shifting the operational compute-vs-memory crossover to $I^*_{\text{eff}}(\eta)$ (`I^*` corresponds to $\eta = 1$).
+
+| If... | Regime | Action |
+|:------|:-------|:-------|
+| $I > I^*_{\text{eff}}(\eta)$ | **Compute-bound** | Faster math units, lower precision, or fewer FLOPs |
+| $I < I^*_{\text{eff}}(\eta)$ | **Memory-bound** | Larger batch size, operator fusion, or higher memory bandwidth |
+
+::: {.callout-tip collapse="true"}
+## Worked Example: Dense Layer on H100
+
+A dense layer with 2048→512, FP16, batch=1:
+
+- **FLOPs:** $2 \times 2048 \times 512 = 2.1\text{M}$
+- **Bytes:** $2048 \times 512 \times 2 = 2.1\text{MB}$
+- **Arithmetic Intensity:** $2.1\text{M} / 2.1\text{MB} = 1$ FLOP/byte
+- **H100 Ridge Point:** $`{python} f"{_h100_peak:.0f}"`\text{ TF} / `{python} Markdown(f"{_h100_bw:.2f}")`\text{ TB/s} \approx `{python} f"{_h100_ridge:.0f}"`$ FLOP/byte (vs. $`{python} f"{_a100_peak:.0f}"`\text{ TF} / `{python} Markdown(f"{_a100_bw:.2f}")`\text{ TB/s} \approx `{python} f"{_a100_ridge:.0f}"`$ FLOP/byte on A100)
+
+At $I = 1 \ll `{python} f"{_h100_ridge:.0f}"` = I^*$, this workload is **deeply memory-bound**. The H100 achieves <1% of peak compute. Increasing to batch=64 raises $I$ to ~64, recovering significant throughput.
+
+Source: Slide deck worked example, Vol I Ch 11.
+:::
+
+---
+
+## 2. Distributed Training (3D/4D Parallelism) {#sec-distributed}
+
+*Implemented in [`mlsysim.solvers.DistributedModel`](api/solvers.DistributedModel.qmd).*
+**Curriculum:** [Vol II, Ch 6: Distributed Training](https://mlsysbook.ai/vol2/06_distributed_training/06_distributed_training.html) ([Study sheet](https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol2_distributed_training_studysheet.pdf) · [Slides](https://mlsysbook.ai/slides/vol2.html#ch-06)) | [Vol II, Ch 5: Collective Communication](https://mlsysbook.ai/vol2/05_collective_communication/05_collective_communication.html) ([Study sheet](https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol2_collective_communication_studysheet.pdf) · [Slides](https://mlsysbook.ai/slides/vol2.html#ch-05))
+
+Real distributed training involves complex interactions between computation, communication, and scheduling. Empirical profiling requires access to expensive multi-GPU clusters and takes hours per configuration. MLSys·im decomposes the problem into independent overheads, each governed by a closed-form equation, so thousands of parallelism configurations can be evaluated in seconds.
+
+### 2.1 Parallelism Decomposition
+
+MLSys·im supports 4D parallelism. Given a cluster of $N$ total GPUs:
+
+$$
+\text{DP} = \frac{N}{\text{TP} \times \text{PP} \times \text{EP}}
+$$
+
+| Dimension | What It Splits | Communication Pattern |
+|:----------|:---------------|:---------------------|
+| **Data Parallelism (DP)** | Batch across replicas | AllReduce (gradients) |
+| **Tensor Parallelism (TP)** | Individual layers across GPUs | Point-to-point (intra-node NVLink) |
+| **Pipeline Parallelism (PP)** | Layer groups across stages | Forward/backward activations |
+| **Expert Parallelism (EP)** | MoE experts across GPUs | All-to-All (token routing) |
+
+### 2.2 Scaling Efficiency
+
+The solver computes an overall **scaling efficiency**, the fraction of ideal linear speedup actually achieved:
+
+$$
+\eta_{\text{scale}} = \frac{T_{\text{compute}}}{T_{\text{compute}} + T_{\text{dp}} + T_{\text{tp}} + T_{\text{ep}} + T_{\text{bubble}}}
+$$
+
+An efficiency of 80% on 256 GPUs delivers the throughput of ~`{python} f"{int(round(0.80 * 256))}"` GPUs; the rest is lost to communication and pipeline bubbles. For the GPT-3 `{python} f"{_gpt3_params_b:.0f}B"` reference job (eight-way tensor and eight-way pipeline parallelism on HDR InfiniBand, fixed GPT-3 batch of 1,536 sequences), the solver predicts about `{python} f"{_gpt3_eff[64]:.0f}%"` at 64 GPUs, `{python} f"{_gpt3_eff[256]:.0f}%"` at 256, `{python} f"{_gpt3_eff[1024]:.0f}%"` at 1,024, and `{python} f"{_gpt3_eff[8192]:.0f}%"` at 8,192, where the pipeline bubble dominates. Production systems with larger batches and interleaved pipelines retain more. MegaScale's 175B MFU falls only from 59.1% to 55.2% between 3,072 and 12,288 GPUs [@jiang2024megascale].
+
+### 2.3 Ring All-Reduce (Data Parallelism) {#sec-allreduce}
+
+**Curriculum:** [Vol II, Ch 5: Collective Communication](https://mlsysbook.ai/vol2/05_collective_communication/05_collective_communication.html) · [Study sheet](https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol2_collective_communication_studysheet.pdf) · [Slides](https://mlsysbook.ai/slides/vol2.html#ch-05)
+
+After each training step, every GPU must synchronize gradients. The standard algorithm is **ring all-reduce**, which arranges $N$ GPUs in a logical ring and passes gradient chunks in two phases (scatter-reduce, then all-gather).
+
+Using the $\alpha$-$\beta$ communication model ($\alpha$ = per-message latency, $\beta$ = bandwidth):
+
+$$
+T_{\text{ring}} = 2(N-1) \cdot \alpha \;+\; \frac{2(N-1)}{N} \cdot \frac{M}{\beta}
+$$
+
+| Symbol | Meaning |
+|:-------|:--------|
+| $M$ | Total gradient size in bytes |
+| $N$ | Number of GPUs in the ring |
+| $\alpha$ | Per-message startup latency |
+| $\beta$ | Per-link bandwidth (bytes/s) |
+
+**Why ring all-reduce scales well:** The bandwidth term $\frac{2(N-1)}{N} \cdot \frac{M}{\beta}$ approaches $\frac{2M}{\beta}$ as $N$ grows, so it is asymptotically **constant** in the number of GPUs. Total data transferred per GPU is always ~$2M$, regardless of cluster size. The latency term $2(N-1) \cdot \alpha$ grows linearly, but is negligible for large messages.
+
+MLSys·im also implements **tree all-reduce** (latency-optimal for small messages):
+
+$$
+T_{\text{tree}} = 2 \lceil \log_2 N \rceil \cdot \alpha \;+\; 2 \lceil \log_2 N \rceil \cdot \frac{M}{\beta}
+$$
+
+Equating $T_{\text{ring}} = T_{\text{tree}}$ gives the exact crossover payload $M_{\text{cross}} = \frac{((N - 1) - \lceil \log_2 N \rceil) \cdot \alpha \cdot \beta}{\lceil \log_2 N \rceil - (N - 1)/N}$, which simplifies for large $N$ to $M_{\text{cross}} \approx \frac{N \cdot \alpha \cdot \beta}{\log_2 N}$ (`calc_ring_tree_crossover_size`). Below this size, tree wins (startup latency dominates); above it, ring wins (bandwidth dominates).
+
+::: {.callout-tip collapse="true"}
+## Worked Example: 140 GB Gradient Sync
+
+A 70B-parameter model in FP16 produces a 140 GB gradient. On a 1,024-GPU cluster with InfiniBand NDR ($\beta = `{python} f"{_ndr_bw_gbs:.0f}"`$ GB/s, $\alpha = 2\;\mu$s):
+
+- **Bandwidth term:** $\frac{2 \times 1023}{1024} \times \frac{140}{`{python} f"{_ndr_bw_gbs:.0f}"`} \approx$ `{python} f"{_ar_140_bw_s:.1f}"` s
+- **Latency term:** $2 \times 1023 \times 2\;\mu\text{s} \approx `{python} f"{_ar_140_lat_ms:.0f}"`$ ms (negligible)
+- **Total gradient synchronization time:** ~`{python} f"{_ar_140_tot_s:.1f}"` s, bandwidth-dominated as expected for large messages.
+
+Upgrading from 100 Gb Ethernet (~`{python} f"{_eth100_bw_gbs:.1f}"` GB/s, ~`{python} f"{_ar_140_eth_s:.1f}"` s sync) to NDR (~`{python} f"{_ndr_bw_gbs:.0f}"` GB/s, ~`{python} f"{_ar_140_tot_s:.1f}"` s sync) cuts gradient synchronization time `{python} f"{_ar_eth_ndr_speedup:.1f}"`×.
+:::
+
+### 2.4 Pipeline Parallelism Bubble {#sec-pipeline}
+
+**Curriculum:** [Vol II, Ch 6: Distributed Training](https://mlsysbook.ai/vol2/06_distributed_training/06_distributed_training.html) · [Study sheet](https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol2_distributed_training_studysheet.pdf) · [Slides](https://mlsysbook.ai/slides/vol2.html#ch-06)
+
+**Pipeline parallelism** splits a model's layers across $P$ stages. At the start of each batch, downstream stages sit idle while upstream stages produce output. This idle time is the **pipeline bubble**.
+
+::: {.callout-note appearance="simple" icon=false}
+**Intuition:** The speed of light is fixed, but the software schedule *can* change. Assigning multiple **virtual stages** ($V$) to each GPU interleaves execution: while a GPU waits for one virtual stage's next microbatch, it computes a different virtual stage's microbatch, hiding latency behind useful work.
+:::
+
+With $P$ pipeline stages, $M$ microbatches, and $V$ virtual stages per GPU:
+
+$$
+\text{Bubble Fraction} = \frac{P - 1}{V \times M + P - 1}
+$$
+
+| Configuration | Bubble Fraction |
+|:-------------|:----------------|
+| $P=4, M=16, V=1$ | $3/19 =$ `{python} f"{_bub_4_16_1:.1f}"`% |
+| $P=4, M=16, V=2$ | $3/35 =$ `{python} f"{_bub_4_16_2:.1f}"`% |
+| $P=8, M=32, V=1$ | $7/39 =$ `{python} f"{_bub_8_32_1:.1f}"`% |
+| $P=16, M=16, V=1$ | $15/31 =$ `{python} f"{_bub_16_16_1:.1f}"`% (unacceptable) |
+
+Keeping the bubble below 5% with standard 1F1B ($V=1$) requires $M \geq 19 \times (P - 1)$ microbatches. Interleaved schedules ($V \geq 2$) cut this requirement proportionally.
+
+### 2.5 Expert Parallelism (Mixture of Experts) {#sec-moe}
+
+::: {.callout-note appearance="simple" icon=false}
+**Intuition:** Dense Transformers obey a strict "Iron Law": doubling parameters doubles both memory *and* compute. Mixture of Experts (MoE) breaks this law by routing tokens to specific expert subnetworks. The **memory bound** is set by the *total* parameters, but the **compute bound** is set by the much smaller *active* parameters. The physical tradeoff is a network bandwidth tax (All-to-All communication) to route tokens across the cluster.
+:::
+
+When $\text{EP} > 1$, the solver adds an **All-to-All** communication penalty for token routing:
+
+$$
+T_{\text{all-to-all}} = (N-1) \cdot \alpha \;+\; \frac{N-1}{N} \cdot \frac{M}{\beta}
+$$
+
+where $N$ is the EP degree. Compared to AllReduce, All-to-All creates $O(N^2)$ point-to-point connections, making it **latency-sensitive**. A 4 KB token routing message is latency-bound, while a 140 GB gradient sync is bandwidth-bound.
+
+MoE routing is rarely perfectly balanced. MLSys·im exposes a single routing-imbalance factor $\gamma \ge 1$:
+
+$$
+E_{\text{active,eff}} = \min(E_{\text{total}}, \gamma \cdot E_{\text{top-k}})
+$$
+
+$$
+P_{\text{active,eff}} = P_{\text{active}} \cdot \frac{E_{\text{active,eff}}}{E_{\text{top-k}}}
+$$
+
+`MoERoutingModel` reports the effective active experts, effective active parameters, routed bytes, and optional expert-parallel all-to-all latency. This is a first-order hot-expert proxy, not a router simulation; it is intended to capture the load-balancing concern surfaced by sparsely-gated MoE, GShard, and Switch-style systems [@shazeer2017outrageously; @lepikhin2020gshard; @fedus2022switch].
+
+---
+
+## 3. Training Scaling Laws {#sec-scaling}
+
+*Used by [`mlsysim.physics.calc_transformer_training_flops`](api/physics.transformer.qmd).*
+**Curriculum:** [Vol I, Ch 8: Model Training](https://mlsysbook.ai/vol1/08_training/08_training.html) · [Study sheet](https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol1_training_studysheet.pdf) · [Slides](https://mlsysbook.ai/slides/vol1.html#ch-08)
+
+The **6PD rule** estimates total training FLOPs for a Transformer:
+
+$$
+C \approx 6 \times P \times D
+$$
+
+| Symbol | Meaning |
+|:-------|:--------|
+| $C$ | Total training FLOPs |
+| $P$ | Number of model parameters |
+| $D$ | Number of training tokens |
+
+The factor of 6 is 2 FLOPs per parameter per token (forward pass multiply-accumulate) × 3 passes (forward + backward for weights + backward for activations). Combined with the roofline model ([Section 1](#sec-roofline)), this gives training time:
+
+$$
+T_{\text{train}} = \frac{6PD}{\text{Peak\_FLOP/s} \times \eta}
+$$
+
+::: {.callout-tip collapse="true"}
+## Worked Example: GPT-3 Training Time
+
+GPT-3 `{python} f"{_gpt3_params_b:.0f}B"` trained on `{python} f"{_gpt3_tokens_b:.0f}B"` tokens:
+
+- **Total FLOPs:** $6 \times `{python} f"{_gpt3_params_b:.0f}"` \times 10^9 \times `{python} f"{_gpt3_tokens_b:.0f}"` \times 10^9 = `{python} Markdown(f"{_gpt3_flops / 1e23:.2f}")` \times 10^{23}$
+- **On 1,024 A100s** ($`{python} f"{_a100_peak:.0f}"`\text{ TF each} \times 0.5$ MFU): $`{python} Markdown(f"{_gpt3_flops / 1e23:.2f}")` \times 10^{23} / (1024 \times `{python} f"{_a100_peak:.0f}"` \times 10^{12} \times 0.5) \approx `{python} Markdown(f"{_gpt3_train_s / 1e6:.2f}")` \times 10^6\text{ s} \approx `{python} f"{_gpt3_train_days:.0f}"`\text{ days}$
+
+Narayanan et al. estimate about 34 days for this configuration [@narayanan2021]. The gap from `{python} f"{_gpt3_train_days:.0f}"` days is not a scaling loss. Their estimate counts 8 FLOPs per parameter per token, because activation recomputation repeats the forward pass, and it uses a measured 140 TFLOP/s per GPU (about 45% of peak), which already includes communication and pipeline losses.
+:::
+
+### 3.1 Training Memory Accounting {#sec-training-memory}
+
+*Implemented in [`mlsysim.solvers.TrainingMemoryModel`](api/solvers.TrainingMemoryModel.qmd).*
+
+Inference memory is mostly weights plus KV cache. Training memory adds gradients, optimizer state, saved activations, and communication buffers:
+
+$$
+M_{\text{train}} =
+M_{\text{weights}} + M_{\text{grad}} + M_{\text{opt}} +
+M_{\text{act}} + M_{\text{comm}}
+$$
+
+For mixed-precision Adam training, the default per-parameter state is:
+
+| Component | Default bytes / parameter | ZeRO sharding |
+|:----------|--------------------------:|:--------------|
+| Weights | 2 | Stage 3 |
+| Gradients | 2 | Stage 2+ |
+| Adam optimizer state | `{python} f"{_adam_opt_bytes}"` | Stage 1+ |
+
+Tensor, pipeline, and expert parallelism first shard the model states across model-parallel ranks. ZeRO then shards data-parallel states [@rajbhandari2020]. Activation memory scales with local microbatch size, sequence length, hidden dimension, and the chosen activation-checkpointing strategy [@korthikanti2023].
+
+---
+
+## 4. LLM Serving Lifecycle {#sec-serving}
+
+*Implemented in [`mlsysim.solvers.ServingModel`](api/solvers.ServingModel.qmd).*
+**Curriculum:** [Vol I, Ch 13: Model Serving](https://mlsysbook.ai/vol1/13_model_serving/13_model_serving.html) ([Study sheet](https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol1_model_serving_studysheet.pdf) · [Slides](https://mlsysbook.ai/slides/vol1.html#ch-13)) | [Vol II, Ch 10: Serving at Scale](https://mlsysbook.ai/vol2/10_inference/10_inference.html) ([Study sheet](https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol2_inference_studysheet.pdf) · [Slides](https://mlsysbook.ai/slides/vol2.html#ch-10))[ | [Vol III, Ch 5: KV Cache Management](https://mlsysbook.ai/vol3/05_kv_cache/05_kv_cache.html)]{.mls-unreleased}
+
+LLM autoregressive inference has two physically distinct phases. Capacity planning depends on knowing which phase dominates.
+
+### 4.1 Pre-fill Phase (Compute-Bound)
+
+The initial forward pass processes all prompt tokens in parallel, combining linear projection work ($2 P S B$) with quadratic self-attention matrix products across $L$ layers of attention width $d_{\text{attn}}$:
+
+$$
+\text{TTFT} = \frac{\left(2 P S + c_{\text{attn}} L d_{\text{attn}} S^2\right) B}{\text{Peak\_FLOP/s} \times \eta} + \text{Dispatch\_Tax}
+$$
+
+| Symbol | Meaning |
+|:-------|:--------|
+| $P$ | Number of model parameters |
+| $S$ | New prompt tokens processed ($S - S_{\text{cache}}$ when prefix caching is active) |
+| $B$ | Batch size |
+| $L, d_{\text{attn}}$ | Transformer layer count and query-attention width ($H \times d_{\text{head}}$) |
+| $c_{\text{attn}}$ | $2$ for causal autoregressive attention (`causal=True`, default); $4$ for full bidirectional attention (`causal=False`) |
+
+The linear factor of 2 counts both the multiply and the add in each multiply-accumulate (MAC) operation; causal masking halves the $4 L d_{\text{attn}} S^2$ full-matrix $\mathbf{Q}\mathbf{K}^\top$ and $\mathbf{A}\mathbf{V}$ products over an uncached prompt (with cached prefix $S_{\text{cache}} > 0$, each new query also attends across the cached keys).
+
+### 4.2 Decoding Phase (Compute and Memory Bounds) {#sec-decode}
+
+Each decode step streams model weights and the filled KV cache. The solver
+compares that memory time with the time needed for linear layers and attention:
+
+$$
+T_m = \frac{|W|+M_{\mathrm{KV}}}{\mathrm{BW}}
+$$
+
+Here $|W|$ is the weight payload, $M_{\mathrm{KV}}$ is filled KV storage,
+and $\mathrm{BW}$ is memory bandwidth. With compute time $T_c$:
+
+$$
+\mathrm{ITL}=\max(T_c,T_m)+T_{\mathrm{layer}}.
+$$
+
+The compute term divides forward operations by the precision-specific peak
+FLOP/s times the declared compute efficiency. It includes both attention matrix
+products. Batch-one decode is commonly memory-limited; larger batches amortize
+weight reads and can become compute-limited. `ServingModel` and
+`ContinuousBatchingModel` share this accounting. Efficiency does not derate
+memory bandwidth, and the layer tax is an explicit runtime assumption.
+
+::: {.callout-tip collapse="true"}
+## Worked Example: Llama-3 70B Decode on H100
+
+Single-token decode, batch=1 (`{python} f"{_l70_params_b:.1f}B"` parameters, `{python} f"{_l70_wt_gb:.1f} GB"` in FP16):
+
+- **Compute:** 2 × `{python} f"{_l70_params_b:.1f}"` B ÷ `{python} f"{_h100_peak:.0f}"` TFLOP/s = `{python} f"{_l70_cmp_ms:.2f}"` ms (`{python} f"{100 * _l70_cmp_ms / _l70_mem_ms:.1f}"`% of memory time)
+- **Memory:** `{python} f"{_l70_wt_gb:.1f}"` GB ÷ `{python} Markdown(f"{_h100_bw:.2f}")` TB/s = `{python} f"{_l70_mem_ms:.1f}"` ms
+- **Weight-only bandwidth floor:** ~`{python} f"{_l70_mem_ms:.0f}"` ms/token → ~`{python} f"{_l70_tok_s:.0f}"` tokens/s
+
+This weight-only floor excludes KV traffic, runtime overhead, and inter-device communication. The model does not fit on a single H100 at this precision, so these terms are a bandwidth illustration, not a feasible single-device serving prediction.
+
+Source: Compute Infrastructure slides (Vol II, Ch 2).
+:::
+
+### 4.3 KV-Cache Size {#sec-kvcache}
+
+$$
+\text{KV\_Bytes} = 2 \times L \times H_{\text{kv}} \times d_{\text{head}} \times S \times B \times b_{\text{elem}}
+$$
+
+| Symbol | Meaning |
+|:-------|:--------|
+| $L$ | Number of Transformer layers |
+| $H_{\text{kv}}$ | Number of KV attention heads (equals $H$ for MHA; smaller for GQA/MQA) |
+| $d_{\text{head}}$ | Dimension per head |
+| $S$ | Sequence length |
+| $B$ | Batch size |
+| $b_{\text{elem}}$ | Bytes per element (2 for FP16/BF16) |
+
+The factor of 2 accounts for both the K and V tensors. With **Grouped-Query Attention** (GQA), $H_{\text{kv}} < H$, which reduces cache size. Llama-3 70B uses `{python} f"{_l70_kv_heads}"` KV heads vs. `{python} f"{_l70_heads}"` query heads, an `{python} f"{_l70_gqa_ratio}"`× reduction.
+
+::: {.callout-tip collapse="true"}
+## Worked Example: KV-Cache Capacity Planning
+
+Llama-3 70B: `{python} f"{_l70_layers}"` layers, `{python} f"{_l70_kv_heads}"` KV heads (GQA), $d_{\text{head}} = `{python} f"{_l70_d_head}"`$, FP16:
+
+- **Per-token:** $2 \times `{python} f"{_l70_layers}"` \times `{python} f"{_l70_kv_heads}"` \times `{python} f"{_l70_d_head}"` \times 2 = `{python} Markdown(f"{_l70_kv_tok_kb:.1f}")`\text{ KB}$
+- **Batch=16, seq=4096:** $`{python} Markdown(f"{_l70_kv_tok_kb:.1f}")`\text{K} \times 16 \times 4096 = `{python} Markdown(f"{_l70_kv_b16_gb:.1f}")`\text{ GB}$
+- **Batch=32, seq=4096:** $`{python} Markdown(f"{_l70_kv_tok_kb:.1f}")`\text{K} \times 32 \times 4096 = `{python} Markdown(f"{_l70_kv_b32_gb:.1f}")`\text{ GB}$
+
+Weights (`{python} f"{_l70_wt_int4_gb:.1f}"` GB at INT4) + KV-cache (`{python} Markdown(f"{_l70_kv_b32_gb:.1f}")` GB at FP16) = `{python} f"{_l70_tot_b32_gb:.1f}"` GB, which barely fits on an `{python} f"{_h100_cap_gib:.0f}"` GiB H100. At batch=64 or longer contexts, the model must be sharded across multiple GPUs.
+
+Source: Inference at Scale slides (Vol II, Ch 10).
+:::
+
+### 4.4 Chunked Prefill and Decode Interference {#sec-chunked-prefill}
+
+Production serving systems often mix new prefill work with ongoing decode iterations. Long prefills can stall decode unless the scheduler bounds the amount of prefill work admitted per iteration. MLSys·im models this with an optional prefill chunk size. Let $S_{\text{new}} = S - S_{\text{cache}}$, with $0 \le S_{\text{cache}} < S$ and $S_{\text{chunk}} > 0$:
+
+$$
+C = \left\lceil \frac{S_{\text{new}}}{S_{\text{chunk}}} \right\rceil
+$$
+
+$$
+\text{TTFT}_{\text{chunked}} =
+\text{TTFT}_{\text{compute}} + C \times \text{Dispatch\_Tax}
+$$
+
+$$
+\text{Decode\_Stall}_{\max} \approx
+\max_i\left(T_{\text{chunk},i}\right)
+$$
+
+Here $T_{\text{chunk},i}$ is the compute time for chunk $i$ plus one dispatch tax.
+
+| Symbol | Meaning |
+|:-------|:--------|
+| $C$ | Number of prefill chunks |
+| $S_{\text{new}}$ | Prompt tokens that still require prefill computation |
+| $S_{\text{cache}}$ | Prompt tokens already covered by prefix caching |
+| $S_{\text{chunk}}$ | Maximum prefill tokens admitted per scheduler iteration |
+
+This estimates a coarse scheduling proxy used by chunked-prefill systems: smaller chunks do not reduce total prefill compute, but they reduce the largest decode stall caused by a co-scheduled prefill. MLSys·im does not implement Sarathi-Serve's full scheduler. Disaggregated systems such as Splitwise and DistServe mitigate prefill/decode interference by assigning the phases to separate resources, trading scheduler interference for KV-cache transfer and resource-partitioning costs [@agrawal2025; @patel2024; @zhong2024distserve].
+
+### 4.5 KV Allocation and Batch Capacity {#sec-batching}
+
+*Implemented in [`mlsysim.solvers.ContinuousBatchingModel`](api/solvers.ContinuousBatchingModel.qmd).*
+
+Batching amortizes weight reads across requests, and the KV-cache allocator determines how many requests fit. Throughput gains stop scaling when compute becomes the limiting resource. Let $M_{\text{KV}}$ be the HBM left after the weights and $k$ the KV bytes per token ([KV-Cache Size](#sec-kvcache)). A static allocator reserves the maximum sequence length $S_{\max}$ for every request. A paged allocator divides the budget into blocks of $p$ tokens and hands a request of $S$ tokens $\lceil S/p \rceil$ of them on demand:
+
+$$
+N_{\text{static}} = \left\lfloor \frac{M_{\text{KV}}}{k\,S_{\max}} \right\rfloor
+\qquad
+N_{\text{paged}} = \left\lfloor \frac{\lfloor M_{\text{KV}} / (k\,p) \rfloor}{\mathbb{E}\left[\lceil S/p \rceil\right]} \right\rfloor
+$$
+
+The scheduler's maximum batch size caps both. Request lengths are $S = \min(X, S_{\max})$ with $X$ exponential, scaled so that $\mathbb{E}[S] = \bar{S}$: most requests are short, and the rare long one is cut off at the context window. Summing tail probabilities gives the expected block count in closed form
+
+$$
+\mathbb{E}\left[\lceil S/p \rceil\right] = \sum_{j=0}^{K-1} P(S > jp) = \frac{1 - r^{K}}{1 - r},
+\qquad r = e^{-p/\mu},\quad K = \lceil S_{\max}/p \rceil
+$$
+
+The unused share of each allocation (internal fragmentation) is $1 - \bar{S}/S_{\max}$ for static reservation and $1 - \bar{S}/\left(p\,\mathbb{E}[\lceil S/p \rceil]\right)$ for paging. The paged tail averages about $p/2$ tokens per request, so page size matters even when $S_{\max}$ divides evenly by $p$. Memory-bound decode streams only the tokens requests have filled, so for either allocator
+
+$$
+T_m = \frac{|W| + N\,\bar{S}\,k}{\mathrm{BW}}
+$$
+
+Using the compute/memory maximum and layer overhead from [Decoding Phase](#sec-decode),
+
+$$
+R_{\text{tok}} = \frac{N}{t_{\text{step}}}
+$$
+
+and `speedup_vs_static` is $R_{\text{tok}}$ at $N_{\text{paged}}$ divided by $R_{\text{tok}}$ at $N_{\text{static}}$.
+
+| Symbol | Meaning |
+|:-------|:--------|
+| $M_{\text{KV}}$ | HBM capacity left for the KV cache after the weights |
+| $k$ | KV bytes per token |
+| $S_{\max}$ | Longest context a request may reach (`max_seq_len`) |
+| $\bar{S}$ | Mean tokens a request fills (`mean_request_tokens`; defaults to $S_{\max}$) |
+| $p$ | Block (page) size in tokens (`page_size`) |
+| $\mu$ | Exponential scale chosen so that $\mathbb{E}[\min(X, S_{\max})] = \bar{S}$ |
+
+::: {.callout-tip collapse="true"}
+## Worked Example: Llama-3 8B on H100 with an 8K Context
+
+FP16 KV costs $k = `{python} f"{_l8_kv_tok_b:,}"`$ bytes per token, so the H100's KV budget holds about `{python} f"{_h100_kv_budget_tok:,}"` tokens. With $S_{\max} = 8192$ and $\bar{S} = 2048$:
+
+- **Static reservation:** $\lfloor `{python} f"{_h100_kv_budget_tok:,}"` / 8192 \rfloor = `{python} f"{_cb_8k_16.static_max_active_requests}"`$ requests, with `{python} f"{_cb_8k_16.static_internal_fragmentation * 100:.0f}%"` of every reservation unused
+- **Paged, $p = 16$:** about 128.5 blocks per request, so `{python} f"{_cb_8k_16.max_active_requests}"` requests with `{python} f"{_cb_8k_16.paged_internal_fragmentation * 100:.1f}%"` unused
+- **Paged, $p = 2048$:** `{python} f"{_cb_8k_2048.max_active_requests}"` requests with `{python} f"{_cb_8k_2048.paged_internal_fragmentation * 100:.0f}%"` unused
+- **Decode throughput:** paged at $p = 16$ runs about `{python} f"{_cb_8k_16.speedup_vs_static:.2f}"`× static
+
+Allocation policy matters only when memory binds. If the scheduler caps the batch below `{python} f"{_cb_8k_16.static_max_active_requests}"`, both allocators admit the same requests and the speedup is 1.
+
+Source: `ContinuousBatchingModel`. The Monte Carlo allocators in the [KV-cache tutorial](tutorials/03_kv_cache.qmd) admit the same `{python} f"{_cb_8k_16.static_max_active_requests}"` and `{python} f"{_cb_8k_16.max_active_requests}"` requests; the tutorial's throughput ratio is lower because its single random draw happens to give the first `{python} f"{_cb_8k_16.static_max_active_requests}"` requests a below-average length.
+:::
+
+Kwon et al. profile contiguous pre-allocation and find that only 20.4% to 38.2% of KV-cache memory holds token states. The rest is reserved slots for future tokens, internal fragmentation from over-provisioning for the maximum length, and external fragmentation from the allocator. PagedAttention limits each request's waste to one block [@kwon2023]. The static baseline here is max-length reservation, which captures the first two kinds of waste and is modeled without external fragmentation. Exact-size and power-of-two contiguous allocators, which trade reservation waste for external fragmentation, are not modeled. Sizing both allocators with every request at its full length is a peak-occupancy view: a request mid-generation holds fewer paged blocks, so paged capacity is conservative.
+
+### 4.6 Serving Capacity Planning {#sec-serving-capacity}
+
+*Implemented in [`mlsysim.solvers.ServingCapacityModel`](api/solvers.ServingCapacityModel.qmd).*
+
+Capacity planning composes three first-order quantities:
+
+1. base request latency from `ServingModel`;
+2. per-replica token throughput from `ContinuousBatchingModel`;
+3. queueing delay from `TailLatencyModel`.
+
+For an average response length $G$ tokens and per-replica decode throughput $R_{\text{tok}}$, the first-order request capacity is:
+
+$$
+Q_{\text{replica}} = \frac{R_{\text{tok}}}{G}
+$$
+
+The required replica count is the smallest $c$ such that traffic intensity remains stable and:
+
+$$
+P99_{\text{request}} \approx T_{\text{base}} + P99_{\text{queue}}(Q, Q_{\text{replica}}, c)
+\le T_{\text{target}}
+$$
+
+Per-replica throughput $R_{\text{tok}}$ comes from paged allocation in [KV Allocation and Batch Capacity](#sec-batching), so passing `mean_request_tokens` below `max_seq_len` raises the batch each replica can hold. Base latency is then evaluated at the mean request length. This is deliberately a capacity model. It does not simulate request arrivals, preemption, or scheduler internals.
+
+### 4.7 Serving Cost Dominance
+
+At production scale, serving costs dominate training:
+
+$$
+C_{\text{total}} = C_{\text{training}} + C_{\text{serving}} \times T_{\text{deploy}} \times Q_{\text{rate}}
+$$
+
+As an illustrative example, a 70B model costing \$2M to train and serving 1M daily users at 50 requests/day ($18.25\text{B}$ requests/year) at an assumed \$0.001/request costs ~\$18.3M/year in inference — ~9× the training cost in year one. This is why inference optimization (batching, quantization, speculative decoding) has outsized economic impact.
+
+---
+
+## 5. Datacenter Sustainability {#sec-sustainability}
+
+*Implemented in [`mlsysim.solvers.SustainabilityModel`](api/solvers.SustainabilityModel.qmd).*
+**Curriculum:** [Vol II, Ch 15: Sustainable AI](https://mlsysbook.ai/vol2/15_sustainable_ai/15_sustainable_ai.html) · [Study sheet](https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol2_sustainable_ai_studysheet.pdf) · [Slides](https://mlsysbook.ai/slides/vol2.html#ch-15)
+
+### 5.1 Total Energy
+
+$$
+P_{\text{chip}} = P_{\text{TDP}}\left(0.30 + 0.70 \cdot \text{MFU}\right), \qquad E_{\text{IT}} = N_{\text{chip}} P_{\text{chip}} \times \text{Hours}, \qquad E = E_{\text{IT}} \times \text{PUE}
+$$
+
+**Power Usage Effectiveness** (PUE) accounts for cooling and facility overhead, while energy proportionality models idle silicon draw (~30% of TDP) plus dynamic switching power (~70% of TDP scaled by MFU). A PUE of 1.0 is theoretical perfect efficiency; hyperscale datacenters achieve 1.05–1.12 (liquid-cooled) to 1.4–1.6 (air-cooled). A facility PUE of `{python} f"{Infrastructure.Datacenters.Poland_Coal.pue:.2f}"` means 37% of total facility energy goes to cooling and power distribution rather than computation.
+
+### 5.2 Carbon Footprint
+
+$$
+C = \frac{E \times \text{Carbon\_Intensity}}{1000} + C_{\text{embodied}}
+$$
+
+Where operational carbon $C$ is in kg CO₂e, $E$ is in kWh, Carbon\_Intensity is in g CO₂e/kWh (divided by 1,000 for kg), and $C_{\text{embodied}}$ is hardware manufacturing carbon (kg CO₂e).
+
+### 5.3 Water Usage Effectiveness (WUE)
+
+$$
+W = E_{\text{IT}} \times \text{WUE}_{\text{site}}
+$$
+
+Per the Green Grid standard, site-based **Water Usage Effectiveness** ($\text{WUE}_{\text{site}}$, in liters/kWh) is normalized against **IT equipment energy** ($E_{\text{IT}}$), *not* PUE-inflated total facility energy ($E$), so cooling overhead is never double-counted. For example, `{python} f"{_it_kwh:,.0f}"` kWh of IT energy at a hyperscale $\text{WUE}_{\text{site}} = `{python} f"{_wue_us:.1f}"`$ L/kWh consumes **`{python} f"{_water_us_l:,.0f}"` L** of cooling water.
+
+::: {.callout-tip collapse="true"}
+## Worked Example: Training Carbon Footprint
+
+64 GPUs × `{python} f"{_a100_tdp:.0f}"`W × 336 hours = `{python} f"{_it_kwh:,.0f}"` kWh. With PUE 1.2 = `{python} f"{_tot_kwh:,.0f}"` kWh.
+
+| Grid Region | Carbon Intensity | CO₂ Emissions |
+|:------------|:----------------|:--------------|
+| Quebec (hydro) | `{python} f"{_ci_quebec:.0f}"` g/kWh | **`{python} f"{_co2_quebec:,.0f}"` kg** |
+| US Average | `{python} f"{_ci_us:.0f}"` g/kWh | **`{python} f"{_co2_us:,.0f}"` kg** |
+| Poland (coal) | `{python} f"{_ci_poland:.0f}"` g/kWh | **`{python} f"{_co2_poland:,.0f}"` kg** |
+
+Geographic choice alone creates a **~`{python} f"{_ci_spread:.0f}"`× difference** for identical workloads. Combined with hardware choice (5×) and quantization (4×), the total optimization lever is up to **800×**.
+
+Source: Sustainable AI slides (Vol II, Ch 15).
+:::
+
+---
+
+## 6. Total Cost of Ownership (TCO) {#sec-tco}
+
+*Implemented in [`mlsysim.solvers.EconomicsModel`](api/solvers.EconomicsModel.qmd).*
+**Curriculum:** [Vol II, Ch 2: Compute Infrastructure](https://mlsysbook.ai/vol2/02_compute_infrastructure/02_compute_infrastructure.html) · [Study sheet](https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol2_compute_infrastructure_studysheet.pdf) · [Slides](https://mlsysbook.ai/slides/vol2.html#ch-02)
+
+$$
+\text{TCO} = \underbrace{\frac{\text{Hardware\_Cost}}{\text{Depreciation\_Years}} \times \frac{\text{Duration\_Days}}{365}}_{\text{CapEx (prorated)}} + \underbrace{E \times \text{Electricity\_Rate}}_{\text{OpEx (power)}} + \underbrace{\text{Hardware\_Cost} \times r_{\text{maint}} \times \frac{\text{Duration\_Days}}{365}}_{\text{OpEx (maintenance)}}
+$$
+
+::: {.callout-tip collapse="true"}
+## Worked Example: On-Prem vs. Cloud
+
+| Metric | On-Prem (H100 Node) | Cloud On-Demand |
+|:-------|:--------------------|:----------------|
+| Unit cost | \$`{python} f"{_dgx_cost_k:.0f}"`K (amortize over `{python} f"{_amort_yr}"` yr + 5%/yr maint.) | N/A |
+| Annual cost (80% util) | ~\$`{python} f"{_onprem_80_k:.0f}"`K/node/yr | ~\$`{python} f"{_cloud_80_k:.0f}"`K/node/yr |
+| Effective GPU-hour rate | ~\$`{python} f"{_onprem_rate_80:.2f}"` | ~\$`{python} f"{_cloud_gpu_hr:.2f}"` |
+
+**Break-even occupancy:** ~`{python} f"{_breakeven_occ_pct:.0f}"`%. Below `{python} f"{_breakeven_occ_pct:.0f}"`% sustained occupancy, cloud is cheaper. At 20% occupancy, on-prem costs ~\$`{python} f"{_onprem_rate_20:.2f}"`/GPU-hour, which is more expensive than cloud on-demand.
+
+The right metric is **cost per useful TFLOP-hour**, not cost per GPU-hour. An H100 delivers `{python} f"{_h100_a100_flops_ratio:.1f}"`× the FP16 TFLOP/s of an A100 (or 6.3× comparing H100 FP8 to A100 FP16), so a higher sticker price may yield a lower effective cost.
+
+Source: Compute Infrastructure slides (Vol II, Ch 2).
+:::
+
+---
+
+## 7. Cluster Reliability (The Young-Daly Model) {#sec-reliability}
+
+*Implemented in [`mlsysim.solvers.ReliabilityModel`](api/solvers.ReliabilityModel.qmd).*
+**Curriculum:** [Vol II, Ch 7: Fault Tolerance](https://mlsysbook.ai/vol2/07_fault_tolerance/07_fault_tolerance.html) · [Study sheet](https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol2_fault_tolerance_studysheet.pdf) · [Slides](https://mlsysbook.ai/slides/vol2.html#ch-07)
+
+::: {.callout-note appearance="simple" icon=false}
+**Intuition:** When training on thousands of GPUs for months, hardware failures are a statistical certainty. If a node fails, the job loses all progress since the last checkpoint. Checkpointing too often wastes time writing; checkpointing too rarely wastes time recomputing. The Young-Daly model finds the optimal balance.
+:::
+
+### 7.1 Cluster MTBF
+
+Individual component reliability degrades linearly with scale:
+
+$$
+\text{MTBF}_{\text{cluster}} = \frac{\text{MTBF}_{\text{component}}}{N}
+$$
+
+| Cluster Size ($N$) | System MTBF (`{python} f"{_gpu_mttf_hr:,.0f}"` hr/GPU) |
+|:------------|:----------------|
+| 8 GPUs | ~8 months |
+| 1,000 GPUs | `{python} f"{_mtbf_1k_hr:.0f}"` hours |
+| 10,000 GPUs | **`{python} f"{_mtbf_10k_hr:.0f}"` hours** |
+| 16,000 GPUs | **~`{python} f"{_mtbf_16k_hr:.0f}"` hours** (Llama-3 scale: `{python} f"{_llama3_failures}"` failures in `{python} f"{_llama3_days}"` days) |
+
+### 7.2 Optimal Checkpoint Interval
+
+$$
+\tau_{\text{opt}} = \sqrt{2 \times \delta \times M}
+$$
+
+| Symbol | Meaning |
+|:-------|:--------|
+| $\delta$ | Time to write one checkpoint |
+| $M$ | Mean Time Between Failures (cluster MTBF) |
+
+### 7.3 Wasted Compute Fraction
+
+The first-order fraction of wall-clock time lost to checkpointing and rollback recovery has two components:
+
+$$
+\text{Waste}(\tau) = \underbrace{\frac{\delta}{\tau}}_{\text{checkpoint writes}} + \underbrace{\frac{\tau}{2M}}_{\text{lost work on failure}}
+$$
+
+Setting $\frac{d}{d\tau}\text{Waste}(\tau) = -\frac{\delta}{\tau^2} + \frac{1}{2M} = 0$ yields $\tau_{\text{opt}} = \sqrt{2 \delta M}$, at which both terms equal $\sqrt{\frac{\delta}{2M}}$ and total waste is minimized at $\sqrt{\frac{2\delta}{M}}$.
+
+::: {.callout-tip collapse="true"}
+## Worked Example: Llama-3 Scale Checkpointing
+
+`{python} f"{_llama3_16k_gpus:,}"` GPUs, $\delta = 2$ min, cluster MTBF $M = 180$ min:
+
+$$\tau_{\text{opt}} = \sqrt{2 \times 2 \times 180} = \sqrt{720} \approx `{python} f"{_tau_opt_min:.0f}"`\text{ min}$$
+
+| Checkpoint Interval ($\tau$) | Write + Rollback Waste |
+|:-------------------|:---------|
+| 10 min (too frequent) | `{python} f"{_yd_w10:.1f}"`% |
+| **`{python} f"{_tau_opt_min:.0f}"` min (optimal)** | **`{python} f"{_yd_wopt:.1f}"`%** |
+| 60 min (too rare) | `{python} f"{_yd_w60:.1f}"`% |
+
+On a cluster costing \$10M/month, `{python} f"{_yd_wopt:.1f}"`% synchronous waste equals ~\$`{python} f"{_yd_cost_opt_m:.1f}"`M/month. Asynchronous checkpointing (staging state to host DRAM in seconds so effective $\delta \ll 2$ min) cuts the checkpoint write stall dramatically.
+
+Source: Fault Tolerance (Vol II, Ch 7) and Young (1974).
+:::
+
+---
+
+## 8. Failure Probability {#sec-failure-prob}
+
+*Implemented in [`mlsysim.physics.calc_failure_probability`](api/physics.reliability.qmd).*
+
+The probability of at least one failure during a job of duration $T$ follows an exponential model:
+
+$$
+P(\geq 1\text{ failure}) = 1 - e^{-T / \text{MTBF}}
+$$
+
+For a 30-day training run on a cluster with MTBF of `{python} f"{_mtbf_10k_hr:.0f}"` hours: $P = 1 - e^{-720/`{python} f"{_mtbf_10k_hr:.0f}"`} \approx `{python} Markdown(f"{_prob_30d:.1f}")`$, so failure is virtually certain. This is why checkpointing ([Section 7](#sec-reliability)) is not optional at scale.
+
+---
+
+## 9. Effective FLOPS (Fleet Goodput) {#sec-goodput}
+
+*Implemented in [`mlsysim.physics.calc_effective_flops`](api/physics.performance.qmd).*
+**Curriculum:** [Vol II, Ch 9: Fleet Efficiency](https://mlsysbook.ai/vol2/09_performance_engineering/09_performance_engineering.html) · [Study sheet](https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol2_performance_engineering_studysheet.pdf) · [Slides](https://mlsysbook.ai/slides/vol2.html#ch-09)
+
+The actual useful computation delivered by a fleet after all overheads:
+
+$$
+\text{Effective\_FLOP/s} = \text{Peak\_FLOP/s} \times \underbrace{\text{MFU}}_{\text{per-GPU}} \times \underbrace{\eta_{\text{scale}}}_{\text{comm overhead}} \times \underbrace{\frac{\text{Goodput}}{\text{Rawput}}}_{\text{failure waste}}
+$$
+
+Each factor in the cascade represents a distinct loss mechanism. Illustrative ranges for large-scale training: MFU ≈ `{python} f"{_mfu_lo:.2f}–{_mfu_hi:.2f}"`, $\eta_{\text{scale}}$ ≈ 0.40–0.85, Goodput/Rawput ≈ 0.85–0.97. Their product means a fleet delivers roughly `{python} f"{_fleet_lo_pct}–{_fleet_hi_pct}%"` of its theoretical peak.
+
+---
+
+## 10. Compression, Privacy & Cyber-Physical Extensions {#sec-extensions}
+
+- **Group Quantization** ([`CompressionModel`](api/solvers.CompressionModel.qmd), [Vol I, Ch 10](https://mlsysbook.ai/vol1/10_model_compression/10_model_compression.html)): With $b_{\text{scale}}$-bit group scales per $g$ weights, effective bitwidth is $b_{\text{eff}} = b_{\text{target}} + b_{\text{scale}} / g$, and compression against $b_0$-bit baseline weights is $b_0 / b_{\text{eff}}$.
+- **Subsampled Gaussian DP-SGD** ([`ResponsibleEngineeringModel`](api/solvers.ResponsibleEngineeringModel.qmd), [Vol I, Ch 15](https://mlsysbook.ai/vol1/15_responsible_engr/15_responsible_engr.html)): Under Poisson subsampling rate $q$ over $T$ steps for $(\varepsilon, \delta)$-DP, the first-order Gaussian noise multiplier is $\sigma = \frac{q\sqrt{2T\ln(1.25/\delta)}}{\varepsilon}$ [@abadi2016deep], while per-sample gradient clipping multiplies step latency by $1 + \text{clipping\_step\_overhead}$.
+- **Agentic & Embodied Physics** ([`mlsysim.physics.agents`](api/physics.agents.qmd), [`mlsysim.physics.robotics`](api/physics.robotics.stopping.qmd)): Closed-form equations for horizon success compounding ($p^H$), accepted-task economics, kinematic stopping envelopes ($d_{\text{stop}} = v \tau + \frac{v^2}{2 a_{\text{eff}}}$), phase-lag stability margins, and deterministic fieldbus cycle bounds.[ Covered in [Volume III: Agents](https://mlsysbook.ai/vol3/01_introduction/01_introduction.html) and [Volume IV: Physical AI](https://mlsysbook.ai/vol4/01_boundary/01_boundary.html).]{.mls-unreleased}
+
+---
+
+::: {.callout-note}
+## Limitations of First-Order Models
+
+These equations are first-order analytical models. They assume:
+(1) aggregate memory traffic, (2) no explicit cache hierarchy, (3) no network contention under heavy load, and (4) idealized overlap of compute and memory. Batching throughput is bounded by both compute and memory capacity.
+
+Real systems deviate from these assumptions. Use MLSys·im to reason about bottlenecks and compare configurations under stated assumptions. Calibration checks do not establish an accuracy guarantee for unseen workloads. See [Calibration and validation scope](empirical-calibration.md) for executable checks and their limitations.
+:::
+
+---
+
+## References
+
+The equations above are grounded in the following peer-reviewed sources:
+
+1. **Williams, Waterman & Patterson (2009).** "Roofline: An Insightful Visual Performance Model for Multicore Architectures." *Communications of the ACM.* → [Section 1](#sec-roofline)
+2. **Kaplan et al. (2020).** "Scaling Laws for Neural Language Models." *arXiv:2001.08361.* → [Section 3](#sec-scaling)
+3. **Narayanan et al. (2021).** "Efficient Large-Scale Language Model Training on GPU Clusters Using Megatron-LM." *SC '21.* → [Section 2.4](#sec-pipeline)
+4. **Shoeybi et al. (2019).** "Megatron-LM: Training Multi-Billion Parameter Language Models Using Model Parallelism." *arXiv:1909.08053.* → [Section 2](#sec-distributed)
+5. **Patarasuk & Yuan (2009).** "Bandwidth Optimal All-Reduce Algorithms for Clusters of Workstations." *Journal of Parallel and Distributed Computing.* → [Section 2.3](#sec-allreduce)
+6. **Shazeer et al. (2017).** "Outrageously Large Neural Networks: The Sparsely-Gated Mixture-of-Experts Layer." *ICLR.* → [Section 2.5](#sec-moe)
+7. **Rajbhandari et al. (2020).** "ZeRO: Memory Optimizations Toward Training Trillion Parameter Models." *SC.* → [Section 3.1](#sec-training-memory)
+8. **Korthikanti et al. (2023).** "Reducing Activation Recomputation in Large Transformer Models." *MLSys.* → [Section 3.1](#sec-training-memory)
+9. **Fedus, Zoph & Shazeer (2022).** "Switch Transformers: Scaling to Trillion Parameter Models with Simple and Efficient Sparsity." *JMLR.* → [Section 2.5](#sec-moe)
+10. **Lepikhin et al. (2020).** "GShard: Scaling Giant Models with Conditional Computation and Automatic Sharding." *arXiv:2006.16668.* → [Section 2.5](#sec-moe)
+11. **Young (1974).** "A First-Order Approximation to the Optimum Checkpoint Interval." *Information Processing Letters.* → [Section 7](#sec-reliability)
+12. **Daly (2006).** "A Higher Order Estimate of the Optimum Checkpoint Interval for Restart Dumps." *Future Generation Computer Systems.* → [Section 7](#sec-reliability)
+13. **Patterson et al. (2021).** "Carbon Emissions and Large Neural Network Training." *arXiv:2104.10350.* → [Section 5](#sec-sustainability)
+14. **Barroso, Clidaras & Hölzle (2018).** "The Datacenter as a Computer." *Synthesis Lectures on Computer Architecture.* → [Section 6](#sec-tco)

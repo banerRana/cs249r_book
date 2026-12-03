@@ -1,18 +1,43 @@
 name: '📚 Book · 👁️ Preview (Dev)'
 
-env:
-  ARTIFACT_NAME: dev-html-linux # The name of the artifact produced by the 'validate-dev' workflow
-  # ==========================================================================
-  # PATH CONFIGURATION - Uses GitHub Repository Variables (Settings > Variables)
-  # ==========================================================================
-  # MLSysBook content lives under book/ to accommodate TinyTorch at root
-  # Use ${{ vars.BOOK_ROOT }}, ${{ vars.BOOK_TOOLS }}, etc. in workflow steps
+# =============================================================================
+# 👁️ Preview (Dev) — Deploy dev build artifacts to staging site
+# =============================================================================
+#
+# Downloads HTML/PDF/EPUB artifacts from a successful Validate run and deploys
+# them to the dev preview site via SSH push to the target repository.
+#
+# Flow:
+#   1. RESOLVE_RUN   — Find the correct Validate workflow run (auto or manual)
+#   2. DOWNLOAD       — Pull Vol1 + Vol2 artifacts (HTML, PDF, EPUB)
+#   3. ASSEMBLE_SITE  — Build preview site with volume chooser and downloads
+#   4. DEPLOY         — Push to dev preview repo via SSH deploy key
+#
+# Triggers:
+#   - workflow_run: on successful completion of Validate (Dev)
+#   - workflow_dispatch: manual deploy of a specific commit or run ID
+#
+# Deploys to: Dev preview site (via SSH to DEV_REPO)
+# Secrets:    GITHUB_TOKEN, SSH_DEPLOY_KEY
+# Vars:       BOOK_TOOLS, DEV_REPO, DEV_REPO_URL,
+#             VOL1_DEPLOY_PATH (top-level dir for Vol I, mirrors live),
+#             VOL2_DEPLOY_PATH (top-level dir for Vol II, mirrors live)
+#
+# Related:
+#   - book-validate-dev.yml — Produces the build artifacts this workflow deploys
+#   - book-publish-live.yml — Production equivalent (deploys to gh-pages)
+#
+# =============================================================================
 
 on:
   workflow_dispatch:
     inputs:
       commit_sha:
-        description: 'Optional: Specific commit SHA to deploy. Deploys the latest successful `dev` build if empty.'
+        description: 'Optional: Specific commit SHA to deploy. Deploys the latest successful `dev` build if empty. IMPORTANT: Select the `dev` branch before running.'
+        required: false
+        type: string
+      run_id:
+        description: 'Optional: Specific validate workflow run ID to pull artifacts from (bypasses success check).'
         required: false
         type: string
   workflow_run:
@@ -42,6 +67,16 @@ jobs:
           if [[ "${{ github.event_name }}" == "workflow_run" ]]; then
             echo "run_id=${{ github.event.workflow_run.id }}" >> $GITHUB_OUTPUT
             echo "head_sha=${{ github.event.workflow_run.head_sha }}" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
+          # If a specific run_id is provided, use it directly (bypasses success check)
+          RUN_ID_INPUT=$(echo "${{ github.event.inputs.run_id }}" | xargs)
+          if [[ -n "$RUN_ID_INPUT" ]]; then
+            echo "📌 Using provided run ID: $RUN_ID_INPUT"
+            echo "run_id=$RUN_ID_INPUT" >> $GITHUB_OUTPUT
+            RUN_SHA=$(gh api repos/${{ github.repository }}/actions/runs/${RUN_ID_INPUT} --jq '.head_sha')
+            echo "head_sha=$RUN_SHA" >> $GITHUB_OUTPUT
             exit 0
           fi
 
@@ -75,56 +110,152 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: 📥 Download HTML Artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ env.ARTIFACT_NAME }}
-          run-id: ${{ steps.run_info.outputs.run_id }}
-          path: ./preview-site
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: 📥 Download PDF Artifact
-        uses: actions/download-artifact@v4
+      - name: 📥 Download Vol1 HTML Artifact
+        uses: actions/download-artifact@v8
         continue-on-error: true
         with:
-          name: dev-pdf-linux
+          name: dev-html-vol1-linux
           run-id: ${{ steps.run_info.outputs.run_id }}
-          path: ./pdf-artifact
+          path: ./html-vol1-artifact
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: 📥 Download EPUB Artifact
-        uses: actions/download-artifact@v4
+      - name: 📥 Download Vol2 HTML Artifact
+        uses: actions/download-artifact@v8
         continue-on-error: true
         with:
-          name: dev-epub-linux
+          name: dev-html-vol2-linux
           run-id: ${{ steps.run_info.outputs.run_id }}
-          path: ./epub-artifact
+          path: ./html-vol2-artifact
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: 📦 Combine artifacts with PDF and EPUB
+      - name: 📥 Download Vol3 HTML Artifact
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: dev-html-vol3-linux
+          run-id: ${{ steps.run_info.outputs.run_id }}
+          path: ./html-vol3-artifact
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 📥 Download Vol4 HTML Artifact
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: dev-html-vol4-linux
+          run-id: ${{ steps.run_info.outputs.run_id }}
+          path: ./html-vol4-artifact
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 📥 Download Vol1 PDF Artifact
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: dev-pdf-vol1-linux
+          run-id: ${{ steps.run_info.outputs.run_id }}
+          path: ./pdf-vol1-artifact
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 📥 Download Vol2 PDF Artifact
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: dev-pdf-vol2-linux
+          run-id: ${{ steps.run_info.outputs.run_id }}
+          path: ./pdf-vol2-artifact
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 📥 Download Vol1 EPUB Artifact
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: dev-epub-vol1-linux
+          run-id: ${{ steps.run_info.outputs.run_id }}
+          path: ./epub-vol1-artifact
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 📥 Download Vol2 EPUB Artifact
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: dev-epub-vol2-linux
+          run-id: ${{ steps.run_info.outputs.run_id }}
+          path: ./epub-vol2-artifact
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 📥 Download Vol3 PDF Artifact
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: dev-pdf-vol3-linux
+          run-id: ${{ steps.run_info.outputs.run_id }}
+          path: ./pdf-vol3-artifact
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 📥 Download Vol3 EPUB Artifact
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: dev-epub-vol3-linux
+          run-id: ${{ steps.run_info.outputs.run_id }}
+          path: ./epub-vol3-artifact
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 📥 Download Vol4 PDF Artifact
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: dev-pdf-vol4-linux
+          run-id: ${{ steps.run_info.outputs.run_id }}
+          path: ./pdf-vol4-artifact
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 📥 Download Vol4 EPUB Artifact
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: dev-epub-vol4-linux
+          run-id: ${{ steps.run_info.outputs.run_id }}
+          path: ./epub-vol4-artifact
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 📦 Build volume preview site
         run: |
-          echo "📦 Preparing combined site with PDF and EPUB..."
+          echo "📦 Preparing volume preview site..."
+          mkdir -p ./preview-site
 
-          # Create assets and downloads directories
-          mkdir -p ./preview-site/assets/downloads
+          for vol in vol1 vol2 vol3 vol4; do
+            if [ -d "./html-${vol}-artifact" ] && [ -n "$(ls -A ./html-${vol}-artifact 2>/dev/null)" ]; then
+              echo "📦 Copying ${vol} artifact to preview-site/${vol}..."
+              mkdir -p "./preview-site/${vol}/assets/downloads"
+              cp -r "./html-${vol}-artifact/." "./preview-site/${vol}/"
+            fi
+          done
 
-          # Copy PDF if available
-          if [ -f "./pdf-artifact/Machine-Learning-Systems.pdf" ]; then
-            cp "./pdf-artifact/Machine-Learning-Systems.pdf" "./preview-site/assets/downloads/Machine-Learning-Systems.pdf"
-            PDF_SIZE=$(du -h "./preview-site/assets/downloads/Machine-Learning-Systems.pdf" | cut -f1)
-            echo "✅ PDF deployed to dev site (${PDF_SIZE})"
-          else
-            echo "⚠️ PDF artifact not found - skipping PDF deployment"
-          fi
+          # Copy PDF/EPUB downloads by exact name (artifact dirs contain many files;
+          # a wildcard find can pick up a tiny figure PDF instead of the book)
+          VOL1_PDF=$(find ./pdf-vol1-artifact -name "Machine-Learning-Systems-Vol1.pdf" -type f 2>/dev/null | head -1)
+          [ -n "$VOL1_PDF" ] && [ -d "./preview-site/vol1" ] && cp "$VOL1_PDF" "./preview-site/vol1/assets/downloads/Machine-Learning-Systems-Vol1.pdf" || true
 
-          # Copy EPUB if available
-          if [ -f "./epub-artifact/Machine-Learning-Systems.epub" ]; then
-            cp "./epub-artifact/Machine-Learning-Systems.epub" "./preview-site/assets/downloads/Machine-Learning-Systems.epub"
-            EPUB_SIZE=$(du -h "./preview-site/assets/downloads/Machine-Learning-Systems.epub" | cut -f1)
-            echo "✅ EPUB deployed to dev site (${EPUB_SIZE})"
-          else
-            echo "⚠️ EPUB artifact not found - skipping EPUB deployment"
-          fi
+          VOL1_EPUB=$(find ./epub-vol1-artifact -name "Machine-Learning-Systems-Vol1.epub" -type f 2>/dev/null | head -1)
+          [ -n "$VOL1_EPUB" ] && [ -d "./preview-site/vol1" ] && cp "$VOL1_EPUB" "./preview-site/vol1/assets/downloads/Machine-Learning-Systems-Vol1.epub" || true
+
+          VOL2_PDF=$(find ./pdf-vol2-artifact -name "Machine-Learning-Systems-Vol2.pdf" -type f 2>/dev/null | head -1)
+          [ -n "$VOL2_PDF" ] && [ -d "./preview-site/vol2" ] && cp "$VOL2_PDF" "./preview-site/vol2/assets/downloads/Machine-Learning-Systems-Vol2.pdf" || true
+
+          VOL2_EPUB=$(find ./epub-vol2-artifact -name "Machine-Learning-Systems-Vol2.epub" -type f 2>/dev/null | head -1)
+          [ -n "$VOL2_EPUB" ] && [ -d "./preview-site/vol2" ] && cp "$VOL2_EPUB" "./preview-site/vol2/assets/downloads/Machine-Learning-Systems-Vol2.epub" || true
+
+          VOL3_PDF=$(find ./pdf-vol3-artifact -name "Machine-Learning-Systems-Vol3.pdf" -type f 2>/dev/null | head -1)
+          [ -n "$VOL3_PDF" ] && [ -d "./preview-site/vol3" ] && cp "$VOL3_PDF" "./preview-site/vol3/assets/downloads/Machine-Learning-Systems-Vol3.pdf" || true
+
+          VOL3_EPUB=$(find ./epub-vol3-artifact -name "Machine-Learning-Systems-Vol3.epub" -type f 2>/dev/null | head -1)
+          [ -n "$VOL3_EPUB" ] && [ -d "./preview-site/vol3" ] && cp "$VOL3_EPUB" "./preview-site/vol3/assets/downloads/Machine-Learning-Systems-Vol3.epub" || true
+
+          VOL4_PDF=$(find ./pdf-vol4-artifact -name "Machine-Learning-Systems-Vol4.pdf" -type f 2>/dev/null | head -1)
+          [ -n "$VOL4_PDF" ] && [ -d "./preview-site/vol4" ] && cp "$VOL4_PDF" "./preview-site/vol4/assets/downloads/Machine-Learning-Systems-Vol4.pdf" || true
+
+          VOL4_EPUB=$(find ./epub-vol4-artifact -name "Machine-Learning-Systems-Vol4.epub" -type f 2>/dev/null | head -1)
+          [ -n "$VOL4_EPUB" ] && [ -d "./preview-site/vol4" ] && cp "$VOL4_EPUB" "./preview-site/vol4/assets/downloads/Machine-Learning-Systems-Vol4.epub" || true
 
       - name: 📝 Create .nojekyll file
         run: touch ./preview-site/.nojekyll
@@ -135,22 +266,111 @@ jobs:
           ls -la ./preview-site
           echo "::endgroup::"
 
-          echo "::group::Assets/Downloads Contents"
-          if [ -d "./preview-site/assets/downloads" ]; then
-            ls -la ./preview-site/assets/downloads
+          echo "::group::Vol1 Downloads"
+          if [ -d "./preview-site/vol1/assets/downloads" ]; then
+            ls -lh ./preview-site/vol1/assets/downloads
           else
-            echo "No assets/downloads directory"
+            echo "⚠️ No vol1/assets/downloads directory"
           fi
           echo "::endgroup::"
 
+          echo "::group::Vol2 Downloads"
+          if [ -d "./preview-site/vol2/assets/downloads" ]; then
+            ls -lh ./preview-site/vol2/assets/downloads
+          else
+            echo "⚠️ No vol2/assets/downloads directory"
+          fi
+          echo "::endgroup::"
+
+          echo "::group::Vol3 Downloads"
+          if [ -d "./preview-site/vol3/assets/downloads" ]; then
+            ls -lh ./preview-site/vol3/assets/downloads
+          else
+            echo "⚠️ No vol3/assets/downloads directory"
+          fi
+          echo "::endgroup::"
+
+          echo "::group::Vol4 Downloads"
+          if [ -d "./preview-site/vol4/assets/downloads" ]; then
+            ls -lh ./preview-site/vol4/assets/downloads
+          else
+            echo "⚠️ No vol4/assets/downloads directory"
+          fi
+          echo "::endgroup::"
+
+          # Sanity check: PDFs should be >1MB (a figure PDF would be <100KB)
+          for vol in vol1 vol2 vol3 vol4; do
+            PDF="./preview-site/$vol/assets/downloads/Machine-Learning-Systems-$(echo $vol | sed 's/vol/Vol/').pdf"
+            if [ -f "$PDF" ]; then
+              SIZE=$(stat -c%s "$PDF" 2>/dev/null || stat -f%z "$PDF" 2>/dev/null)
+              if [ "$SIZE" -lt 1000000 ]; then
+                echo "::error::$vol PDF is only ${SIZE} bytes — likely a figure, not the book!"
+              else
+                echo "✅ $vol PDF looks correct: $(du -h "$PDF" | cut -f1)"
+              fi
+            fi
+          done
+
       - name: ⬇️ Checkout repository (for scripts)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
+          ref: dev
           path: ./repo-scripts
           sparse-checkout: |
-            ${{ vars.BOOK_TOOLS }}/scripts/publish/modify_dev_announcement.py
-            .github/dev-landing/index.html
+            binder/tools/scripts/publish/modify_dev_announcement.py
+            .github/scripts/visual_smoke.py
+            .github/scripts/rewrite-dev-urls.sh
+            .github/scripts/flatten-vol-urls.sh
           sparse-checkout-cone-mode: false
+
+      - name: 🔧 Flatten volume URL structure
+        # Moves vol{N}/* to the site root so preview URLs are
+        # devsite/vol{N}/{chapter}/{chapter}.html (not double-nested).
+        # Must run before rewrite-dev-urls so depth calculations are correct.
+        run: |
+          for vol in vol1 vol2 vol3 vol4; do
+            if [ -d "./preview-site/$vol" ]; then
+              bash ./repo-scripts/.github/scripts/flatten-vol-urls.sh "./preview-site/$vol" "$vol"
+            fi
+          done
+
+      - name: 🔗 Rewrite URLs for dev site
+        run: |
+          for vol in vol1 vol2 vol3 vol4; do
+            if [ -d "./preview-site/$vol" ]; then
+              bash ./repo-scripts/.github/scripts/rewrite-dev-urls.sh "$vol" "./preview-site/$vol" --live-external
+            fi
+          done
+
+      - name: 🧾 Create dev release manifests
+        env:
+          BUILD_SHA: ${{ steps.run_info.outputs.head_sha }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          build_sha = os.environ["BUILD_SHA"]
+          build_date = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+          for volume in ("vol1", "vol2", "vol3", "vol4"):
+              site_dir = Path("preview-site") / volume
+              if not site_dir.is_dir():
+                  continue
+              manifest = {
+                  "buildDate": build_date,
+                  "project": f"book-{volume}-dev",
+                  "releaseHash": hashlib.sha256(build_sha.encode()).hexdigest(),
+                  "releaseId": f"dev-{build_sha[:8]}",
+                  "schemaVersion": "1",
+                  "tier": "dev",
+              }
+              (site_dir / "release-manifest.json").write_text(
+                  json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+              )
+          PY
 
       - name: 🔧 Modify announcement for dev preview
         run: |
@@ -162,11 +382,46 @@ jobs:
 
           echo "📝 Adding dev preview banner with commit info: $COMMIT_SHORT"
 
-          python3 ./repo-scripts/${{ vars.BOOK_TOOLS }}/scripts/publish/modify_dev_announcement.py \
+          python3 ./repo-scripts/binder/tools/scripts/publish/modify_dev_announcement.py \
             ./preview-site \
             --verbose \
             --commit-hash "$COMMIT_HASH" \
             --commit-short "$COMMIT_SHORT"
+
+      - name: 🎭 Install browser for book layout smoke test
+        run: |
+          pip install playwright
+          playwright install --with-deps chromium
+
+      - name: 👁️ Verify rendered book layout before deployment
+        run: |
+          SMOKE_PAGES=()
+          [ -f "./preview-site/vol1/index.html" ] && SMOKE_PAGES+=(/vol1/index.html)
+          [ -f "./preview-site/vol1/01_introduction/01_introduction.html" ] && SMOKE_PAGES+=(/vol1/01_introduction/01_introduction.html)
+          [ -f "./preview-site/vol1/08_training/08_training.html" ] && SMOKE_PAGES+=(/vol1/08_training/08_training.html)
+          [ -f "./preview-site/vol2/index.html" ] && SMOKE_PAGES+=(/vol2/index.html)
+          [ -f "./preview-site/vol3/index.html" ] && SMOKE_PAGES+=(/vol3/index.html)
+          [ -f "./preview-site/vol4/index.html" ] && SMOKE_PAGES+=(/vol4/index.html)
+
+          if [ ${#SMOKE_PAGES[@]} -eq 0 ]; then
+            echo "⚠️ No pages found in preview-site to smoke test!"
+          else
+            python3 ./repo-scripts/.github/scripts/visual_smoke.py \
+              --build-dir ./preview-site \
+              --site book-dev \
+              --pages "${SMOKE_PAGES[@]}" \
+              --scan-all-book-pages \
+              --report-dir ./book-visual-smoke-report
+          fi
+
+      - name: 📤 Upload book layout smoke report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: book-dev-visual-smoke-${{ steps.run_info.outputs.head_sha }}
+          path: ./book-visual-smoke-report
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: 🚀 Deploy to Dev Site via SSH
         env:
@@ -175,56 +430,120 @@ jobs:
           echo "🔐 Starting ssh-agent..."
           eval "$(ssh-agent -s)"
           echo "$SSH_DEPLOY_KEY" | tr -d '\r' | ssh-add - > /dev/null
-          # Add github.com to known hosts to avoid prompt
+          # Add github.com to known hosts to avoid prompt. Port 22 intermittently
+          # refuses connections from runners, so trust the 443 endpoint too and
+          # keep it available as a fallback rather than losing a whole build.
           mkdir -p ~/.ssh
-          ssh-keyscan github.com >> ~/.ssh/known_hosts
+          ssh-keyscan github.com >> ~/.ssh/known_hosts 2>/dev/null || true
+          ssh-keyscan -p 443 ssh.github.com >> ~/.ssh/known_hosts
 
           echo "🔧 Configuring git..."
           git config --global user.email "actions@github.com"
           git config --global user.name "GitHub Actions"
 
           echo "🔄 Cloning target repository (${{ vars.DEV_REPO }})..."
-          git clone --depth=1 ${{ vars.DEV_REPO_URL }} target-repo
+          clone_target() {
+            git clone --depth=1 "${{ vars.DEV_REPO_URL }}" target-repo
+          }
+          cloned=false
+          for attempt in 1 2 3; do
+            if clone_target; then
+              cloned=true
+              break
+            fi
+            rm -rf target-repo
+            echo "⚠️  Clone attempt ${attempt} failed."
+            if [ "$attempt" -eq 2 ]; then
+              echo "🔁 Falling back to ssh.github.com:443 for the final attempt."
+              printf 'Host github.com\n  Hostname ssh.github.com\n  Port 443\n  User git\n' >> ~/.ssh/config
+            fi
+            sleep $((attempt * 10))
+          done
+          if [ "$cloned" != true ]; then
+            echo "❌ Could not reach the dev site repository over SSH after 3 attempts."
+            exit 1
+          fi
 
           echo "🔄 Entering target repository..."
           cd target-repo
 
-          echo "🧹 Cleaning /${{ vars.DEV_BOOK_PATH }}/ subdirectory only (preserving /${{ vars.DEV_TINYTORCH_PATH }}/ and landing page)..."
-          # Only remove book subdirectory, preserve other content
-          rm -rf ${{ vars.DEV_BOOK_PATH }}
-          mkdir -p ${{ vars.DEV_BOOK_PATH }}
+          # Also clean up the legacy /book/ wrapper from the previous nested layout.
+          # Keeping it would leave zombie content at harvard-edge.github.io/cs249r_book_dev/book/.
+          rm -rf book
 
-          echo "🚚 Copying book content to /${{ vars.DEV_BOOK_PATH }}/ subdirectory..."
-          cp -r "${{ github.workspace }}/preview-site/." ${{ vars.DEV_BOOK_PATH }}/
+          VOL1_PATH="${{ vars.VOL1_DEPLOY_PATH }}"
+          VOL1_PATH="${VOL1_PATH:-vol1}"
+          VOL2_PATH="${{ vars.VOL2_DEPLOY_PATH }}"
+          VOL2_PATH="${VOL2_PATH:-vol2}"
+          VOL3_PATH="${{ vars.VOL3_DEPLOY_PATH }}"
+          VOL3_PATH="${VOL3_PATH:-vol3}"
+          VOL4_PATH="${{ vars.VOL4_DEPLOY_PATH }}"
+          VOL4_PATH="${VOL4_PATH:-vol4}"
 
-          echo "📄 Deploying landing page to root..."
-          # Copy landing page (preserves tinytorch/ if it exists)
-          cp "${{ github.workspace }}/repo-scripts/.github/dev-landing/index.html" index.html
+          DEPLOYED_VOLS=()
+
+          deploy_volume() {
+            local vol_id="$1"
+            local target_path="$2"
+            local src_dir="${{ github.workspace }}/preview-site/${vol_id}"
+
+            if [ -d "$src_dir" ] && [ -n "$(ls -A "$src_dir" 2>/dev/null)" ]; then
+              echo "🚚 Deploying ${vol_id} to /${target_path}/..."
+              rm -rf "$target_path"
+              mkdir -p "$target_path"
+              cp -r "$src_dir/." "$target_path/"
+
+              if [ ! -f "$target_path/index.html" ]; then
+                echo "❌ CRITICAL: $target_path/index.html is missing after copy. Aborting deployment."
+                exit 1
+              fi
+              DEPLOYED_VOLS+=("$target_path")
+              echo "✅ ${vol_id} deployed to /${target_path}/"
+            else
+              echo "ℹ️ ${vol_id} not built in this preview; preserving existing /${target_path}/ in target repo"
+            fi
+          }
+
+          deploy_volume "vol1" "$VOL1_PATH"
+          deploy_volume "vol2" "$VOL2_PATH"
+          deploy_volume "vol3" "$VOL3_PATH"
+          deploy_volume "vol4" "$VOL4_PATH"
+
           touch .nojekyll
 
-          echo "🔍 Validating deployment content..."
-          if [ ! -f "${{ vars.DEV_BOOK_PATH }}/index.html" ]; then
-            echo "❌ CRITICAL: ${{ vars.DEV_BOOK_PATH }}/index.html is missing after copy. Aborting deployment."
+          if [ ${#DEPLOYED_VOLS[@]} -eq 0 ]; then
+            echo "❌ CRITICAL: No volumes were deployed. Aborting deployment."
             exit 1
           fi
 
-          if [ ! -f "index.html" ]; then
-            echo "❌ CRITICAL: Landing page index.html is missing. Aborting deployment."
-            exit 1
-          fi
-
+          echo "🔍 Validated deployment content for: ${DEPLOYED_VOLS[*]}"
           echo "📦 Repository structure:"
           ls -la
-          echo ""
-          echo "📦 /${{ vars.DEV_BOOK_PATH }}/ contents:"
-          ls -la ${{ vars.DEV_BOOK_PATH }}/ | head -10
+          for target_path in "${DEPLOYED_VOLS[@]}"; do
+            echo ""
+            echo "📦 /$target_path/ contents:"
+            ls -la "$target_path/" | head -10
+          done
 
           echo "📦 Committing and pushing changes..."
           git add .
-          git commit -m "🚀 Deploy book dev preview to /${{ vars.DEV_BOOK_PATH }}/ from ${{ steps.run_info.outputs.head_sha }}" --allow-empty || echo "🟡 Nothing to commit"
-          git push origin main
+          git commit -m "🚀 Deploy book dev preview (${DEPLOYED_VOLS[*]}) from ${{ steps.run_info.outputs.head_sha }}" --allow-empty || echo "🟡 Nothing to commit"
+
+          # Retry push with rebase to handle concurrent deploys
+          for i in 1 2 3; do
+            if git push origin main 2>/dev/null; then
+              echo "✅ Push succeeded on attempt $i"
+              break
+            fi
+            echo "⚠️ Push failed (attempt $i/3), pulling with rebase..."
+            git pull --rebase origin main || true
+          done
 
           # DEV_REPO contains org/repo format, extract just repo name for GitHub Pages URL
           REPO_NAME="${{ vars.DEV_REPO }}"
           REPO_NAME="${REPO_NAME##*/}"
-          echo "✅ Book deployed to: https://harvard-edge.github.io/${REPO_NAME}/${{ vars.DEV_BOOK_PATH }}/"
+          echo "✅ Volumes deployed to:"
+          for target_path in "${DEPLOYED_VOLS[@]}"; do
+            echo "   https://harvard-edge.github.io/${REPO_NAME}/$target_path/"
+          done
+

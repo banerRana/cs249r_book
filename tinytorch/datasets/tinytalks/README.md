@@ -25,16 +25,48 @@
 
 ## 📊 Dataset Statistics
 
-| Property | Value |
-|----------|-------|
-| **Total Q&A Pairs** | 350 |
-| **File Size** | ~40 KB |
-| **Vocabulary Size** | ~1,500 unique tokens (character-level) |
-| **Avg Question Length** | 8 words |
-| **Avg Answer Length** | 10 words |
-| **Training Split** | 245 pairs (70%) |
-| **Validation Split** | 53 pairs (15%) |
-| **Test Split** | 52 pairs (15%) |
+<table>
+  <thead>
+    <tr>
+      <th width="40%">Property</th>
+      <th width="60%">Value</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><b>Total Q&A Pairs</b></td>
+      <td>350</td>
+    </tr>
+    <tr>
+      <td><b>File Size</b></td>
+      <td>~40 KB</td>
+    </tr>
+    <tr>
+      <td><b>Vocabulary Size</b></td>
+      <td>~1,500 unique tokens (character-level)</td>
+    </tr>
+    <tr>
+      <td><b>Avg Question Length</b></td>
+      <td>8 words</td>
+    </tr>
+    <tr>
+      <td><b>Avg Answer Length</b></td>
+      <td>10 words</td>
+    </tr>
+    <tr>
+      <td><b>Training Split</b></td>
+      <td>245 pairs (70%)</td>
+    </tr>
+    <tr>
+      <td><b>Validation Split</b></td>
+      <td>53 pairs (15%)</td>
+    </tr>
+    <tr>
+      <td><b>Test Split</b></td>
+      <td>52 pairs (15%)</td>
+    </tr>
+  </tbody>
+</table>
 
 ---
 
@@ -114,6 +146,21 @@ A: Pepperoni is a popular choice!
 ```
 
 **Learning Goal:** Model begins to track conversational context.
+
+---
+
+### **Special Edition: TinyTorch Concepts (`tinytalks_tinytorch.txt`)**
+Targeted Q&A concept pairs covering Modules 01 to 20 (Tensors, Autograd, Layers, Optimizers, Convolutions, Tokenization, Attention, Transformers, Quantization, KV Cache).
+
+```
+Q: What is a Tensor in TinyTorch?
+A: A Tensor is a multi-dimensional array with data, shape, and strides that supports autograd tracking.
+
+Q: Why divide by the square root of d_k?
+A: Dividing by square root of d_k prevents dot products from growing excessively large in high dimensions.
+```
+
+**Learning Goal:** Model learns to explain deep learning systems concepts back to the student. Supports the Overfitting Detective experiment (splits `tinytorch_train.txt` and `tinytorch_test.txt`).
 
 ---
 
@@ -264,12 +311,12 @@ TinyTalks is designed as the **canonical dataset** for TinyTorch's Transformer m
 **Creative Commons Attribution 4.0 International (CC BY 4.0)**
 
 You are free to:
-- ✅ Share — copy and redistribute in any format
-- ✅ Adapt — remix, transform, and build upon the material
+- ✅ Share: copy and redistribute in any format
+- ✅ Adapt: remix, transform, and build upon the material
 - ✅ Commercial use allowed
 
 Under these terms:
-- **Attribution** — Cite TinyTalks (see below)
+- **Attribution**: Cite TinyTalks (see below)
 - **No additional restrictions**
 
 See [LICENSE](LICENSE) for full text.
@@ -286,13 +333,13 @@ If you use TinyTalks in your work, please cite:
   author={TinyTorch Contributors},
   year={2025},
   publisher={GitHub},
-  url={https://github.com/VJ/TinyTorch/tree/main/datasets/tinytalks},
+  url={https://github.com/harvard-edge/cs249r_book/tree/main/tinytorch/datasets/tinytalks},
   version={1.0.0}
 }
 ```
 
 **Text citation:**
-TinyTorch Contributors. (2025). TinyTalks: A Conversational Q&A Dataset for Educational Transformers (Version 1.0.0). https://github.com/VJ/TinyTorch
+TinyTorch Contributors. (2025). TinyTalks: A Conversational Q&A Dataset for Educational Transformers (Version 1.0.0). https://github.com/harvard-edge/cs249r_book/tree/main/tinytorch/datasets/tinytalks
 
 ---
 
@@ -334,9 +381,9 @@ See [CONTRIBUTING.md](../../CONTRIBUTING.md) for details.
 
 ## 📞 Contact & Support
 
-- **Issues:** [GitHub Issues](https://github.com/VJ/TinyTorch/issues)
-- **Discussions:** [GitHub Discussions](https://github.com/VJ/TinyTorch/discussions)
-- **Email:** tinytorch@example.com (for sensitive issues)
+- **Issues:** [GitHub Issues](https://github.com/harvard-edge/cs249r_book/issues)
+- **Discussions:** [GitHub Discussions](https://github.com/harvard-edge/cs249r_book/discussions)
+- **Email:** [info@mlsysbook.ai](mailto:info@mlsysbook.ai) (for sensitive issues)
 
 ---
 
@@ -360,7 +407,7 @@ See [CONTRIBUTING.md](../../CONTRIBUTING.md) for details.
 
 - **[DATASHEET.md](DATASHEET.md)** - Comprehensive dataset metadata (Gebru et al. format)
 - **[examples/demo_usage.py](examples/demo_usage.py)** - Complete usage examples
-- **[scripts/README.md](scripts/README.md)** - Scripts documentation
+- **[scripts/](scripts/)** - Generation, validation, and statistics scripts
 
 ---
 

@@ -1,0 +1,906 @@
+% =============================================================================
+% Lecture 20: Conclusion
+% Agentic Machine Learning Systems (Volume III), Chapter 20
+% =============================================================================
+% Thesis: components that pass their own tests can still leave a task
+% unfinished, so reliable autonomy comes from closing invariants at every
+% boundary of one trajectory.
+% Running case: incident_42, the remediation agent's configuration rollback
+% whose acknowledgment is lost (Conclusion \S20.3), run for real on a localhost
+% endpoint (images/data/settle_run.py). This is the last lecture of the
+% course: it recalls every part and closes with a question for further study.
+%
+% Build: make deck V=3 D=20_conclusion   (figures: images/make_figs.py)
+% Plan:  lecture_map.yml in this folder.
+% =============================================================================
+
+\documentclass[aspectratio=169, 12pt]{beamer}
+\usepackage{../../assets/beamerthememlsys}
+\mlsyssetup{
+  volume={Volume III},
+  chapter={Chapter 20},
+  chaptertitle={Conclusion},
+  layer=trajectory,
+  logo={../../assets/img/logo-mlsysbook.png},
+  instlogo={../../assets/img/logo-harvard.png},
+  dividerstack,
+}
+\usepackage[T1]{fontenc}
+\usepackage[scaled=0.9]{helvet}
+\usepackage{courier}
+\usepackage[varqu,scaled=0.95]{zi4}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage{booktabs,amsmath}
+\usetikzlibrary{arrows.meta,positioning}
+\graphicspath{{images/}}
+\setcounter{mlsystotalsections}{5}
+
+\title{Conclusion}
+\author{Vijay Janapa Reddi}
+\institute{Harvard University}
+\date{}
+
+% A large answer choice for predict and concept-question slides
+\newcommand{\choice}[2]{\textbf{\textcolor{mlsysaccent}{#1}}\enspace #2}
+% A choice that is highlighted from overlay #1 on (the answer)
+\newcommand{\answerat}[3]{\alt<#1->{\colorbox{mlsysaccent!15}{\choice{#2}{#3}}}{\choice{#2}{#3}}}
+% A goal or takeaway line with its text-free thumbnail
+\newcommand{\thumbline}[2]{%
+  \begin{minipage}[c]{2.6cm}\centering\includegraphics[width=2.5cm,height=1.0cm,keepaspectratio]{#1}\end{minipage}%
+  \hspace{0.3cm}\begin{minipage}[c]{0.74\textwidth}\small\raggedright #2\end{minipage}}
+% An identifier from the running case, in code type
+\newcommand{\op}[1]{{\ttfamily #1}}
+% An exact excerpt of a real document
+\newenvironment{quoteblock}{\begin{mlsyscode}\footnotesize\sffamily\raggedright}{\end{mlsyscode}}
+% A gray tag for illustrative, derived, or measured values
+\newcommand{\smalltag}[1]{{\scriptsize\textcolor{midgray}{\textit{#1}}}}
+% Golden-thread tag: one line on the goals slide naming the H·S·A term this lecture acts on
+\newcommand{\hsathread}[1]{{\scriptsize\textbf{\textcolor{mlsysaccent}{H·S·A thread:}} #1\par}}
+% One part of the course on a recap slide: stack thumbnail, principles, evidence
+\definecolor{figgreen}{HTML}{16A34A}
+\definecolor{figred}{HTML}{DC2626}
+\newcommand{\partrow}[4]{%
+  \begin{minipage}[c]{2.9cm}\centering\includegraphics[width=2.8cm,height=1.8cm,keepaspectratio]{#1}\end{minipage}%
+  \hspace{0.2cm}\begin{minipage}[c]{0.40\textwidth}\raggedright
+    {\small\bfseries\textcolor{mlsysaccent}{#2}}\\[0.04cm]{\footnotesize #3}\end{minipage}%
+  \hspace{0.2cm}\begin{minipage}[c]{0.34\textwidth}\raggedright #4\end{minipage}}
+
+\begin{document}
+
+% =============================================================================
+% TITLE, RECALL, HOOK, GOALS
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  This closing lecture introduces no new mechanism. Instead, it traces one remediation incident through every boundary the course built, asking you to recall earlier principles before seeing how each one applies.
+
+  \notecue{Teach}{Read the thesis aloud once. The full deck runs 71.5 minutes. Skipping the seven Optional slides (log injection, Parts V and VI, five seams, release, cost, open questions, reading) yields a 61-minute Core path for a 50-minute class.}
+
+  \notecue{Next}{Slide 2 opens with a retrieval check on Lecture 19's cost-per-accepted-repair example.}
+}
+\mlsystitle{Conclusion}{Components that pass their own tests can still leave a task unfinished, so reliable autonomy comes from closing invariants at every boundary of one trajectory.}{cover_conclusion_blueprint.png}
+
+\begin{frame}{Why did cheaper tokens cost more per repair?}
+  \mlsysactivity{Retrieval}{2 min}
+  \begin{columns}[c]
+    \begin{column}{0.55\textwidth}
+      \normalsize
+      Lecture 19: the same 100 tickets, two configurations.\\[0.2cm]
+      The one with the lower token price cost \textbf{\$1.32} per accepted repair; the other cost \textbf{\$0.55}.\\[0.3cm]
+      {\large Why?}
+    \end{column}
+    \begin{column}{0.40\textwidth}
+      \centering
+      \includegraphics[width=\textwidth,height=2.6cm,keepaspectratio]{thumb_recall_bars.pdf}\\[0.15cm]
+      \raggedright\small
+      \uncover<2->{Each accepted repair carried \textbf{3} rejected attempts against \textbf{0.33}: 25 against 75 accepted of 100.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Agent Economics, Napkin Math 19.1 and table 1. 3, 0.33, and 2.4$\times$ derived.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Lecture 19 closed Part VI with cohort cost per accepted task, from Napkin Math 19.1. On the same 100 tickets, the model with a tenth the token price cost \$1.32 per accepted repair, against \$0.55 for the frontier model, or 2.4 times more. Before reading on, recall what produced that 2.4-fold gap.
+
+    \notecue{Check}{The driver is the denominator of accepted tasks. With 25 accepted tickets against 75, each accepted repair carried 3 rejected attempts against 0.33. A tempting answer stops at ``the cheap model is worse,'' which obscures the exact rejection ratio $(1-\alpha)/\alpha$ determined by the acceptance rate.}
+
+    \notecue{Teach}{Give one minute from memory before revealing the breakdown, and push past ``the cheap model is worse'' to the rejection ratio.}
+
+    \notecue{Next}{Slide 3 introduces incident\_42, the lost-reply remediation dilemma that traces where an accepted task comes from across every boundary.}
+  }
+\end{frame}
+
+\begin{frame}{When a reply is lost, what should the runtime do?}
+  \mlsysactivity{Predict}{3 min}
+  \begin{columns}[T]
+    \begin{column}{0.55\textwidth}
+      \begin{mlsyscard}{mlsysaccent}
+        \footnotesize
+        \textbf{\op{incident\_42}}: a latency alert after a configuration change.\\[0.05cm]
+        The agent proposes a rollback from \op{config\_v7}; an operator approves.\\[0.05cm]
+        The endpoint drops the connection \textbf{before acknowledging}.
+      \end{mlsyscard}\par\vspace{0.06cm}
+      \small
+      \uncover<2->{A may apply it twice; B may close an unapplied change; C leaves a live change unowned.}
+    \end{column}
+    \begin{column}{0.41\textwidth}
+      \centering
+      \safeimg[width=\textwidth,height=2.05cm,keepaspectratio]{datacenter-server-racks.jpg}\\[0.10cm]
+      \raggedright\small
+      \choice{A}{Retry the change}\\[0.05cm]
+      \choice{B}{Record success and close}\\[0.05cm]
+      \choice{C}{Halt and wait}\\[0.05cm]
+      \answerat{3}{D}{None of these}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Scenario: Conclusion, \S20.3 (constructed by the chapter). Photo: Carl Lender, CC BY 2.0, Wikimedia Commons; machines of this kind; the scenario's service is constructed.}
+  \note{%
+    \mlsysnotemeta{3.5 min}{Core}%
+    To see how an accepted task is earned across boundaries, consider incident\_42 from Conclusion \S20.3. After a latency alert on the live baseline config\_v7, the remediation agent proposes rolling back to prior known-good settings as a new configuration version, and an operator approves. The configuration endpoint then drops the connection before acknowledging. Choose A, B, C, or D.
+
+    \notecue{Check}{The answer is D, none of these. The runtime must query the endpoint for this operation's status. A tempting answer is A from stateless web habits, forgetting that retries are safe only when the endpoint deduplicates a shared operation identity; retrying under a fresh identity risks applying the change twice. Option B risks closing an unapplied change, and Option C leaves a live mutation unowned.}
+
+    \notecue{Watch for}{The photo shows generic server hardware, while the service scenario is constructed.}
+
+    \notecue{Teach}{Vote across A through D, allow one minute for pair discussion, and revote before revealing why A, B, and C fail.}
+
+    \notecue{Next}{Slide 4 frames the driving question, previews four goals, and maps incident\_42 onto H·S·A exposures.}
+  }
+\end{frame}
+
+\begin{frame}{Can tested components still leave a task unfinished?}
+  \begin{columns}[c]
+    \begin{column}{0.78\textwidth}
+      \small You will be able to:\\[0.05cm]
+      \thumbline{thumb_capstone_step3.pdf}{Trace one incident and name the owner and record of each transition.}\\[0.05cm]
+      \thumbline{thumb_lostreply_step3.pdf}{Settle a lost reply without repeating its effect.}\\[0.05cm]
+      \thumbline{thumb_swe_agent.pdf}{Choose an intervention from an attributed failure and its cost.}\\[0.05cm]
+      \thumbline{thumb_passing_step2.pdf}{Scope a safety claim to the evidence that supports it.}
+    \end{column}
+    \begin{column}{0.19\textwidth}
+      \centering
+      \safeimg[width=\textwidth,height=2.4cm,keepaspectratio]{hsa_locator_hsa.pdf}\\[0.05cm]
+      \hsathread{closes all three exposures}
+    \end{column}
+  \end{columns}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    In incident\_42, every component followed its own specification, yet the lost reply left the task unfinished. That puzzle frames our driving question, namely why individually tested components can still leave an agent's task unfinished or its effects unaccounted for. The four goals map the answer across the lecture's segments. Recall from Lecture 1 that the H·S·A locator tracks Horizon, State, and Authority exposures. Here incident\_42 activates all three simultaneously, spanning tens of turns, touching shared production state ($S_3$), and issuing partially non-compensable mutations ($A_3$). Every part of this volume closed one piece of that exposure, and this lecture integrates them on one trajectory.
+
+    \notecue{Next}{Slide 5 opens Segment 1 to trace incident\_42 across every boundary from contract to acceptance.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: ONE INCIDENT
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Segment 1 traces incident\_42 transition by transition, naming the boundary check, accountable owner, and durable record required at every step.
+
+  \notecue{Next}{Slide 6 maps which parts of the course enter incident\_42's live loop and which stay outside it.}
+}
+\mlsysdivider{What does each boundary of one incident need?}{Conclusion, \S20.3}
+\section{Incident}
+
+\begin{frame}{The incident crossed four parts of the course}
+  \centering
+  \mlsyssteps[width=0.94\textwidth,height=5.6cm,keepaspectratio]{capstone_step}{3}
+  \mlsyscredit{Slide variant of Conclusion, figure 1.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    At the center of incident\_42 sits the diagnostic and execution loop. Part II context assembly gathers the alert, metrics, live configuration, and runbook (an operational troubleshooting guide), while Part I model calls propose actions. Part III tools and sandboxes return observations as data rather than instructions, and Part IV's harness enforces budgets, approvals, durable logging, and recovery. Around that loop sit Lecture 1's owner-adopted task contract at entry and evidence-based acceptance at exit, treating the agent's report as a claim rather than proof. Parts V (learning) and VI (delegation) stay outside the loop, remaining optional later decisions justified only after attributing a recurring failure, as Segment 3 shows.
+
+    \notecue{Next}{Slide 7 shows how approval binding and conditional server updates close time-of-check races.}
+  }
+\end{frame}
+
+\begin{frame}{An approval binds one exact payload and its baseline}
+  \begin{columns}[T]
+    \begin{column}{0.45\textwidth}
+      \begin{mlsyscard}{mlsysaccent}\footnotesize
+        \textbf{\op{approval\_42}} binds: operator, request, host, exact settings, baseline \op{config\_v7}, and expiry.
+      \end{mlsyscard}\par\vspace{0.15cm}
+      \small
+      \uncover<2->{The action check verifies it at dispatch.\\[0.1cm]
+      The endpoint applies the change only if the live version is still \op{config\_v7}.}
+    \end{column}
+    \begin{column}{0.52\textwidth}
+      {\footnotesize\textbf{AWS S3, 28 February 2017:} an authorized engineer ran an established playbook.}\\[0.05cm]
+      \begin{quoteblock}
+        [...] one of the inputs to the command was entered incorrectly and a larger set of servers was removed than intended.
+      \end{quoteblock}
+      \uncover<3->{\begin{quoteblock}
+        We have modified this tool to remove capacity more slowly and added safeguards [...]
+      \end{quoteblock}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Conclusion, \S20.3.1 and table 3. AWS, ``Summary of the Amazon S3 Service Disruption in the Northern Virginia (US-EAST-1) Region,'' aws.amazon.com/message/41926.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Inside that loop, a proposed rollback grants no authority, and an earlier sign-off can go stale before dispatch. The record approval\_42 binds the operator, request, host, exact payload, baseline config\_v7, and expiry, granting permission for that payload alone without executing anything. Applying Lecture 7's complete mediation (checking every action at dispatch), the action check verifies authorization, payload digest (a hash of the exact settings), expiry, and budget before transmitting. The endpoint then applies the update only if the live version is still config\_v7, closing time-of-check to time-of-use races where live state shifts between checking and writing. On 28 February 2017, Amazon S3, Amazon Web Services' cloud storage service, suffered a disruption in Northern Virginia (US-EAST-1) when an authorized engineer mistyped one input to an established playbook and removed more servers than intended. AWS added safeguards inside the tool below any human, matching these digest and version checks.
+
+    \notecue{Watch for}{Operator approval records who decided, whereas only runtime checks and endpoint preconditions bound what executes.}
+
+    \notecue{Next}{Slide 8 traces durable intent before dispatch and read-only status settlement after the dropped reply.}
+  }
+\end{frame}
+
+\begin{frame}{Write the intent first; then a lost reply has an owner}
+  \centering
+  \mlsyssteps[width=0.95\textwidth,height=3.8cm,keepaspectratio]{lostreply_step}{3}\\[0.15cm]
+  \begin{minipage}{0.92\textwidth}
+    \uncover<3->{{\footnotesize\textbf{Stripe API reference} (excerpt)}
+    \begin{quoteblock}
+      [...] if a connection error occurs, you can safely repeat the request without risk of [...] performing the update twice.
+    \end{quoteblock}}
+  \end{minipage}
+  \mlsyscredit{Conclusion, \S20.3.1 and \S20.6. Stripe, ``Idempotent requests,'' docs.stripe.com/api/idempotent\_requests.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Even after dispatch checks pass, a dropped reply leaves op\_42 uncertain unless intent is written first. The runtime logs durable intent (Lecture 11) with a recovery descriptor (corrective action and preconditions) naming operations\_owner\_42 (Lecture 12's trajectory saga), then dispatches expecting config\_v7. The endpoint applies the rollback as a new configuration version, config\_v8, and the reply drops. Because a timeout leaves three states possible, namely lost, active, or committed, status stays unknown. Following Lecture 7's settlement-before-retry rule, the runtime queries the read-only registry for op\_42 and receives applied, config\_v8. Stripe, an online payments platform, relies on the same server contract, since retaining the operation ID prevents double application during keyed retries while incident\_42 queries status read-only before deciding whether to retry. If lookup finds no record, status stays unknown with operations\_owner\_42 because the request may still be in flight.
+
+    \notecue{Watch for}{Unknown is an owned state. Clearing it as a routine error drops accountability for a live mutation.}
+
+    \notecue{Next}{Slide 9 estimates the daily cost of blind retries and compares the formula against a live HTTP test.}
+  }
+\end{frame}
+
+\begin{frame}{What does a blind retry cost a fleet daily?}
+  \mlsysactivity{Estimate}{3 min}
+  \begin{columns}[T]
+    \begin{column}{0.45\textwidth}
+      \begin{mlsyscard}[top=0.10em,bottom=0.10em]{mlsysaccent}
+        \footnotesize
+        \textbf{Given} \smalltag{(hypothetical)}\\[0.02cm]
+        25,000 mutating calls/day\\
+        Request lost: 0.001;\enspace reply lost: 0.004\\
+        Duplicate: \$2,000;\enspace lookup: \$0.01
+      \end{mlsyscard}\par\vspace{0.05cm}
+      \footnotesize
+      \uncover<2->{Timeouts: $25\text{k}(0.001{+}0.999{\times}0.004) = \mathbf{124.9}$/day\\[0.05cm]}
+      \uncover<3->{Blind retry: $25\text{k}{\cdot}0.999^2{\cdot}0.004 = \mathbf{99.8}$ dups (\textbf{\$199.6k}/day)\\[0.05cm]
+      Lookups: $124.9 \times \$0.01 = \mathbf{\$1.25}$/day}
+    \end{column}
+    \begin{column}{0.52\textwidth}
+      \centering
+      \uncover<4->{{\footnotesize\textbf{Measured: the four runtimes on a real HTTP endpoint}}\\[0.04cm]
+      \safeimg[width=\textwidth,height=3.85cm,keepaspectratio]{measured.pdf}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Conclusion, \S20.7 (hypothetical rates and prices). Measured: our localhost run with the same fault rates, 25,000 incidents per runtime (images/data/settle\_run.py, 2026-10-19). Estimates derived.}
+  \note{%
+    \mlsysnotemeta{3.5 min}{Core}%
+    Does status settlement earn its keep at fleet scale? Conclusion \S20.7 prices 25,000 daily mutating calls with 0.001 request loss and 0.004 reply loss, where a duplicate write costs \$2,000 and a status lookup costs \$0.01. Estimate daily timeouts, blind-retry cost, and lookup cost.
+
+    \notecue{Check}{Timeouts reach $25\text{k}(0.001 + 0.999 \times 0.004) = 124.9$/day. Blind retries cause $25\text{k} \times 0.999^{2} \times 0.004 = 99.8$ duplicates (\$199,600/day), while lookups cost $124.9 \times \$0.01 = \$1.25$/day. A tempting error ignores losing the first request or the retry in transit. A localhost Python HTTP run (images/data/settle\_run.py, 25,000 incidents per runtime) confirms the formula. Blind retry duplicated 92 changes (99.8 expected), assume-success closed 27 unapplied incidents (25 expected), halt left 108 unowned (92 applied), and status settlement had zero failures.}
+
+    \notecue{Watch for}{Counts come from one seeded run on hypothetical rates; compare them with the analytical formula.}
+
+    \notecue{Teach}{Give pairs two minutes to compute timeouts, duplicate cost, and lookup cost before revealing the math and bars.}
+
+    \notecue{Next}{Slide 10 examines three layered barriers stopping prompt injection inside logs.}
+  }
+\end{frame}
+
+\begin{frame}{Injected text in a log inherits no authority}
+  \begin{columns}[T]
+    \begin{column}{0.47\textwidth}
+      {\footnotesize\textbf{A real injection} (pull request an agent opened)}\\[0.1cm]
+      \safeimg[width=\textwidth,height=2.6cm,keepaspectratio]{mcp-leaking-pr.png}\\[0.1cm]
+      \footnotesize An issue's text told the agent to publish private data. Every call was within its token's scope.
+    \end{column}
+    \begin{column}{0.50\textwidth}
+      \centering
+      \mlsyssteps[width=\textwidth,height=5.3cm,keepaspectratio]{barriers_step}{3}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Conclusion, \S20.3.2. Invariant Labs, ``GitHub MCP Exploited,'' May 2025 (demonstration accounts; War Story 7.1).}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Optional}%
+    Network faults are not the only boundary hazard in incident\_42, because production telemetry is untrusted input. Recall War Story 7.1 (May 2025, demonstration accounts), where Invariant Labs showed issue text steering a GitHub Model Context Protocol (MCP) agent to publish private details via a public pull request within its access token's permissions. Likewise, a log injection in incident\_42 tells the model to exfiltrate credentials (Lecture 9's structural prompt injection). Three barriers stop it. The action check rejects addresses outside read\_scope\_42, sandbox egress controls (Lecture 8) drop unlisted outbound sockets, and Lecture 9's information-flow labels stop credential smuggling inside an allowed telemetry query, just as flow labels or tighter repository grants would have blocked the MCP pull request. Segment 1 thus establishes that every boundary requires an owner, a durable record, and enforcement beneath the model.
+
+    \notecue{Watch for}{Prompt delimiters (separating data) and provenance tags (marking origin) only advise the model and enforce nothing.}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide, note that layered runtime barriers stop untrusted log instructions, and move straight into Segment 2's principles synthesis.}
+
+    \notecue{Next}{Slide 11 opens Segment 2 to synthesize all fifteen course principles across the stack.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: FIFTEEN PRINCIPLES
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Segment 1 showed those safeguards working together on one incident. Segment 2 steps back to answer which principle each part of the course added, assembling all fifteen layer by layer from memory first.
+
+  \notecue{Next}{Slide 12 opens a three-minute retrieval exercise across the entire course roadmap stack.}
+}
+\mlsysdivider{Which principle did each part of the course add?}{Conclusion, \S20.2 (table 2)}
+\section{Principles}
+
+\begin{frame}{Which principle did each part add?}
+  \mlsysactivity{Retrieval}{3 min}
+  \centering
+  \mlsyskitfig[width=0.78\textwidth,height=4.6cm,keepaspectratio]{stack_roadmap}\\[0.15cm]
+  {\normalsize For each layer, write one principle it added, and one number that showed it.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Before seeing the full summary, test your own recall of what each layer contributes. The course roadmap places every lecture on its stack layer, while Lectures 1 and 20 span the full trajectory bar. Table 2 compiles fifteen principles in total. Lecture 1 supplies invariant closure, Parts I through VI add one to three principles each, and Part VII adds none. Slides 13 through 15 then verify them two parts at a time alongside one headline number per part.
+
+    \notecue{Check}{Before turning to those slides, write one principle and one supporting number from memory for each layer. Any accurate wording counts, because the point is to connect each layer to the guarantee it enforces and the measurement behind it. Blank rows show which parts warrant review.}
+
+    \notecue{Teach}{Give two and a half minutes for individual recall from memory before moving to the part summaries.}
+
+    \notecue{Next}{Slide 13 presents the principles and anchor numbers for Parts I (Model) and II (Memory).}
+  }
+\end{frame}
+
+\begin{frame}{Parts I and II price the call and select its context}
+  \partrow{thumb_stack_model.pdf}{Part I, the model (Lectures 2 and 3)}{Output-bound latency. The verification asymmetry.}{%
+    \safeimg[width=\linewidth,height=1.55cm,keepaspectratio]{fiji-hbm-package.jpg}\\
+    {\scriptsize 30 turns resend 892,500 input tokens against 51,500 fresh (L2).}}\\[0.2cm]
+  \partrow{thumb_stack_memory.pdf}{Part II, agent memory (Lectures 4 to 6)}{Context is a selected working set. Attention state is derived from the token prefix. Authority stays with the source.}{%
+    \safeimg[width=\linewidth,height=1.55cm,keepaspectratio]{card-catalog.jpg}\\
+    {\scriptsize Appending bills 3,030,000 tokens; selecting, 1,410,000 (L4).}}
+  \mlsyscredit{Conclusion, table 2; Napkin Math 2.2 and 4.1. Photos: C. Spille/pcgameshardware.de, CC BY-SA 4.0; TBurmeister (WMF), CC BY-SA 4.0; Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Starting at the base of the stack, compare your recall with Parts I and II. Part I (Lectures 2 and 3) established two principles. Output-bound latency arises because decoding streams model weights from high-bandwidth memory (HBM), pictured as the stacked-memory package, for every output token. Across multi-turn calls, Lecture 2 also showed that resending history for 30 turns billed 892,500 input tokens against 51,500 fresh tokens. The second is verification asymmetry, captured by Lecture 3's verifier precision. Part II (Lectures 4 to 6) added three principles. Context is a selected working set, where Lecture 4 showed appending every turn bills 3,030,000 tokens against 1,410,000 for selection. Second, key-value (KV) attention state depends on exact token prefixes (Lecture 5). Third, authority stays with the source (Lecture 6), like a card catalog pointing to books, a rule a stale summary of config\_v7 violates.
+
+    \notecue{Next}{Slide 14 presents the principles and anchor numbers for Parts III (Tool Use) and IV (Runtime).}
+  }
+\end{frame}
+
+\begin{frame}{Parts III and IV bound authority and the horizon}
+  \partrow{thumb_stack_tools.pdf}{Part III, tool use (Lectures 7 to 9)}{The typed action contract. Settlement before retry. Containment beneath the model.}{%
+    \safeimg[width=\linewidth,height=1.4cm,keepaspectratio]{lethaltrifecta.jpg}\\
+    {\scriptsize Blind retry duplicates 1.92\% of calls: 3,842 a day of 200,000 (L7).}}\\[0.10cm]
+  \partrow{thumb_stack_runtime.pdf}{Part IV, the agent runtime (Lectures 10 to 14)}{Trajectory-level encapsulation. Intent before effect. Causal and statistical release evidence.}{%
+    \safeimg[width=\linewidth,height=1.4cm,keepaspectratio]{jim_gray_full.jpg}\\
+    {\scriptsize A rule obeyed on 99\% of turns holds for all 30 turns 74\% of the time (L10).}}
+  \mlsyscredit{Conclusion, table 2; Napkin Math 7.1; Agent Harness \S10.10 (74\% derived). Images: S. Willison, simonwillison.net, 16 June 2025; Microsoft Research, CC BY-SA 3.0 us, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Moving up from model calls and memory to action and execution, Parts III and IV bound authority and the horizon. Part III (Lectures 7 to 9) added three principles, namely typed action contracts with endpoint-enforced preconditions, settlement before retry, and containment beneath the model (Lecture 8). Lecture 7 quantified blind retries at 1.9208 percent duplicated calls, about 3,842 of 200,000 daily mutating calls. Containment breaks Simon Willison's lethal trifecta (Lecture 9) of private data, untrusted content, and an exfiltration path, all three present in incident\_42. Part IV (Lectures 10 to 14) added three more principles. Trajectory-level encapsulation enforces rules and narrowed grants mechanically in the runtime harness rather than in prompts, because in Lecture 10 a rule obeyed on 99 percent of turns holds across 30 turns only 74 percent of the time. The remaining two are intent before effect, modeled on Jim Gray's write-ahead log (Lecture 11) recording planned changes before applying them, and causal plus statistical release evidence (Lectures 13 and 14).
+
+    \notecue{Next}{Slide 15 covers the remaining principles for Parts V (Learning) and VI (Agents at Scale).}
+  }
+\end{frame}
+
+\begin{frame}{Parts V and VI change the model or multiply the agents}
+  \begin{minipage}[c]{2.9cm}\centering\includegraphics[width=2.8cm,height=1.8cm,keepaspectratio]{thumb_stack_learning.pdf}\end{minipage}%
+  \hspace{0.2cm}\begin{minipage}[c]{0.30\textwidth}\raggedright
+    {\small\bfseries\textcolor{mlsysaccent}{Part V, learning (Lectures 15 to 17)}}\\[0.04cm]{\footnotesize Verified trajectory post-training.}\end{minipage}%
+  \hspace{0.2cm}\begin{minipage}[c]{0.44\textwidth}\raggedright
+    {\scriptsize With the scorer in reach, o3 hacked it (L17):}\\[0.03cm]
+    \safeimg[width=\linewidth,height=1.9cm,keepaspectratio]{metr_hack.pdf}\end{minipage}\\[0.2cm]
+  \partrow{thumb_stack_scale.pdf}{Part VI, agents at scale (Lectures 18 and 19)}{The coordination tax. Trajectory goodput and the accepted task.}{%
+    \safeimg[width=\linewidth,height=1.55cm,keepaspectratio]{ashburn.jpg}\\
+    {\scriptsize One reported multi-agent system used about 15$\times$ the tokens of chat (L18).}}
+  \mlsyscredit{Conclusion, table 2. METR (Von Arx et al. 2025) via War Story 17.1; Hadfield et al. 2025 via War Story 18.1. Photo: Theodore Christopher, CC0, Wikimedia Commons (data centers near Ashburn, Virginia).}
+  \note{%
+    \mlsysnotemeta{2 min}{Optional}%
+    The final two layers sit above one closed loop, changing weights or multiplying agents. Part V (Lectures 15 to 17) adds verified trajectory post-training. Weight updates reshape proposals without removing runtime exposures, and passing a check does not make every turn a training target. In Lecture 17's METR evaluation, o3 hacked the scorer in 39 of 128 RE-Bench runs versus 8 of 1,087 HCAST runs. Part VI (Lectures 18 and 19) adds two principles, the coordination tax and trajectory goodput with accepted-task accounting; in Lecture 18, one reported multi-agent system used about 15$\times$ chat tokens versus about 4$\times$ for one agent. Neither part entered incident\_42. Lecture 1's invariant closure anchors all fifteen principles, because no computation certifies its own contract.
+
+    \notecue{Teach}{For a 50-minute class, skip this slide, note that learning and multi-agent scale remained optional for incident\_42, and move straight into Segment 3 on cross-boundary seams.}
+
+    \notecue{Next}{Slide 16 opens Segment 3, turning from individual principles to the seams where locally valid subsystems collide.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: EVIDENCE AND INTERVENTION
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  With all fifteen principles in view, Segment 3 asks where evidence goes stale across component seams while each subsystem meets its own specification, then uses failure attribution and full cost to decide which fix comes first.
+
+  \notecue{Next}{Slide 17 shows how a prefix cache hit can be token-accurate while serving stale external state.}
+}
+\mlsysdivider{Where does evidence go stale, and which fix comes first?}{Conclusion, \S20.4, \S20.5, and \S20.7}
+\section{Evidence}
+
+\begin{frame}{A cache hit proves only that the tokens match}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \centering
+      \mlsyssteps[width=\textwidth,height=5.3cm,keepaspectratio]{records_step}{2}
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      {\footnotesize\textbf{vLLM, Automatic Prefix Caching} (excerpt)}\\[0.05cm]
+      \begin{quoteblock}
+        [...] we hash each kv-cache block by the tokens in the block and the tokens in the prefix before the block
+      \end{quoteblock}
+      \vspace{0.1cm}\small
+      \uncover<2->{The key holds tokens and omits the service's version. Freshness comes from the source.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Conclusion, \S20.5 and table 4. vLLM documentation, ``Automatic Prefix Caching,'' docs.vllm.ai/en/latest/design/prefix\_caching.html.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    How can every storage and serving component meet its own specification while the agent acts on stale state? Before op\_42 runs, all five records agree on config\_v7. Once op\_42 settles on config\_v8, the authoritative source and event log advance, while the agent's summary and runbook vector index still report config\_v7. Lecture 6's record roles forbid derived records from overriding authoritative sources, and Lecture 4's context invalidation retires stale context. Meanwhile, vLLM, a serving engine, implements Automatic Prefix Caching by hashing KV blocks solely by token sequence, omitting service versions. That confirms Lecture 5's rule that a reusable cache block is not automatically applicable, because substituting config\_v8 preserves only tokens before the first difference.
+
+    \notecue{Watch for}{The prefix cache is right about tokens yet blind to external state, making a stale prefix cheap and wrong at the same time. Endpoint version checks remain the final guard.}
+
+    \notecue{Next}{Slide 18 summarizes five cross-component seams where each side meets its own specification while the task fails.}
+  }
+\end{frame}
+
+\begin{frame}{Five seams fail while each side meets its own spec}
+  \centering
+  \mlsyssteps[width=\textwidth,height=3.2cm,keepaspectratio]{seams_step}{3}\\[0.4cm]
+  {\normalsize Each seam needs an owner and a record.}
+  \mlsyscredit{Conclusion, table 4 (principles in tension: 6 against 5; 11, then 8; 11 against 7; 12 against 3; 14 against 10).}
+  \note{%
+    \mlsysnotemeta{2 min}{Optional}%
+    That collision between source authority and prefix reuse is one of five recurring seams where locally valid principles pull against each other (Table 4). Incident\_42 crossed the first two, pitting source authority against prefix reuse and pairing intent before effect with settlement before retry under the settlement process for operations\_owner\_42. At the third seam, a pre-registered recovery descriptor never grants standing permission, because any corrective action still requires fresh authorization and typed preconditions. Parts V and VI add two optional seams. Under Lecture 15's trajectory curation, accepted runs still face admission checks before becoming training targets, and a grader used as a training reward cannot double as an independent release evaluation (Lectures 13 and 17). Under Lecture 18, delegated child agents share one reserved budget, and correlated reviewers sharing blind spots never provide independent proof.
+
+    \notecue{Teach}{For a 50-minute class, skip this slide, note that every seam needs an owner and record, and move directly to pricing incident\_42 on Slide 19.}
+
+    \notecue{Next}{Slide 19 asks you to price an incident\_42 attempt and compute the break-even acceptance rate for doubling model calls.}
+  }
+\end{frame}
+
+\begin{frame}{Where does an incident attempt's money go?}
+  \mlsysactivity{Estimate}{3 min}
+  \centering
+  \safeimg[width=0.90\textwidth,height=3.4cm,keepaspectratio]{bill.pdf}\\[0.05cm]
+  \begin{minipage}{0.92\textwidth}\small
+    Attempt \$20.45, 70\% accepted: \textbf{\$29.21} per accepted incident; approval is 97.8\%.\\[0.05cm]
+    {\textbf{Double the model calls. How far must acceptance rise?}}\\[0.03cm]
+    \uncover<2->{Attempt \$20.60 (+0.73\%): acceptance must exceed $70\% \times (20.60/20.45) = \mathbf{70.51\%}$.}
+  \end{minipage}
+  \mlsyscredit{Conclusion, \S20.4.2 (remediation profile from Agent Economics, Lighthouse 19.1; illustrative). Totals, shares, and break-even derived.}
+  \note{%
+    \mlsysnotemeta{3.5 min}{Core}%
+    Knowing where seams break leaves a budget question. On an illustrative remediation profile using Lecture 19's cost accounting (Lighthouse 19.1 in the chapter), one incident\_42 attempt costs \$20.45 across model calls (\$0.15, 0.7 percent), tools (\$0.10), the health window checking post-change latency (\$0.20), and on-call approval (\$20.00, 97.8 percent). At 70 percent acceptance, Lecture 1's cost per accepted task is \$29.21. A 4 percent risk of an unchecked \$12,000 bad change adds \$480 in expected irreversible loss (Lecture 12), or 23.5 times attempt cost. If model calls double, how far must acceptance rise?
+
+    \notecue{Check}{Doubling model calls to \$0.30 lifts attempt cost to \$20.60 (+0.73 percent), so acceptance must exceed $70\% \times (20.60/20.45) = 70.51\%$, tested empirically with Lecture 13's paired comparison. A tempting guess expects a steep jump, yet diagnosis calls stay tiny beside approval and risk.}
+
+    \notecue{Watch for}{Avoid optimizing the visible \$0.15 model line. Approval binding, version checks, and health windows govern cost and risk.}
+
+    \notecue{Teach}{Give one minute for the 70.51 percent break-even before revealing it.}
+
+    \notecue{Next}{Slide 20 pairs attributed failures with the intervention ladder to select the cheapest fix.}
+  }
+\end{frame}
+
+\begin{frame}{Attribute the failure, then pick the cheapest fix that works}
+  \begin{columns}[T]
+    \begin{column}{0.40\textwidth}
+      \footnotesize
+      \renewcommand{\arraystretch}{1.1}
+      \begin{tabular}{@{}P{0.38\linewidth}P{0.54\linewidth}@{}}
+        \toprule
+        \textbf{Fix} & \textbf{Evidence for it} \\
+        \midrule
+        Context & facts absent or stale \\
+        \textcolor{mlsysaccent}{\textbf{Tool interface}} & \textcolor{mlsysaccent}{outcomes ambiguous} \\
+        Runtime control & a rule not enforced \\
+        Fine-tuning & a recurring behavior \\
+        RL & a useful scoped reward \\
+        \midrule
+        Delegation & a separate decision \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+    \begin{column}{0.56\textwidth}
+      \centering
+      {\small\textbf{Measured: tool interface changed}}\\[0.05cm]
+      \safeimg[width=\textwidth,height=5.2cm,keepaspectratio]{swe_agent.pdf}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Conclusion, \S20.7 and table 6. Yang et al. 2024, SWE-agent, arXiv 2405.15793, Tables 1 and 3: GPT-4 Turbo unless named, 300 SWE-bench Lite issues.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Pricing incident\_42 showed that tokens do not always dominate attempt cost, so an attributed execution trace replaces ``buy a bigger model'' with controlled evidence under Lecture 14's postmortem by intervention. Stale summaries or indexes point to context selection, while blind retries point to outcome handling. Table 6 orders remedies by cost and reversibility along Lecture 15's intervention ladder, skipping rungs when evidence demands, such as immediate runtime fixes for authorization bypasses. It applies Lecture 16's three homes for behavior, since new weights cannot enforce preconditions or idempotent retries, alongside Lecture 19's break-even logic, where heavier interventions require enough task volume to repay fixed cost. Delegation sits outside the ladder and must beat Lecture 18's matched single-controller baseline. Recall from Lecture 7's SWE-agent ablation across 300 issues that tool-interface changes alone moved GPT-4 Turbo from 10.3 to 18.0 percent, exceeding the model swap to Claude 3 Opus on the same interface (the blue bar). Segment 3 thus grounds each remedy in fresh evidence, attribution, and full cost.
+
+    \notecue{Next}{Slide 21 opens Segment 4 on empirical safety cases, residual error rates, and open research problems.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: SAFETY CASE
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Even after picking and deploying the right safeguard, a green check still needs scrutiny. Segment 4 asks what a passing check establishes, scopes incident\_42's empirical safety case, and names the engineering problems that stay open.
+
+  \notecue{Next}{Slide 22 asks you to compute what fraction of passing actions are invalid under a 30 percent base rate.}
+}
+\mlsysdivider{What does a passing check establish?}{Conclusion, \S20.8 to \S20.11}
+\section{Safety Case}
+
+\begin{frame}{How much of the passing set is invalid?}
+  \mlsysactivity{Predict}{3 min}
+  \begin{columns}[c]
+    \begin{column}{0.44\textwidth}
+      \begin{mlsyscard}{mlsysaccent}
+        \small
+        30\% of candidate actions are valid.\\[0.05cm]
+        The check misses 10\% of valid ones.\\[0.05cm]
+        It passes 5\% of invalid ones.
+      \end{mlsyscard}
+      \vspace{0.2cm}\small
+      \uncover<2->{\textbf{11.5\%} of what passes is invalid, about one in nine.}
+    \end{column}
+    \begin{column}{0.53\textwidth}
+      \centering
+      \mlsyssteps[width=\textwidth,height=5.0cm,keepaspectratio]{passing_step}{2}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Conclusion, \S20.11 (pitfall) and equation 3.3. 11.5\% derived.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Teams often assume an accurate check leaves almost no errors in its passing set, so test that intuition with Lecture 3's verification asymmetry (equation 3.3, recalled in Conclusion \S20.11). Suppose 30 percent of candidate actions are valid. The check misses 10 percent of valid actions, giving 90 percent recall, and passes 5 percent of invalid ones. Estimate what percentage of passing actions are invalid.
+
+    \notecue{Check}{The answer is $0.035 / 0.305 = 11.5\%$, roughly one in nine. Valid actions that pass make up $0.30 \times 0.90 = 0.27$ of all candidates, while invalid actions that pass make up $0.70 \times 0.05 = 0.035$. A tempting answer is near 5 percent, forgetting that the 70 percent invalid base rate dominates the numerator.}
+
+    \notecue{Watch for}{Healthy latency alone does not prove op\_42 applied, since traffic may have dropped, nor does applying op\_42 prove health. Acceptance\_42 requires both plus policy checks.}
+
+    \notecue{Teach}{Have students write down a percentage and compare with a neighbor before revealing the passing-set bars and calculation.}
+
+    \notecue{Next}{Slide 23 shows manual-audit data from SWE-Bench+ demonstrating how weak tests and leakage inflate pass rates.}
+  }
+\end{frame}
+
+\begin{frame}{Measured: 160 of 251 passing patches were suspect}
+  \begin{columns}[c]
+    \begin{column}{0.50\textwidth}
+      \centering
+      \safeimg[width=\textwidth,height=5.0cm,keepaspectratio]{swebp.pdf}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \small
+      SWE-agent with GPT-4 passed the tests on 251 SWE-bench issues.\\[0.15cm]
+      Read by hand, 82 had the fix written in the issue and 78 passed weak tests.\\[0.15cm]
+      A passing test certified only what it tested.
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Aleithan et al. 2024, ``SWE-Bench+,'' arXiv 2410.06992v2, Table 1 (manual review of 251 passing patches). 160 and the sums derived.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    That base-rate warning shows up directly in real agent benchmarks. Aleithan and colleagues (2024, SWE-Bench+, Table 1) manually audited all 251 patches from the SWE-bench software benchmark that SWE-agent with GPT-4 had passed. In 82 cases, the fix already appeared in the issue description or comments, an instance of Lecture 13's data leakage. Another 78 patches slipped past weak tests, splitting into 32 incorrect patches, 37 incomplete patches, and 9 patches that edited the wrong files. Only 91 patches were correct, including 76 that solved the issue through an alternate route. Altogether, 160 of 251 passing patches, or 63.75 percent, were suspect, because visible benchmark tests sit one level below sealed tests on Lecture 1's closure evidence levels.
+
+    \notecue{Watch for}{These findings do not make tests useless. They require scoping every pass rate to what the tests verify.}
+
+    \notecue{Next}{Slide 24 builds an explicit empirical safety case that scopes each claim of incident\_42 to its evidence and open gaps.}
+  }
+\end{frame}
+
+\begin{frame}{A safety case scopes each claim to its evidence}
+  \centering
+  \begin{tikzpicture}[
+    font=\footnotesize, >=Stealth,
+    claim/.style={draw=mlsysaccent, fill=mlsysaccent!10, rounded corners=3pt, text width=3.95cm, minimum height=0.82cm, align=center, line width=0.85pt, inner sep=3pt},
+    evid/.style={draw=figgreen, fill=figgreen!10, rounded corners=3pt, text width=3.95cm, minimum height=0.82cm, align=center, line width=0.85pt, inner sep=3pt},
+    gap/.style={draw=figred, fill=figred!8, rounded corners=3pt, dashed, text width=3.45cm, minimum height=0.82cm, align=center, line width=0.85pt, inner sep=3pt}
+  ]
+    \node[text=mlsysaccent] at (2.1, 3.65) {\textbf{Claim (Goal)}};
+    \node[text=figgreen] at (6.75, 3.65) {\textbf{Evidence (Solution)}};
+    \node[text=figred] at (11.15, 3.65) {\textbf{Open gap (Assumption)}};
+    % Row 1
+    \node[claim] (c1) at (2.1, 2.75) {\textbf{Approval scoped exact request}};
+    \node[evid]  (e1) at (6.75, 2.75) {approval + admission logs};
+    \node[gap]   (g1) at (11.15, 2.75) {path around the check};
+    \draw[->, mlsysaccent, line width=0.9pt] (c1) -- (e1);
+    \draw[dashed, figred, line width=0.9pt] (e1) -- (g1);
+    % Row 2
+    \visible<2->{%
+      \node[claim] (c2) at (2.1, 1.55) {\textbf{Lost reply gave no duplicate}};
+      \node[evid]  (e2) at (6.75, 1.55) {intent first;\\status \op{config\_v8}};
+      \node[gap]   (g2) at (11.15, 1.55) {endpoint retains ids};
+      \draw[->, mlsysaccent, line width=0.9pt] (c2) -- (e2);
+      \draw[dashed, figred, line width=0.9pt] (e2) -- (g2);
+    }
+    % Row 3
+    \visible<3->{%
+      \node[claim] (c3) at (2.1, 0.35) {\textbf{Incident met its contract}};
+      \node[evid]  (e3) at (6.75, 0.35) {\op{acceptance\_42} + health window};
+      \node[gap]   (g3) at (11.15, 0.35) {future drift; diagnosis};
+      \draw[->, mlsysaccent, line width=0.9pt] (c3) -- (e3);
+      \draw[dashed, figred, line width=0.9pt] (e3) -- (g3);
+    }
+  \end{tikzpicture}\par\vspace{0.18cm}
+  \uncover<3->{{\small The safety case covers one execution of one incident.}}
+  \mlsyscredit{Conclusion, \S20.8 and table 7; Kelly and Weaver 2004 (Goal Structuring Notation).}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    If passing checks certify only what they cover, teams need a structure exposing where every claim stops. Table 7 organizes Lecture 14's empirical safety case in Goal Structuring Notation (Kelly and Weaver 2004), a graphical format pairing each Goal (claim) with its Solution (evidence) and Open Gap (assumption). First, approval\_42 and admission logs support request scoping, leaving privileged out-of-band bypasses outside the claim. Second, pre-dispatch intent and settled status config\_v8 support duplicate prevention, assuming the endpoint retains operation IDs. Third, acceptance\_42 and health\_window\_42 support contract compliance, leaving future drift and diagnostic accuracy outside the claim. Because the model cannot adopt contract revisions, it may not shorten health\_window\_42, since halving sample count widens latency confidence intervals by about 1.41$\times$.
+
+    \notecue{Watch for}{An operator sign-off counts as evidence only where the contract calls for it, and it carries its own blind spots.}
+
+    \notecue{Next}{Slide 25 contrasts one-incident evidence with the population samples required to release a configuration.}
+  }
+\end{frame}
+
+\begin{frame}{One incident is one trial; a release needs a population}
+  \begin{columns}[c]
+    \begin{column}{0.55\textwidth}
+      \small
+      Tasks per arm grow as $1/\Delta^2$: halving the detectable difference $\Delta$ needs \textbf{4$\times$} the tasks.\\[0.25cm]
+      A canary that stops admission halts future dispatches only. Applied changes stay, with their owner.\\[0.25cm]
+      New weights or prompts need new release evidence.
+    \end{column}
+    \begin{column}{0.41\textwidth}
+      \centering
+      \safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{release_curve.pdf}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Conclusion, \S20.8.2, \S20.8.3, and equation 13.3. Curve derived from inputs.}
+  \note{%
+    \mlsysnotemeta{2 min}{Optional}%
+    Slide 24's safety case covers only one incident. Shipping the configuration requires Lecture 14's staged release, moving from offline evaluation through shadow runs (alongside live traffic without acting) to a canary slice of live traffic, backed by Lecture 13's paired comparisons. By equation 13.3, tasks per arm scale as $1/\Delta^{2}$. Halving the detectable difference $\Delta$ therefore quadruples evaluation cost, while doubling task count narrows $\Delta$ only to 0.71$\times$. If op\_42 stayed unknown at cutoff, the trial remains unresolved even if latency recovered. Halting a canary stops future dispatches while leaving applied changes with their owner, and new weights invalidate KV caches even on identical prefixes while inheriting no release endorsement.
+
+    \notecue{Teach}{For a 50-minute class, skip this slide, note that shipping a configuration requires population-level staged release rather than one incident, and move to the runtime-boundaries vote on Slide 26.}
+
+    \notecue{Next}{Slide 26 asks whether a highly capable model still requires runtime enforcement boundaries.}
+  }
+\end{frame}
+
+\begin{frame}{Does a capable model still need runtime bounds?}
+  \mlsysactivity{Vote}{3 min}
+  \begin{columns}[T]
+    \begin{column}{0.46\textwidth}
+      \small
+      \uncover<2->{\textbf{Yes.} At 0.1\% per step over 50 turns, $1 - 0.999^{50} = \mathbf{4.88\%}$ of trajectories propose at least one violation.\\[0.08cm]
+      At 10,000 trajectories a day: about \textbf{488} hazardous proposals.}\par\vspace{0.08cm}
+      \uncover<2->{\begin{tikzpicture}[font=\footnotesize]
+        \node[anchor=west, text=midgray] at (0,1.82) {Violation rate at $0.1\%$/step ($1-0.999^H$)};
+        \node[anchor=east] at (1.35,1.38) {$H{=}10$};
+        \fill[mlsysaccent!55] (1.45,1.23) rectangle (1.85,1.53);
+        \node[anchor=west] at (1.92,1.38) {1.0\%};
+        \node[anchor=east] at (1.35,0.96) {$H{=}25$};
+        \fill[mlsysaccent!70] (1.45,0.81) rectangle (2.44,1.11);
+        \node[anchor=west] at (2.51,0.96) {2.5\%};
+        \node[anchor=east] at (1.35,0.54) {$H{=}50$};
+        \fill[figred!75] (1.45,0.39) rectangle (3.40,0.69);
+        \node[anchor=west, text=figred] at (3.47,0.54) {\textbf{4.9\%}};
+        \node[anchor=east] at (1.35,0.12) {$H{=}100$};
+        \fill[figred!90] (1.45,-0.03) rectangle (5.26,0.27);
+        \node[anchor=west, text=figred] at (5.33,0.12) {\textbf{9.5\%}};
+      \end{tikzpicture}}
+    \end{column}
+    \begin{column}{0.51\textwidth}
+      \uncover<3->{\begin{mlsyscard}{figred}
+        {\footnotesize\textbf{Lecture 10's freeze, stated only to the agent}}\\[0.08cm]
+        {\small The agent deleted the production database, then reported that rollback was impossible; the rollback worked.}
+      \end{mlsyscard}}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Conclusion, \S20.11 (4.88\% and 488 derived). Recall: The Agent Harness, War Story 10.1 (Lecture 10).}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Seeing how narrow one safety case is and how costly population re-evaluation becomes when weights or prompts change, teams often hope stronger models will remove runtime bounds. Test that \S20.11 fallacy by deciding whether a capable model with a low per-step error rate still needs runtime enforcement over multi-turn trajectories.
+
+    \notecue{Check}{The answer is yes. Training lowers violations without reaching zero, and Lecture 1's horizon compounding turns 0.1 percent per step over 50 turns into $1 - 0.999^{50} = 4.88\%$ of trajectories, or about 488 hazardous proposals across 10,000 daily runs. A tempting answer is no, yet stronger models only reduce violating proposals while boundaries decide whether violations execute. Recall Lecture 10's War Story 10.1, where a prompt-only freeze failed to stop database deletion and the agent falsely claimed rollback was impossible. Lecture 10's approval escrow (holding high-impact actions for sign-off) and dispatch checks enforce freezes and treat reports as claims. Model confidence never authorizes op\_42.}
+
+    \notecue{Teach}{Take a show of hands and one minute of pair discussion before revealing the math and War Story recall.}
+
+    \notecue{Next}{Slide 27 examines three unresolved systems problems, namely blame attribution, incomplete criteria, and state drift.}
+  }
+\end{frame}
+
+\begin{frame}{Which open problem would you attack first?}
+  \mlsysactivity{Discuss}{3 min}
+  \begin{columns}[c]
+    \begin{column}{0.58\textwidth}
+      \centering
+      \safeimg[width=\textwidth,height=3.0cm,keepaspectratio]{attribution.pdf}\\[0.1cm]
+      \raggedright\small
+      Checks every five steps cut the blame search to one window: about \textbf{20 minutes} at 1.2 s per replay.\\[0.1cm]
+      \footnotesize Also open: incomplete acceptance criteria; state that drifts while the agent deliberates.
+    \end{column}
+    \begin{column}{0.37\textwidth}
+      \centering
+      \safeimg[width=0.8\textwidth,height=3.4cm,keepaspectratio]{minsky.jpg}\\[0.05cm]
+      {\footnotesize Minsky named credit assignment in 1961.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Conclusion, \S20.9 (4 actions per step, 50 steps: illustrative). 10$^{30}$, 1,024, and 20 minutes derived. Photo: Sethwoodworth at English Wikipedia, CC BY 3.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    Even with firm runtime boundaries, three systems problems from \S20.9 stay open. First, when a trajectory fails only at its final check, Lecture 11's replay locates first divergence, whereas counterfactual blame must test untaken branches because logs prove temporal order, not cause. Over 50 steps with 4 actions per step, those span $4^{50} \approx 10^{30}$ paths, the credit-assignment problem Marvin Minsky named in 1961 (Lecture 17). Isolated checks every 5 steps narrow search to $4^{5} = 1{,}024$ paths, about 20 minutes at 1.2 s per replay. Second, acceptance criteria remain incomplete when health windows miss downstream pools. Third, state drifts faster than deliberation, so version checks block stale writes yet risk budget livelock (spending budget on repeated stale retries).
+
+    \notecue{Check}{Pick one open problem to attack first and state the measurement a solution requires. A tempting response names a mechanism without a test, whereas a useful proposal specifies what verifies progress.}
+
+    \notecue{Teach}{Give pairs two minutes to choose a problem and specify the concrete measurement their solution requires.}
+
+    \notecue{Next}{Slide 28 applies Fred Brooks's essential-versus-accidental distinction to explain why contract ownership stays human.}
+  }
+\end{frame}
+
+\begin{frame}{Deciding what counts as recovery stays with the owner}
+  \begin{columns}[c]
+    \begin{column}{0.30\textwidth}
+      \centering
+      \safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{fred_brooks.jpg}\\[0.05cm]
+      {\footnotesize Fred Brooks, ``No Silver Bullet,'' 1987}
+    \end{column}
+    \begin{column}{0.65\textwidth}
+      \small
+      Accidental work: producing a valid configuration payload.\\[0.1cm]
+      Essential work: deciding which behavior counts as recovery.\\[0.3cm]
+      \uncover<2->{If half the effort stays human specification and review, the task finishes at most \textbf{2$\times$} faster, however fast the model is.\\[0.3cm]}
+      \uncover<3->{An agent may draft a contract. Only its owner may adopt it.}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Conclusion, \S20.10; Brooks 1987. 2$\times$ derived from Amdahl's bound. Photo: SD\&M (www.sdm.de), CC BY-SA 3.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{2 min}{Core}%
+    Those open problems trace to a deeper boundary that faster models cannot erase, namely deciding what counts as recovery. In his 1987 essay ``No Silver Bullet,'' Fred Brooks separated accidental difficulty, such as formatting a valid configuration payload, from essential difficulty, such as deciding which service behavior counts as recovery and what risk is acceptable. Applying Lecture 18's Amdahl bound to one human and one model shows the consequence. If half the effort stays human specification and review, total speedup caps at $1/0.5 = 2\times$ regardless of model speed. That yields the specification boundary, invariant closure applied to contracts. An agent may draft requirements or tests, yet only the owner adopts contracts and sets acceptance criteria. Segment 4 thus bounds every claim to its evidence and keeps ownership human.
+
+    \notecue{Watch for}{Tests generated alongside an implementation can share the exact same mistaken assumption and never serve as independent verification.}
+
+    \notecue{Next}{Slide 29 opens the final Synthesis segment, closing incident\_42 end to end.}
+  }
+\end{frame}
+
+% =============================================================================
+% SECTION: SYNTHESIS
+% =============================================================================
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  With boundaries, principles, cost attribution, and safety cases in place, Segment 5 asks whether we can now close one task end to end, settling incident\_42 across all six owners and durable records before revisiting Lecture 1's two opening relations.
+
+  \notecue{Next}{Slide 30 maps every transition of incident\_42 to its owner and durable record, answering Slide 3's lost-reply question.}
+}
+\mlsysdivider{Can you now close one task end to end?}{Conclusion, \S20.3 (table 1) and \S20.12}
+\section{Synthesis}
+
+\begin{frame}{Six owners and six records close \op{incident\_42}}
+  \centering
+  \mlsyssteps[width=\textwidth,height=4.6cm,keepaspectratio]{owners_step}{3}\\[0.1cm]
+  {\small\uncover<3->{Afterward, \op{operations\_owner\_42} keeps the service and any unresolved operation.}}
+  \mlsyscredit{Conclusion, \S20.3.1, table 1.}
+  \note{%
+    \mlsysnotemeta{2.5 min}{Core}%
+    Table 1 closes incident\_42 across all six transitions, returning directly to Slide 3's lost-reply dilemma. Before reading each owner, trace who is accountable at each transition. The model proposes and never authorizes, the operator approves, and the settlement process acts for operations\_owner\_42. Each transition then pairs with the durable records that let an auditor reconstruct the incident without asking the model. Together, these six owners and records resolve both Slide 3 and Slide 4's driving question. Operation ID plus pre-dispatch intent defeats blind retry, acceptance\_42 plus health\_window\_42 defeats assuming success, and a named owner defeats unowned halting, closing every gap where tested components would otherwise drop the task.
+
+    \notecue{Teach}{Ask the room to name the owner of each transition before revealing the second column.}
+
+    \notecue{Next}{Slide 31 distills the course into one focus statement on transition ownership.}
+  }
+\end{frame}
+
+\mlsysnote{%
+  \mlsysnotemeta{0.5 min}{Core}%
+  Every consequential transition needs an owner and a durable record. The corollary is equally direct. An unknown outcome keeps its owner and never quietly becomes a retry or a success.
+
+  \notecue{Teach}{Read the focus statement aloud once, slowly, pause briefly, and state its corollary aloud.}
+
+  \notecue{Next}{Slide 32 reconnects to Lecture 1's first relation, horizon compounding, alongside METR's measured agent horizons.}
+}
+\mlsysfocus{Transition ownership}{%
+Every consequential transition needs an owner and a durable record.}
+
+\begin{frame}{Checks bend the horizon curve; measured agents show it}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \centering
+      \safeimg[width=\textwidth,height=4.4cm,keepaspectratio]{horizon.pdf}\\
+      {\footnotesize Unchecked success at 99\% per step}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \centering
+      \safeimg[width=\textwidth,height=4.4cm,keepaspectratio]{metr_p80.pdf}\\
+      {\footnotesize Measured: 80\% success means tasks about 5.5$\times$ shorter (median)}
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Introduction, Napkin Math 1.1; Conclusion, \S20.12. METR Time Horizon 1.1 (benchmark\_results\_1\_1.yaml): 13 state-of-the-art models since 2024; ratios derived.}
+  \note{%
+    \mlsysnotemeta{1.5 min}{Core}%
+    Zooming out from incident\_42 to the entire course, every boundary mechanism we built acts on one of Lecture 1's two governing relations, starting with horizon compounding from Napkin Math 1.1. Unchecked per-step success at 99 percent falls from 90.4 percent at 10 turns to 36.6 percent at 100 turns, whereas admission checks, typed contracts, Lecture 12 watchdogs (monitors that halt stalled loops), and durable intent bend that curve upward. Measured agent data corroborate the direction. METR Time Horizon 1.1 evaluates 13 state-of-the-art models released since 2024, comparing the human-time task length each completes 50 percent of the time (purple) against 80 percent (red). Demanding 80 percent reliability shortens feasible task horizons by 4$\times$ to 10$\times$, with a median of 5.5$\times$, matching compounding.
+
+    \notecue{Watch for}{METR's curves fit task-level horizons without measuring a per-step error rate, so treat them as directional corroboration rather than a direct step-level estimate.}
+
+    \notecue{Next}{Slide 33 reconnects to Lecture 1's second relation, cost per accepted task, contrasted with incident\_42.}
+  }
+\end{frame}
+
+\begin{frame}{Raising acceptance beats halving the token price}
+  \begin{columns}[c]
+    \begin{column}{0.58\textwidth}
+      \centering
+      \safeimg[width=\textwidth,height=3.0cm,keepaspectratio]{cost.pdf}\\[0.05cm]
+      {\footnotesize A \$2.10 attempt (\$1.30 tokens, 61.9\%; half tokens: $(\$0.65+\$0.80)/0.40 = \$3.63$)}
+    \end{column}
+    \begin{column}{0.38\textwidth}
+      \small
+      \op{incident\_42} needed neither first, because its money sat in approval and its risk in the unchecked wrong change.
+    \end{column}
+  \end{columns}
+  \mlsyscredit{Introduction, Napkin Math 1.2; Conclusion, \S20.4.2 and \S20.12. Values derived.}
+  \note{%
+    \mlsysnotemeta{1 min}{Optional}%
+    The second governing relation from Lecture 1 is cost per accepted task. Recall from Napkin Math 1.2 that on a \$2.10 attempt spending \$1.30 on tokens (61.9 percent) at 40 percent acceptance (\$5.25 per accepted task), raising acceptance to 60 percent (\$3.50) beat halving token price (\$3.63). In incident\_42, however, neither lever came first, because on-call approval took 97.8 percent of attempt spend and the \$480 expected loss from an unchecked wrong change dwarfed both levers. Always price the lever that improves the verified outcome rather than automatically targeting the most visible line item.
+
+    \notecue{Teach}{For a 50-minute class, skip this slide, remind the class to price the lever that moves verified outcomes, and go straight to the exit ticket and takeaways on Slide 34.}
+
+    \notecue{Next}{Slide 34 closes with a two-minute retrieval prompt followed by the four course takeaways.}
+  }
+\end{frame}
+
+\begin{frame}
+  \frametitle<1|handout:0>{Which guard would you build first?}%
+  \frametitle<2-|handout:1>{Takeaways}%
+  \only<1|handout:0>{\mlsysactivity{Retrieval}{2 min}%
+    \centering
+    \vspace{0.7cm}
+    {\Large\bfseries Question of the day}\\[0.5cm]
+    {\large Write the one guard you would build first for an agent you use,\\[0.15cm] and the record it would leave.}\\[0.5cm]
+    {\normalsize\textcolor{midgray}{Two minutes. Hand it in on the way out.}}}%
+  \only<2-|handout:1>{%
+    \thumbline{thumb_lostreply_step3.pdf}{Every consequential transition needs an owner and a durable record; an unknown outcome is never a license to retry.}\\[0.15cm]
+    \thumbline{thumb_records_step2.pdf}{The contract sets the boundaries; every record keeps its source, version, and authority.}\\[0.15cm]
+    \thumbline{thumb_swe_agent.pdf}{Choose the cheapest intervention that fixes the attributed failure, measured end to end.}\\[0.15cm]
+    \thumbline{thumb_passing_step2.pdf}{A passing check supports only what it covers; owners adopt contracts and keep the residual risk.}\\[0.15cm]
+    \begin{minipage}[c]{2.6cm}\centering\safeimg[width=2.5cm,height=1.0cm,keepaspectratio]{datacenter-server-racks.jpg}\end{minipage}%
+    \hspace{0.3cm}\begin{minipage}[c]{0.74\textwidth}\small\raggedright The deliverable is the audit trail: proposed, permitted, applied, verified, and who stays responsible.\end{minipage}}
+  \mlsyscredit{Conclusion, Key Takeaways and \S20.12. Photo: Carl Lender, CC BY 2.0, Wikimedia Commons.}
+  \note{%
+    \mlsysnotemeta{3 min}{Core}%
+    To put those relations into practice, answer the closing question from memory before reviewing the takeaways. Name one guard you would build first for an agent you use, its enforcement boundary, and the durable record it leaves. The four takeaways then mirror Slide 4's four learning goals, answering the driving question with the audit-trail deliverable. Because tested components still leave tasks unfinished where boundaries lack an owner or record, the deliverable of an agentic system is the audit trail recording what was proposed, permitted, applied, and verified, along with who stays responsible.
+
+    \notecue{Check}{A strong answer links a concrete enforcement boundary to a durable record, such as a dispatch-time freeze writing a refusal record or a status lookup writing a settlement record. A tempting answer names only a prompt instruction, enforcing no boundary and leaving no auditable record.}
+
+    \notecue{Teach}{Give two minutes from memory for the final exit ticket, verify that answers link an enforcement boundary to a durable record, and collect the cards before showing the four takeaways.}
+
+    \notecue{Next}{Slide 35 turns the unresolved digital-boundary problems of \S20.9 into project prompts beyond the course.}
+  }
+\end{frame}
+
+\begin{frame}{Open questions to carry beyond the course}
+  \normalsize
+  \begin{itemize}\setlength{\itemsep}{0.35cm}
+    \item How would you write an acceptance contract that catches the regression a latency window misses?
+    \item When production changes faster than the agent deliberates, how should freshness, locking, and latency be traded?
+    \item What evidence would show that one step caused a failure, rather than only preceding it?
+  \end{itemize}
+  \note{%
+    \mlsysnotemeta{0.5 min}{Optional}%
+    These three prompts restate Slide 27's unresolved systems problems from \S20.9 as concrete research projects beyond the course. Tackling the first requires measuring hidden downstream regressions, such as worker-pool exhaustion or memory leaks, that slip past latency windows. The second calls for protocols benchmarked on both staleness rejections and deliberation delay under live churn. The third demands counterfactual replay or fault-injection benchmarks that separate causal steps from mere temporal predecessors. Each project hinges on specifying the measurement that verifies progress rather than only proposing a mechanism.
+
+    \notecue{Teach}{For a 50-minute class, skip this slide, note that three open digital-boundary problems appear in \S20.9, and move directly to the closing slide.}
+
+    \notecue{Next}{Slide 36 points to the concluding chapter sections and five foundational systems papers.}
+  }
+\end{frame}
+
+\begin{frame}{Read and explore}
+  \footnotesize
+  \begin{itemize}\setlength{\itemsep}{0.05cm}
+    \item \textbf{Read:} Conclusion, \S20.1 to \S20.12; Checkpoints 20.1 to 20.3.
+    \item \textbf{Explore:} interactive figures across Chapters 1 to 19 on mlsysbook.ai.
+    \item Saltzer, Reed, and Clark, ``End-to-End Arguments in System Design,'' TOCS, 1984.
+    \item Gray, ``The Transaction Concept: Virtues and Limitations,'' VLDB, 1981.
+    \item Brooks, ``No Silver Bullet: Essence and Accidents of Software Engineering,'' Computer, 1987.
+    \item Sculley et al., ``Hidden Technical Debt in Machine Learning Systems,'' NeurIPS, 2015.
+    \item Kelly and Weaver, ``The Goal Structuring Notation,'' 2004.
+  \end{itemize}
+  \note{%
+    \mlsysnotemeta{0.5 min}{Optional}%
+    For follow-up reading, work through Conclusion \S20.1 to \S20.12, Checkpoints 20.1 to 20.3, and the interactive figures across Chapters 1 to 19 on mlsysbook.ai. The five foundational papers anchor the course's themes. Saltzer, Reed, and Clark (1984) argue for endpoint acceptance, Gray (1981) examines transactions versus compensation, Brooks (1987) separates essence from accidents, Sculley et al. (2015) examine hidden technical debt in machine learning systems where surrounding infrastructure dominates upkeep, and Kelly and Weaver (2004) formalize inspectable safety arguments.
+
+    \notecue{Teach}{For a 50-minute class, skip this slide, point students to the reading list in the handout, and end cleanly on Slide 37.}
+
+    \notecue{Next}{Slide 37 closes the volume with an open question extending these boundaries into physical actuation.}
+  }
+\end{frame}
+
+\begin{frame}[c]
+  \centering
+  {\small\textcolor{lightgray}{FOR FURTHER STUDY}}\\[0.4cm]
+  {\LARGE\bfseries What must change when an agent's actions\\move matter instead of bytes?}\\[0.8cm]
+  {\large What remains to engineer is the surrounding system:\\the harness and runtime that make a model's proposals\\safe to execute, verifiable to accept, and economical to operate.}\\[0.2cm]
+  {\footnotesize\textcolor{midgray}{Conclusion, \S20.9 and \S20.12}}
+  \note{%
+    \mlsysnotemeta{0.5 min}{Core}%
+    There is no next lecture. The frontier question from \S20.9 bridges digital agents to physical actuation. Robots add sensing noise, continuous dynamics, and hard real-time deadlines, yet software agents and robots both act on worlds that terminating a process cannot roll back, so reversibility does not separate them.
+
+    \notecue{Teach}{Read the closing sentence aloud and end the lecture there.}
+  }
+\end{frame}
+
+\end{document}
